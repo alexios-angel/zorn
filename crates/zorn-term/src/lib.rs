@@ -1,0 +1,26 @@
+//! Terms of SMT-LIB, their sorts, and their values.
+//!
+//! ```
+//! use zorn_term::{Bits, Evaluator, Model, Op, Terms, Value};
+//!
+//! let mut terms = Terms::new();
+//! let (two, three) = (terms.bits(&Bits::new(8, 2)), terms.bits(&Bits::new(8, 3)));
+//! let sum = terms.make(Op::BvAdd, &[two, three]);
+//! let value = Evaluator::new(&terms, &Model::default()).value(sum);
+//! assert_eq!(value, Value::Bits(Bits::new(8, 5)));
+//! ```
+
+mod bits;
+mod eval;
+mod model;
+mod op;
+mod sort;
+mod terms;
+mod typing;
+
+pub use bits::Bits;
+pub use eval::Evaluator;
+pub use model::{ArrayValue, FunctionValue, Model, Value, default_value, values_equal};
+pub use op::Op;
+pub use sort::{Sort, SortKind};
+pub use terms::{Function, ShowSort, Signature, Term, Terms, quoted};

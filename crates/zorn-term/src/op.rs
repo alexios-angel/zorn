@@ -1,0 +1,149 @@
+//! The operators that terms are built from.
+
+macro_rules! operators {
+    ($($(#[$doc:meta])* $name:ident = $text:literal,)*) => {
+        /// An operator. The names are those of SMT-LIB 2.7.
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+        #[expect(missing_docs, reason = "SMT-LIB defines what each operator means")]
+        #[repr(u16)]
+        pub enum Op { $($(#[$doc])* $name,)* }
+
+        impl Op {
+            /// All operators.
+            pub const ALL: &[Op] = &[$(Op::$name,)*];
+
+            /// The operator's name in SMT-LIB.
+            pub fn name(self) -> &'static str {
+                match self { $(Op::$name => $text,)* }
+            }
+
+            /// The operator with this name in SMT-LIB.
+            pub fn from_name(name: &str) -> Option<Op> {
+                match name { $($text => Some(Op::$name),)* _ => None }
+            }
+        }
+    };
+}
+
+operators! {
+    /// A declared function applied to arguments, or a declared constant. The
+    /// parameter is the number of the function. No symbol starts with `#`, so
+    /// nobody can write this name.
+    Apply = "#apply",
+    /// A bit-vector value. The parameters are its words.
+    BvValue = "#bits",
+
+    True = "true",
+    False = "false",
+    Not = "not",
+    And = "and",
+    Or = "or",
+    Xor = "xor",
+    Implies = "=>",
+    Eq = "=",
+    Distinct = "distinct",
+    Ite = "ite",
+
+    BvNot = "bvnot",
+    BvNeg = "bvneg",
+    BvAnd = "bvand",
+    BvOr = "bvor",
+    BvXor = "bvxor",
+    BvNand = "bvnand",
+    BvNor = "bvnor",
+    BvXnor = "bvxnor",
+    BvAdd = "bvadd",
+    BvSub = "bvsub",
+    BvMul = "bvmul",
+    BvUdiv = "bvudiv",
+    BvUrem = "bvurem",
+    BvSdiv = "bvsdiv",
+    BvSrem = "bvsrem",
+    BvSmod = "bvsmod",
+    BvShl = "bvshl",
+    BvLshr = "bvlshr",
+    BvAshr = "bvashr",
+    Concat = "concat",
+    Extract = "extract",
+    ZeroExtend = "zero_extend",
+    SignExtend = "sign_extend",
+    RotateLeft = "rotate_left",
+    RotateRight = "rotate_right",
+    Repeat = "repeat",
+    BvComp = "bvcomp",
+    BvUlt = "bvult",
+    BvUle = "bvule",
+    BvUgt = "bvugt",
+    BvUge = "bvuge",
+    BvSlt = "bvslt",
+    BvSle = "bvsle",
+    BvSgt = "bvsgt",
+    BvSge = "bvsge",
+    BvNego = "bvnego",
+    BvUaddo = "bvuaddo",
+    BvSaddo = "bvsaddo",
+    BvUmulo = "bvumulo",
+    BvSmulo = "bvsmulo",
+    BvUsubo = "bvusubo",
+    BvSsubo = "bvssubo",
+    BvSdivo = "bvsdivo",
+
+    Select = "select",
+    Store = "store",
+    /// An array with the same element everywhere. The parameter is its sort.
+    ConstArray = "const",
+}
+
+impl Op {
+    /// How many numbers belong to the operator itself, like the two places of
+    /// `extract`. A bit-vector value has as many as it has words.
+    pub fn num_params(self) -> usize {
+        match self {
+            Op::Extract => 2,
+            Op::Apply
+            | Op::ZeroExtend
+            | Op::SignExtend
+            | Op::RotateLeft
+            | Op::RotateRight
+            | Op::Repeat
+            | Op::ConstArray => 1,
+            _ => 0,
+        }
+    }
+
+    /// Whether the order of the arguments doesn't matter.
+    pub fn is_commutative(self) -> bool {
+        use Op::*;
+        matches!(
+            self,
+            And | Or
+                | Xor
+                | Eq
+                | Distinct
+                | BvAnd
+                | BvOr
+                | BvXor
+                | BvNand
+                | BvNor
+                | BvXnor
+                | BvAdd
+                | BvMul
+                | BvComp
+                | BvUaddo
+                | BvSaddo
+                | BvUmulo
+                | BvSmulo
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_unique() {
+        assert!(Op::ALL.iter().all(|&op| Op::from_name(op.name()) == Some(op)));
+        assert_eq!(Op::from_name("bvfoo"), None);
+    }
+}

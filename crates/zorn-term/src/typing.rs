@@ -1,0 +1,240 @@
+//! Which sorts each operator takes, and which sort it gives.
+
+use crate::op::Op;
+use crate::sort::{Sort, SortKind};
+use crate::terms::{Term, Terms};
+
+impl Terms {
+    /// The largest width of a bit-vector. It keeps widths far from overflowing.
+    pub const MAX_WIDTH: u32 = 1 << 28;
+
+    /// The sort of a term that isn't built yet. An error says what doesn't fit.
+    pub(crate) fn result_sort(
+        &mut self,
+        op: Op,
+        params: &[u32],
+        args: &[Term],
+    ) -> Result<Sort, String> {
+        use Op::*;
+        if op != BvValue && params.len() != op.num_params() {
+            return Err(format!("{} needs {} numbers", op.name(), op.num_params()));
+        }
+        match op {
+            BvValue => unreachable!("bit-vector values have a constructor of their own"),
+            True | False => self.takes(op, args, 0, 0).map(|()| Sort::BOOL),
+            Not => self.takes_bool(op, args, 1),
+            And | Or | Xor | Implies => self.takes_bool(op, args, usize::MAX),
+            Eq | Distinct => {
+                self.takes(op, args, 2, usize::MAX)?;
+                self.one_sort(op, args).map(|_| Sort::BOOL)
+            }
+            Ite => {
+                self.takes(op, args, 3, 3)?;
+                self.takes_bool(op, &args[..1], 1)?;
+                self.one_sort(op, &args[1..])
+            }
+            Apply => self.applied_sort(params[0], args),
+            BvNot | BvNeg => self.takes_width(op, args, 1, 1).map(|_| self.sort(args[0])),
+            BvAnd | BvOr | BvXor | BvAdd | BvMul => {
+                self.takes_width(op, args, 2, usize::MAX).map(|_| self.sort(args[0]))
+            }
+            BvNand | BvNor | BvXnor | BvSub | BvUdiv | BvUrem | BvSdiv | BvSrem | BvSmod
+            | BvShl | BvLshr | BvAshr => {
+                self.takes_width(op, args, 2, 2).map(|_| self.sort(args[0]))
+            }
+            BvUlt | BvUle | BvUgt | BvUge | BvSlt | BvSle | BvSgt | BvSge | BvUaddo | BvSaddo
+            | BvUmulo | BvSmulo | BvUsubo | BvSsubo | BvSdivo => {
+                self.takes_width(op, args, 2, 2).map(|_| Sort::BOOL)
+            }
+            BvNego => self.takes_width(op, args, 1, 1).map(|_| Sort::BOOL),
+            BvComp => self.takes_width(op, args, 2, 2).map(|_| self.bit_vec_sort(1)),
+            Concat => {
+                self.takes(op, args, 2, usize::MAX)?;
+                let widths = args.iter().map(|&arg| self.width_for(op, arg));
+                let width = widths.sum::<Result<u64, String>>()?;
+                self.sort_of_width(op, width)
+            }
+            Extract | ZeroExtend | SignExtend | RotateLeft | RotateRight | Repeat => {
+                self.takes(op, args, 1, 1)?;
+                let width = self.width_for(op, args[0])?;
+                let width = indexed_width(op, params, width)?;
+                self.sort_of_width(op, width)
+            }
+            Select => {
+                self.takes(op, args, 2, 2)?;
+                let (index, element) = self.array_for(op, args[0])?;
+                self.has_sort(op, args[1], index).map(|()| element)
+            }
+            Store => {
+                self.takes(op, args, 3, 3)?;
+                let (index, element) = self.array_for(op, args[0])?;
+                self.has_sort(op, args[1], index)?;
+                self.has_sort(op, args[2], element).map(|()| self.sort(args[0]))
+            }
+            ConstArray => {
+                self.takes(op, args, 1, 1)?;
+                let sort = Sort(params[0]);
+                match *self.sort_kind(sort) {
+                    SortKind::Array { element, .. } => {
+                        self.has_sort(op, args[0], element).map(|()| sort)
+                    }
+                    _ => Err(format!("const needs an array sort, not {}", self.show_sort(sort))),
+                }
+            }
+        }
+    }
+
+    fn takes(&self, op: Op, args: &[Term], min: usize, max: usize) -> Result<(), String> {
+        let expected = match (min, max) {
+            _ if (min..=max).contains(&args.len()) => return Ok(()),
+            (1, 1) => "1 argument".into(),
+            (min, max) if min == max => format!("{min} arguments"),
+            (min, _) => format!("at least {min} arguments"),
+        };
+        Err(format!("{} takes {expected}, not {}", op.name(), args.len()))
+    }
+
+    fn has_sort(&self, op: Op, arg: Term, expected: Sort) -> Result<(), String> {
+        let sort = self.sort(arg);
+        if sort == expected {
+            return Ok(());
+        }
+        let (sort, expected) = (self.show_sort(sort), self.show_sort(expected));
+        Err(format!("{} needs an argument of sort {expected} here, not {sort}", op.name()))
+    }
+
+    fn takes_bool(&self, op: Op, args: &[Term], max: usize) -> Result<Sort, String> {
+        self.takes(op, args, 1, max)?;
+        args.iter().try_for_each(|&arg| self.has_sort(op, arg, Sort::BOOL))?;
+        Ok(Sort::BOOL)
+    }
+
+    fn one_sort(&self, op: Op, args: &[Term]) -> Result<Sort, String> {
+        let first = self.sort(args[0]);
+        match args.iter().find(|&&arg| self.sort(arg) != first) {
+            None => Ok(first),
+            Some(&other) => Err(format!(
+                "{} needs arguments of one sort, not {} and {}",
+                op.name(),
+                self.show_sort(first),
+                self.show_sort(self.sort(other))
+            )),
+        }
+    }
+
+    fn width_for(&self, op: Op, arg: Term) -> Result<u64, String> {
+        match self.sort_kind(self.sort(arg)) {
+            SortKind::BitVec(width) => Ok((*width).into()),
+            _ => {
+                let sort = self.show_sort(self.sort(arg));
+                Err(format!("{} needs bit-vectors, not {sort}", op.name()))
+            }
+        }
+    }
+
+    fn takes_width(&self, op: Op, args: &[Term], min: usize, max: usize) -> Result<u64, String> {
+        self.takes(op, args, min, max)?;
+        let width = self.width_for(op, args[0])?;
+        self.one_sort(op, args).map(|_| width)
+    }
+
+    fn sort_of_width(&mut self, op: Op, width: u64) -> Result<Sort, String> {
+        match u32::try_from(width) {
+            Ok(width) if width <= Terms::MAX_WIDTH => Ok(self.bit_vec_sort(width)),
+            _ => Err(format!("{} gives {width} bits, more than {}", op.name(), Terms::MAX_WIDTH)),
+        }
+    }
+
+    fn array_for(&self, op: Op, arg: Term) -> Result<(Sort, Sort), String> {
+        match *self.sort_kind(self.sort(arg)) {
+            SortKind::Array { index, element } => Ok((index, element)),
+            _ => {
+                let sort = self.show_sort(self.sort(arg));
+                Err(format!("{} needs an array, not {sort}", op.name()))
+            }
+        }
+    }
+
+    fn applied_sort(&self, function: u32, args: &[Term]) -> Result<Sort, String> {
+        let signature = self.signature_of(function);
+        let fits = signature.params.iter().copied().eq(args.iter().map(|&arg| self.sort(arg)));
+        if fits {
+            return Ok(signature.result);
+        }
+        let show = |sorts: &mut dyn Iterator<Item = Sort>| {
+            let sorts: Vec<String> = sorts.map(|sort| self.show_sort(sort).to_string()).collect();
+            format!("({})", sorts.join(" "))
+        };
+        Err(format!(
+            "{} takes {}, not {}",
+            signature.name,
+            show(&mut signature.params.iter().copied()),
+            show(&mut args.iter().map(|&arg| self.sort(arg)))
+        ))
+    }
+}
+
+/// The width that an operator with numbers of its own gives.
+fn indexed_width(op: Op, params: &[u32], width: u64) -> Result<u64, String> {
+    let number = u64::from(params[0]);
+    match op {
+        Op::Extract => {
+            let low = u64::from(params[1]);
+            if low <= number && number < width {
+                Ok(number - low + 1)
+            } else {
+                Err(format!("extract can't take the bits {number} to {low} of {width}"))
+            }
+        }
+        Op::ZeroExtend | Op::SignExtend => Ok(width + number),
+        Op::Repeat if number == 0 => Err("repeat needs at least one copy".into()),
+        Op::Repeat => Ok(width * number),
+        _ => Ok(width),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_name_the_operator_and_the_sorts() {
+        let mut terms = Terms::new();
+        let (byte, word) = (terms.bit_vec_sort(8), terms.bit_vec_sort(16));
+        let (x, y) = (terms.constant("x", byte), terms.constant("y", word));
+        let mut error =
+            |op, params: &[u32], args: &[Term]| terms.add(op, params, args).unwrap_err();
+        assert_eq!(
+            error(Op::BvAdd, &[], &[x, y]),
+            "bvadd needs arguments of one sort, not (_ BitVec 8) and (_ BitVec 16)"
+        );
+        assert_eq!(error(Op::BvUdiv, &[], &[x, x, x]), "bvudiv takes 2 arguments, not 3");
+        assert_eq!(error(Op::Extract, &[8, 0], &[x]), "extract can't take the bits 8 to 0 of 8");
+        assert_eq!(error(Op::Extract, &[8], &[x]), "extract needs 2 numbers");
+        assert_eq!(
+            error(Op::Not, &[], &[x]),
+            "not needs an argument of sort Bool here, not (_ BitVec 8)"
+        );
+        assert_eq!(error(Op::Select, &[], &[x, y]), "select needs an array, not (_ BitVec 8)");
+        assert_eq!(
+            error(Op::Repeat, &[u32::MAX], &[x]),
+            "repeat gives 34359738360 bits, more than 268435456"
+        );
+        let f = terms.declare("f", &[byte], word);
+        assert_eq!(
+            terms.apply(f, &[y]).unwrap_err(),
+            "f takes ((_ BitVec 8)), not ((_ BitVec 16))"
+        );
+    }
+
+    #[test]
+    fn widths_add_up() {
+        let mut terms = Terms::new();
+        let byte = terms.bit_vec_sort(8);
+        let x = terms.constant("x", byte);
+        let long = terms.make(Op::Concat, &[x, x, x]);
+        let longer = terms.make_indexed(Op::SignExtend, &[6], &[long]);
+        let longest = terms.make_indexed(Op::Repeat, &[2], &[longer]);
+        assert_eq!((terms.width(long), terms.width(longer), terms.width(longest)), (24, 30, 60));
+    }
+}

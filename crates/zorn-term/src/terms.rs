@@ -1,0 +1,459 @@
+//! The store of all terms.
+
+use std::fmt;
+
+use hashbrown::HashTable;
+use hashbrown::hash_table::Entry;
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+
+use crate::bits::Bits;
+use crate::op::Op;
+use crate::sort::{Sort, SortKind, Sorts};
+
+/// A term, as a number that only means something to one [`Terms`]. Equal terms
+/// have equal numbers.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Term(u32);
+
+impl Term {
+    /// The term's number, for use as an index.
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// A declared function. A declared constant is a function without arguments.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Function(u32);
+
+/// The name and the sorts of a declared function.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Signature {
+    /// The declared name.
+    pub name: Box<str>,
+    /// The sorts of the arguments.
+    pub params: Box<[Sort]>,
+    /// The sort of the result.
+    pub result: Sort,
+}
+
+/// 16 bytes for each term. The parameters and arguments are in a list that all
+/// nodes share, from `start` on: first the parameters, then the arguments.
+#[derive(Clone, Copy)]
+struct Node {
+    op: Op,
+    sort: Sort,
+    start: u32,
+    len: u32,
+}
+
+/// All terms, each one stored once. The store only grows.
+#[derive(Default)]
+pub struct Terms {
+    nodes: Vec<Node>,
+    /// Parameters are plain numbers, kept as terms so that arguments can be read
+    /// without copying them.
+    lists: Vec<Term>,
+    table: HashTable<Term>,
+    sorts: Sorts,
+    functions: Vec<Signature>,
+    declared: FxHashMap<Signature, Function>,
+}
+
+impl Terms {
+    /// A store without terms.
+    pub fn new() -> Terms {
+        Terms::default()
+    }
+
+    /// How many different terms there are.
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Whether there are no terms yet.
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// Roughly how many bytes the store takes.
+    pub fn bytes(&self) -> usize {
+        self.nodes.capacity() * size_of::<Node>()
+            + self.lists.capacity() * size_of::<Term>()
+            + self.table.capacity() * (size_of::<Term>() + 1)
+    }
+
+    /// The operator of a term.
+    pub fn op(&self, term: Term) -> Op {
+        self.nodes[term.index()].op
+    }
+
+    /// The sort of a term.
+    pub fn sort(&self, term: Term) -> Sort {
+        self.nodes[term.index()].sort
+    }
+
+    fn list(&self, term: Term) -> &[Term] {
+        let node = self.nodes[term.index()];
+        &self.lists[node.start as usize..(node.start + node.len) as usize]
+    }
+
+    fn num_params(&self, term: Term) -> usize {
+        match self.op(term) {
+            Op::BvValue => self.nodes[term.index()].len as usize,
+            op => op.num_params(),
+        }
+    }
+
+    /// The arguments of a term.
+    pub fn args(&self, term: Term) -> &[Term] {
+        &self.list(term)[self.num_params(term)..]
+    }
+
+    /// The numbers that belong to the operator, such as the places of `extract`.
+    pub fn params(&self, term: Term) -> impl ExactSizeIterator<Item = u32> {
+        self.list(term)[..self.num_params(term)].iter().map(|param| param.0)
+    }
+
+    /// One of the numbers that belong to the operator.
+    pub fn param(&self, term: Term, index: usize) -> u32 {
+        assert!(index < self.num_params(term));
+        self.list(term)[index].0
+    }
+
+    /// Build a term. An error says which sorts don't fit.
+    pub fn add(&mut self, op: Op, params: &[u32], args: &[Term]) -> Result<Term, String> {
+        let sort = self.result_sort(op, params, args)?;
+        Ok(self.store(op, sort, params, args))
+    }
+
+    /// Build a term from an operator without parameters. The arguments must fit.
+    pub fn make(&mut self, op: Op, args: &[Term]) -> Term {
+        self.make_indexed(op, &[], args)
+    }
+
+    /// Build a term. The parameters and the arguments must fit.
+    pub fn make_indexed(&mut self, op: Op, params: &[u32], args: &[Term]) -> Term {
+        self.add(op, params, args).unwrap_or_else(|error| panic!("an ill-formed term: {error}"))
+    }
+
+    fn store(&mut self, op: Op, sort: Sort, params: &[u32], args: &[Term]) -> Term {
+        let list = || params.iter().map(|&param| Term(param)).chain(args.iter().copied());
+        let hash = hash(op, sort, list());
+        let (nodes, lists) = (&self.nodes, &self.lists);
+        let stored = |term: Term| {
+            let node = nodes[term.index()];
+            let list = &lists[node.start as usize..(node.start + node.len) as usize];
+            (node, list)
+        };
+        let is_equal = |&other: &Term| {
+            let (node, other_list) = stored(other);
+            node.op == op && node.sort == sort && other_list.iter().copied().eq(list())
+        };
+        let rehash = |&other: &Term| {
+            let (node, list) = stored(other);
+            hash_list(node.op, node.sort, list)
+        };
+        match self.table.entry(hash, is_equal, rehash) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                let term = Term(nodes.len() as u32);
+                entry.insert(term);
+                let start = u32::try_from(lists.len()).expect("a store holds 2^32 arguments");
+                let len = (params.len() + args.len()) as u32;
+                self.nodes.push(Node { op, sort, start, len });
+                self.lists
+                    .extend(params.iter().map(|&param| Term(param)).chain(args.iter().copied()));
+                term
+            }
+        }
+    }
+
+    /// `true` or `false`.
+    pub fn bool(&mut self, value: bool) -> Term {
+        self.make(if value { Op::True } else { Op::False }, &[])
+    }
+
+    /// A bit-vector value.
+    pub fn bits(&mut self, bits: &Bits) -> Term {
+        let sort = self.bit_vec_sort(bits.width());
+        self.store(Op::BvValue, sort, &bits.words(), &[])
+    }
+
+    /// The value, if the term is a bit-vector value.
+    pub fn bits_of(&self, term: Term) -> Option<Bits> {
+        let is_value = self.op(term) == Op::BvValue;
+        is_value.then(|| Bits::from_words(self.width(term), self.params(term)))
+    }
+
+    /// Declare a function. The same name and sorts give the same function.
+    pub fn declare(&mut self, name: &str, params: &[Sort], result: Sort) -> Function {
+        let signature = Signature { name: name.into(), params: params.into(), result };
+        if let Some(&function) = self.declared.get(&signature) {
+            return function;
+        }
+        let function = self.add_function(signature.clone());
+        self.declared.insert(signature, function);
+        function
+    }
+
+    fn add_function(&mut self, signature: Signature) -> Function {
+        self.functions.push(signature);
+        Function(self.functions.len() as u32 - 1)
+    }
+
+    /// The name and the sorts of a function.
+    pub fn signature(&self, function: Function) -> &Signature {
+        &self.functions[function.0 as usize]
+    }
+
+    pub(crate) fn signature_of(&self, function: u32) -> &Signature {
+        &self.functions[function as usize]
+    }
+
+    /// Apply a declared function, or use a declared constant.
+    pub fn apply(&mut self, function: Function, args: &[Term]) -> Result<Term, String> {
+        self.add(Op::Apply, &[function.0], args)
+    }
+
+    /// The function that a term applies, if it does.
+    pub fn function(&self, term: Term) -> Option<Function> {
+        (self.op(term) == Op::Apply).then(|| Function(self.param(term, 0)))
+    }
+
+    /// Declare a constant.
+    pub fn constant(&mut self, name: &str, sort: Sort) -> Term {
+        let function = self.declare(name, &[], sort);
+        self.apply(function, &[]).expect("a constant takes no arguments")
+    }
+
+    /// A new constant that differs from all others, even from one with its name.
+    pub fn fresh(&mut self, name: &str, sort: Sort) -> Term {
+        let function =
+            self.add_function(Signature { name: name.into(), params: [].into(), result: sort });
+        self.apply(function, &[]).expect("a constant takes no arguments")
+    }
+
+    /// The sort `(_ BitVec width)`.
+    pub fn bit_vec_sort(&mut self, width: u32) -> Sort {
+        assert!(width > 0, "a bit-vector has at least one bit");
+        self.sorts.add(SortKind::BitVec(width))
+    }
+
+    /// The sort `(Array index element)`.
+    pub fn array_sort(&mut self, index: Sort, element: Sort) -> Sort {
+        self.sorts.add(SortKind::Array { index, element })
+    }
+
+    /// A sort of which nothing is known.
+    pub fn uninterpreted_sort(&mut self, name: &str, args: &[Sort]) -> Sort {
+        self.sorts.add(SortKind::Uninterpreted { name: name.into(), args: args.into() })
+    }
+
+    /// What a sort is made of.
+    pub fn sort_kind(&self, sort: Sort) -> &SortKind {
+        self.sorts.kind(sort)
+    }
+
+    /// The width of a bit-vector term.
+    pub fn width(&self, term: Term) -> u32 {
+        match self.sort_kind(self.sort(term)) {
+            SortKind::BitVec(width) => *width,
+            other => panic!("only bit-vectors have a width, not {other:?}"),
+        }
+    }
+
+    /// Whether a term is a formula.
+    pub fn is_bool(&self, term: Term) -> bool {
+        self.sort(term) == Sort::BOOL
+    }
+
+    /// A sort as SMT-LIB writes it.
+    pub fn show_sort(&self, sort: Sort) -> ShowSort<'_> {
+        ShowSort { terms: self, sort }
+    }
+
+    /// Replace terms by others of the same sort, wherever they occur.
+    pub fn substitute(&mut self, root: Term, replaced: &FxHashMap<Term, Term>) -> Term {
+        let mut results = replaced.clone();
+        let mut order = Vec::new();
+        let mut seen = FxHashSet::default();
+        // The insides of replaced terms don't matter.
+        self.visit(
+            &[root],
+            |term| !replaced.contains_key(&term) && seen.insert(term),
+            |term| order.push(term),
+        );
+        for term in order {
+            let args: Vec<Term> = self.args(term).iter().map(|arg| results[arg]).collect();
+            let result = if args == self.args(term) { term } else { self.with_args(term, &args) };
+            results.insert(term, result);
+        }
+        results[&root]
+    }
+
+    /// The same operator with other arguments, which must have the same sorts.
+    pub fn with_args(&mut self, term: Term, args: &[Term]) -> Term {
+        let params: Vec<u32> = self.params(term).collect();
+        self.store(self.op(term), self.sort(term), &params, args)
+    }
+
+    /// Visit all terms that the roots are made of, arguments before the terms that
+    /// use them. `is_new` is asked once for each use of a term, and returns true
+    /// at most once for each term.
+    pub fn visit(
+        &self,
+        roots: &[Term],
+        mut is_new: impl FnMut(Term) -> bool,
+        mut visit: impl FnMut(Term),
+    ) {
+        // Each entry is a term and how many of its arguments were looked at.
+        let mut open: Vec<(Term, usize)> = Vec::new();
+        for &root in roots {
+            if is_new(root) {
+                open.push((root, 0));
+            }
+            while let Some((term, next)) = open.last_mut() {
+                match self.args(*term).get(*next) {
+                    Some(&arg) => {
+                        *next += 1;
+                        if is_new(arg) {
+                            open.push((arg, 0));
+                        }
+                    }
+                    None => {
+                        visit(*term);
+                        open.pop();
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn hash_list(op: Op, sort: Sort, list: &[Term]) -> u64 {
+    hash(op, sort, list.iter().copied())
+}
+
+fn hash(op: Op, sort: Sort, list: impl Iterator<Item = Term>) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = FxHasher::default();
+    hasher.write_u32((op as u32) << 16 ^ sort.0);
+    list.for_each(|term| hasher.write_u32(term.0));
+    hasher.finish()
+}
+
+/// Prints a sort as SMT-LIB writes it.
+#[derive(Clone, Copy)]
+pub struct ShowSort<'a> {
+    terms: &'a Terms,
+    sort: Sort,
+}
+
+impl fmt::Display for ShowSort<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let show = |sort| self.terms.show_sort(sort);
+        match self.terms.sort_kind(self.sort) {
+            SortKind::Bool => write!(f, "Bool"),
+            SortKind::BitVec(width) => write!(f, "(_ BitVec {width})"),
+            SortKind::Array { index, element } => {
+                write!(f, "(Array {} {})", show(*index), show(*element))
+            }
+            SortKind::Uninterpreted { name, args } if args.is_empty() => {
+                write!(f, "{}", quoted(name))
+            }
+            SortKind::Uninterpreted { name, args } => {
+                write!(f, "({}", quoted(name))?;
+                args.iter().try_for_each(|&arg| write!(f, " {}", show(arg)))?;
+                write!(f, ")")
+            }
+        }
+    }
+}
+
+/// A symbol as SMT-LIB writes it: between bars if it isn't a simple one.
+pub fn quoted(name: &str) -> impl fmt::Display {
+    let is_simple = |c: char| c.is_ascii_alphanumeric() || "~!@$%^&*_-+=<>.?/".contains(c);
+    let simple = !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(is_simple)
+        && !RESERVED.contains(&name);
+    if simple { name.to_string() } else { format!("|{name}|") }
+}
+
+/// Words that SMT-LIB keeps for itself, so they need bars as names.
+const RESERVED: [&str; 11] =
+    ["_", "!", "as", "let", "exists", "forall", "match", "par", "BINARY", "DECIMAL", "NUMERAL"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_terms_are_stored_once() {
+        let mut terms = Terms::new();
+        let byte = terms.bit_vec_sort(8);
+        let (x, y) = (terms.constant("x", byte), terms.constant("y", byte));
+        let sum = terms.make(Op::BvAdd, &[x, y]);
+        assert_eq!(terms.make(Op::BvAdd, &[x, y]), sum);
+        assert_ne!(terms.make(Op::BvAdd, &[y, x]), sum);
+        assert_ne!(terms.fresh("x", byte), x);
+        let low = terms.make_indexed(Op::Extract, &[3, 0], &[sum]);
+        assert_eq!((terms.args(low), terms.param(low, 0), terms.width(low)), (&[sum][..], 3, 4));
+        // The same words at another width are another value.
+        let (five, long_five) = (terms.bits(&Bits::new(8, 5)), terms.bits(&Bits::new(9, 5)));
+        assert_ne!(five, long_five);
+        assert_eq!(terms.bits_of(long_five), Some(Bits::new(9, 5)));
+    }
+
+    #[test]
+    fn many_terms_survive_a_growing_table() {
+        let mut terms = Terms::new();
+        let numbers: Vec<Term> = (0..5000).map(|n| terms.bits(&Bits::new(32, n))).collect();
+        for (n, &term) in numbers.iter().enumerate() {
+            assert_eq!(terms.bits(&Bits::new(32, n as u64)), term);
+        }
+        assert_eq!(terms.len(), 5000);
+    }
+
+    #[test]
+    fn substitution_replaces_all_at_once() {
+        let mut terms = Terms::new();
+        let [a, b, c] = ["a", "b", "c"].map(|name| terms.constant(name, Sort::BOOL));
+        let not_a = terms.make(Op::Not, &[a]);
+        let formula = terms.make(Op::And, &[a, b, not_a]);
+        // `a` becomes `b` while `b` becomes `a`, and `not a` goes as a whole.
+        let swapped =
+            terms.substitute(formula, &[(a, b), (b, a), (not_a, c)].into_iter().collect());
+        assert_eq!(swapped, terms.make(Op::And, &[b, a, c]));
+        assert_eq!(terms.substitute(formula, &FxHashMap::default()), formula);
+    }
+
+    #[test]
+    fn sorts_print_as_in_smt_lib() {
+        let mut terms = Terms::new();
+        let byte = terms.bit_vec_sort(8);
+        let strange = terms.uninterpreted_sort("my sort", &[]);
+        let pair = terms.uninterpreted_sort("Pair", &[byte, strange]);
+        let array = terms.array_sort(byte, pair);
+        let shown = terms.show_sort(array).to_string();
+        assert_eq!(shown, "(Array (_ BitVec 8) (Pair (_ BitVec 8) |my sort|))");
+    }
+
+    #[test]
+    fn visiting_sees_arguments_first() {
+        let mut terms = Terms::new();
+        let (a, b) = (terms.constant("a", Sort::BOOL), terms.constant("b", Sort::BOOL));
+        let not_a = terms.make(Op::Not, &[a]);
+        let both = terms.make(Op::And, &[not_a, a, b]);
+        let (mut seen, mut order) = (Vec::new(), Vec::new());
+        let is_new = |term| {
+            !seen.contains(&term) && {
+                seen.push(term);
+                true
+            }
+        };
+        terms.visit(&[both, a], is_new, |term| order.push(term));
+        assert_eq!(order, [a, not_a, b, both]);
+    }
+}

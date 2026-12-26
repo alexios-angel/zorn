@@ -1,0 +1,176 @@
+//! Values, and models that give them to declared functions.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use num_bigint::BigUint;
+use num_traits::One;
+use rustc_hash::FxHashMap;
+
+use crate::bits::Bits;
+use crate::sort::{Sort, SortKind};
+use crate::terms::{Function, Terms};
+
+/// The value of a term. Its sort isn't part of it, because the term knows that.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Value {
+    /// A value of the sort `Bool`.
+    Bool(bool),
+    /// A bit-vector.
+    Bits(Bits),
+    /// An element of an uninterpreted sort. Different numbers are different
+    /// elements.
+    Element(u32),
+    /// An array.
+    Array(Arc<ArrayValue>),
+}
+
+/// An array: some places with their elements, and one element for all others.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct ArrayValue {
+    /// The places whose element isn't the default.
+    pub entries: BTreeMap<Value, Value>,
+    /// The element everywhere else.
+    pub default: Value,
+}
+
+impl ArrayValue {
+    /// The element at one place.
+    pub fn select(&self, index: &Value) -> &Value {
+        self.entries.get(index).unwrap_or(&self.default)
+    }
+
+    /// The array with another element at one place.
+    pub fn store(&self, index: Value, element: Value) -> ArrayValue {
+        let mut array = self.clone();
+        if element == array.default {
+            array.entries.remove(&index);
+        } else {
+            array.entries.insert(index, element);
+        }
+        array
+    }
+}
+
+impl Value {
+    /// The truth value of a formula.
+    pub fn as_bool(&self) -> bool {
+        match self {
+            Value::Bool(value) => *value,
+            other => panic!("expected a truth value, not {other:?}"),
+        }
+    }
+
+    /// The value of a bit-vector.
+    pub fn as_bits(&self) -> &Bits {
+        match self {
+            Value::Bits(bits) => bits,
+            other => panic!("expected a bit-vector, not {other:?}"),
+        }
+    }
+
+    /// The value of an array.
+    pub fn as_array(&self) -> &ArrayValue {
+        match self {
+            Value::Array(array) => array,
+            other => panic!("expected an array, not {other:?}"),
+        }
+    }
+}
+
+/// The meaning of a declared function: some arguments with their results, and one
+/// result for all others.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct FunctionValue {
+    /// The arguments with a result of their own.
+    pub entries: BTreeMap<Vec<Value>, Value>,
+    /// The result for all other arguments.
+    pub default: Value,
+}
+
+/// A meaning for declared functions and constants.
+#[derive(Clone, Default, Debug)]
+pub struct Model {
+    functions: FxHashMap<Function, FunctionValue>,
+}
+
+impl Model {
+    /// Say what a function gives for these arguments.
+    pub fn set(&mut self, terms: &Terms, function: Function, args: Vec<Value>, result: Value) {
+        self.functions
+            .entry(function)
+            .or_insert_with(|| {
+                let default = default_value(terms, terms.signature(function).result);
+                FunctionValue { entries: BTreeMap::new(), default }
+            })
+            .entries
+            .insert(args, result);
+    }
+
+    /// Replace the whole meaning of a function.
+    pub fn set_function(&mut self, function: Function, value: FunctionValue) {
+        self.functions.insert(function, value);
+    }
+
+    /// The meaning of a function, if the model has one.
+    pub fn function(&self, function: Function) -> Option<&FunctionValue> {
+        self.functions.get(&function)
+    }
+
+    /// What a function gives for these arguments. A function that the model
+    /// doesn't mention always gives the default value of its sort.
+    pub fn apply(&self, terms: &Terms, function: Function, args: &[Value]) -> Value {
+        match self.functions.get(&function) {
+            Some(value) => value.entries.get(args).unwrap_or(&value.default).clone(),
+            None => default_value(terms, terms.signature(function).result),
+        }
+    }
+}
+
+/// The value that a sort gets when nothing depends on it.
+pub fn default_value(terms: &Terms, sort: Sort) -> Value {
+    match *terms.sort_kind(sort) {
+        SortKind::Bool => Value::Bool(false),
+        SortKind::BitVec(width) => Value::Bits(Bits::zero(width)),
+        SortKind::Uninterpreted { .. } => Value::Element(0),
+        SortKind::Array { element, .. } => {
+            let default = default_value(terms, element);
+            Value::Array(Arc::new(ArrayValue { entries: BTreeMap::new(), default }))
+        }
+    }
+}
+
+/// How many values a sort has, unless there is no limit. An uninterpreted sort
+/// can be as large as a formula needs.
+fn num_values(terms: &Terms, sort: Sort) -> Option<BigUint> {
+    match *terms.sort_kind(sort) {
+        SortKind::Bool => Some(2u32.into()),
+        SortKind::BitVec(width) => Some(BigUint::one() << width),
+        SortKind::Uninterpreted { .. } => None,
+        SortKind::Array { index, element } => {
+            let (index, element) = (num_values(terms, index)?, num_values(terms, element)?);
+            // Larger numbers only matter for being larger than any count of entries.
+            let index = u32::try_from(&index).ok().filter(|&index| index <= 64)?;
+            Some(element.pow(index))
+        }
+    }
+}
+
+/// Whether two values of a sort are equal.
+///
+/// Arrays can be equal without looking the same: when all places have entries,
+/// the default doesn't matter.
+pub fn values_equal(terms: &Terms, sort: Sort, a: &Value, b: &Value) -> bool {
+    let SortKind::Array { index, element } = *terms.sort_kind(sort) else { return a == b };
+    if a == b {
+        return true;
+    }
+    let (a, b) = (a.as_array(), b.as_array());
+    let mut places: Vec<&Value> = a.entries.keys().chain(b.entries.keys()).collect();
+    places.sort_unstable();
+    places.dedup();
+    let equal = |a: &Value, b: &Value| values_equal(terms, element, a, b);
+    let all_places = num_values(terms, index).is_some_and(|count| count == places.len().into());
+    places.iter().all(|place| equal(a.select(place), b.select(place)))
+        && (all_places || equal(&a.default, &b.default))
+}
