@@ -1,0 +1,10 @@
+incremental/QF_UFLIA/kind/DRAGON_13.ec.smt2
+incremental/QF_UFLIA/kind/DRAGON_1_e1_14612_e2_2653_e7_4370.ec.smt2
+incremental/QF_UFLIA/kind/DRAGON_all_e2_6104_e7_5856.ec.smt2
+incremental/QF_UFLIA/kind/FIREFLY_9.ec.smt2
+incremental/QF_UFLIA/kind/FIREFLY_all_e2_2924.ec.smt2
+incremental/QF_UFLIA/kind/MESI_3_e2_819_e1_1145.ec.smt2
+incremental/QF_UFLIA/kind/MOESI_1_e3_1884_e7_1875.ec.smt2
+incremental/QF_UFLIA/kind/car_4_e3_57_e4_1047.ec.smt2
+incremental/QF_UFLIA/kind/durationThm_1_e3_389_e7_358.ec.smt2
+incremental/QF_UFLIA/kind/ticket3i_all.ec.smt2
