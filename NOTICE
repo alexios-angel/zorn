@@ -1,0 +1,14 @@
+Zorn
+Copyright 2026 Alexios Angel
+
+Licensed under Apache-2.0 WITH LLVM-exception. See LICENSE.
+
+Parts that come from other projects, each under its own licence:
+
+- tests/oxiz: scripts from OxiZ 0.3.4 (github.com/cool-japan/oxiz).
+  Copyright 2026 COOLJAPAN OU (Team KitaSan), Apache-2.0. See
+  LICENSES/OxiZ.txt.
+
+- crates/zorn-sat follows the search and the inprocessing of CaDiCaL
+  (github.com/arminbiere/cadical) and takes its tuned constants from there.
+  Copyright by the CaDiCaL authors, MIT. See LICENSES/CaDiCaL.txt.
