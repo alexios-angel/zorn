@@ -49,6 +49,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
+name = "zorn-bv"
+version = "0.1.0"
+dependencies = [
+ "hashbrown",
+ "rustc-hash",
+ "zorn-sat",
+ "zorn-term",
+]
+
+[[package]]
 name = "zorn-check"
 version = "0.1.0"
 

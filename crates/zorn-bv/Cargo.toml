@@ -1,0 +1,18 @@
+[package]
+name = "zorn-bv"
+description = "Circuits for formulas and bit-vectors, and their clauses"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hashbrown = { version = "0.16", default-features = false }
+rustc-hash = "2"
+zorn-sat.path = "../zorn-sat"
+zorn-term.path = "../zorn-term"
