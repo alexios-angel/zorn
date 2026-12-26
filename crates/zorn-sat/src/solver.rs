@@ -243,8 +243,15 @@ impl Solver {
     }
 
     /// Tell the theory about this variable from now on.
+    ///
+    /// If the variable already has its final value, the theory will hear that, and
+    /// may hear about others for a second time.
     pub fn observe(&mut self, var: Var) {
+        self.backtrack(0);
         self.observed[var.index()] = true;
+        if self.fixed(var.positive()) != 0 {
+            self.told = 0;
+        }
     }
 
     /// Say which variables the next questions depend on.
