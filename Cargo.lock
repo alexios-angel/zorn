@@ -60,6 +60,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "zorn-rewrite"
+version = "0.1.0"
+dependencies = [
+ "zorn-term",
+]
+
+[[package]]
 name = "zorn-sat"
 version = "0.1.0"
 dependencies = [
