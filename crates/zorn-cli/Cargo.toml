@@ -1,0 +1,19 @@
+[package]
+name = "zorn-cli"
+description = "The zorn command"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "zorn"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+zorn-sat.path = "../zorn-sat"
