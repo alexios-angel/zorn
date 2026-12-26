@@ -1,0 +1,15 @@
+[package]
+name = "zorn-sat"
+description = "Zorn's SAT solver: CDCL with inprocessing, a theory interface and LRAT proofs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+zorn-check.path = "../zorn-check"
