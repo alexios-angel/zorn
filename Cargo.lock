@@ -70,6 +70,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zorn-euf"
+version = "0.1.0"
+dependencies = [
+ "hashbrown",
+ "rustc-hash",
+ "zorn-sat",
+ "zorn-term",
+]
+
+[[package]]
 name = "zorn-rewrite"
 version = "0.1.0"
 dependencies = [
