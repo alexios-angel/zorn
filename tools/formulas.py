@@ -11,7 +11,7 @@ import argparse
 import random
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
-from itertools import permutations
+from itertools import permutations, product
 from typing import NamedTuple
 
 BOOL = "Bool"
@@ -122,10 +122,37 @@ def declared_sorts(rng: random.Random, _: list[str]) -> list[str]:
     return ["U", "V"][: rng.choice([0, 1, 1, 2])]
 
 
+def array_sorts(rng: random.Random, sorts: list[str]) -> list[str]:
+    """Choose what arrays hold, and by what their places are named."""
+    count = rng.choice([1, 1, 2])
+    chosen = [f"(Array {rng.choice(sorts)} {rng.choice(sorts)})" for _ in range(count)]
+    return list(dict.fromkeys(chosen))
+
+
+def arrays(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
+    """Give the operations on each array sort."""
+    for sort in sorts:
+        if not sort.startswith("(Array"):
+            continue
+        [(place, element)] = [
+            pair for pair in product(sorts, repeat=2) if sort == f"(Array {' '.join(pair)})"
+        ]
+        yield Operation("select", (sort, place), element)
+        yield from [Operation("store", (sort, place, element), sort)] * 3
+        # cvc5 only takes literals here, so terms that aren't are rare.
+        literal = {BOOL: "false"}.get(element, element.replace("(_ BitVec", "(_ bv1"))
+        if element not in ("U", "V"):
+            yield Operation(f"((as const {sort}) {literal})", (), sort)
+        if rng.random() < 0.1:
+            yield Operation(f"(as const {sort})", (element,), sort)
+
+
 THEORIES = {
     "bv": Theory(bit_vector_sorts, bit_vectors),
     # Its functions are declared while the script is written.
     "uf": Theory(declared_sorts, lambda _rng, _sorts: iter(())),
+    # This comes last, because its places and elements have the other sorts.
+    "arrays": Theory(array_sorts, arrays),
 }
 
 
@@ -288,7 +315,7 @@ def main() -> None:
     """Print one script."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,uf")
+    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,uf,arrays")
     options = parser.parse_args()
     print("\n".join(Writer(options.seed, options.theories.split(",")).write()))
 

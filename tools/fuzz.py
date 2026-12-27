@@ -169,7 +169,7 @@ def main() -> None:
     parser.add_argument("files", nargs="*", type=Path, help="scripts, instead of random ones")
     parser.add_argument("--count", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=0, help="the first seed")
-    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,uf")
+    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,uf,arrays")
     parser.add_argument("--jobs", type=int, default=5)
     parser.add_argument("--keep", type=Path, default=RELEASE.parent / "fuzz")
     options = parser.parse_args()

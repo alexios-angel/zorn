@@ -12,7 +12,7 @@ RELEASE = Path(__file__).resolve().parent.parent / "target/release"
 ZORN = [str(RELEASE / "zorn"), "-in"]
 JUDGES = {
     "z3": ["z3", "-in"],
-    "cvc5": ["cvc5", "--incremental", "--lang=smt2", "/dev/stdin"],
+    "cvc5": ["cvc5", "--incremental", "--arrays-exp", "--lang=smt2", "/dev/stdin"],
     "bitwuzla": ["bitwuzla"],
 }
 TOKEN = re.compile(r';[^\n]*|"(?:[^"]|"")*"|\|[^|]*\||[()]|[^\s()"|;]+')
