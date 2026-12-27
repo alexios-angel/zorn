@@ -14,6 +14,7 @@
 
 #[cfg(test)]
 mod check;
+mod expand;
 mod matching;
 mod pattern;
 mod rewriter;

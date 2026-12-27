@@ -105,7 +105,7 @@ fn for_each_choice<T: Clone>(lists: &[Vec<T>], mut visit: impl FnMut(&[T])) {
 }
 
 /// Whether two terms have the same value for all values of their letters.
-fn check_equal(terms: &Terms, letters: &[Term], a: Term, b: Term) -> Result<(), String> {
+pub(crate) fn check_equal(terms: &Terms, letters: &[Term], a: Term, b: Term) -> Result<(), String> {
     let sorts: Vec<Sort> = letters.iter().map(|&letter| terms.sort(letter)).collect();
     let lists: Vec<Vec<Value>> = sorts.iter().map(|&sort| values(terms, sort)).collect();
     let mut wrong = None;

@@ -6,20 +6,22 @@
 
 use zorn_term::{Bits, Op, Term, Terms};
 
+use crate::expand::without_products;
+
 /// Larger sums keep the shape that they have. Otherwise every sum that uses a long
 /// one would get a copy of it.
 const MAX_PARTS: usize = 12;
 
 /// Terms with their factors, and a constant.
 #[derive(Clone)]
-struct Sum {
-    parts: Vec<(Term, Bits)>,
-    constant: Bits,
+pub(crate) struct Sum {
+    pub(crate) parts: Vec<(Term, Bits)>,
+    pub(crate) constant: Bits,
 }
 
 impl Sum {
     /// The sum that a term stands for. Nothing, if it's too large.
-    fn of(terms: &Terms, term: Term) -> Option<Sum> {
+    pub(crate) fn of(terms: &Terms, term: Term) -> Option<Sum> {
         let width = terms.width(term);
         let mut sum = Sum { parts: Vec::new(), constant: Bits::zero(width) };
         let mut open = vec![(term, Bits::one(width))];
@@ -109,7 +111,7 @@ impl Sum {
     }
 }
 
-fn is_sum(terms: &Terms, term: Term) -> bool {
+pub(crate) fn is_sum(terms: &Terms, term: Term) -> bool {
     matches!(terms.op(term), Op::BvAdd | Op::BvNot)
 }
 
@@ -220,23 +222,14 @@ pub(crate) fn simplify_equation(terms: &mut Terms, term: Term) -> Option<Term> {
         return None;
     }
     let mut sum = Sum::of(terms, a)?.minus(Sum::of(terms, b)?);
+    if let Some(simpler) = without_products(terms, &sum) {
+        sum = simpler;
+    }
     let result = match &sum.parts[..] {
         [] => terms.bool(sum.constant.is_zero()),
         [(unknown, factor)] => solve(terms, *unknown, factor, &sum.constant.neg()),
-        parts => {
-            // Turn the signs around if that makes the first part positive.
-            let lowest = Bits::min_signed(sum.constant.width());
-            let first = parts.iter().find(|(_, factor)| *factor != lowest);
-            if first.is_some_and(|(_, factor)| factor.is_negative()) {
-                sum.negate();
-            }
-            let is_left = |(_, factor): &(Term, Bits)| !factor.is_negative() || *factor == lowest;
-            let (left, right) = sum.parts.into_iter().partition(is_left);
-            let zero = Bits::zero(lowest.width());
-            let left = Sum { parts: left, constant: zero };
-            let mut right = Sum { parts: right, constant: sum.constant };
-            right.negate();
-            let (left, right) = (left.build(terms), right.build(terms));
+        _ => {
+            let (left, right) = two_sides(terms, sum);
             if (left, right) == (a, b) || (right, left) == (a, b) {
                 return None;
             }
@@ -244,6 +237,23 @@ pub(crate) fn simplify_equation(terms: &mut Terms, term: Term) -> Option<Term> {
         }
     };
     (result != term).then_some(result)
+}
+
+/// The two sides of the equation that says that a sum is zero. No factor has a sign, apart
+/// from the lowest number, which is its own opposite.
+fn two_sides(terms: &mut Terms, mut sum: Sum) -> (Term, Term) {
+    // Turn the signs around if that makes the first part positive.
+    let lowest = Bits::min_signed(sum.constant.width());
+    let first = sum.parts.iter().find(|(_, factor)| *factor != lowest);
+    if first.is_some_and(|(_, factor)| factor.is_negative()) {
+        sum.negate();
+    }
+    let is_left = |(_, factor): &(Term, Bits)| !factor.is_negative() || *factor == lowest;
+    let (left, right) = sum.parts.into_iter().partition(is_left);
+    let left = Sum { parts: left, constant: Bits::zero(lowest.width()) };
+    let mut right = Sum { parts: right, constant: sum.constant };
+    right.negate();
+    (left.build(terms), right.build(terms))
 }
 
 /// The solution of `factor * unknown = constant`. The factor isn't zero.
