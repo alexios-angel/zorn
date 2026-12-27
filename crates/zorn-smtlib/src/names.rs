@@ -5,6 +5,8 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap;
 use zorn_term::{Function, Sort, Term};
 
+use crate::datatypes::{Family, Generic};
+
 /// What a name stands for inside a term.
 #[derive(Clone)]
 pub(crate) enum Meaning {
@@ -14,6 +16,8 @@ pub(crate) enum Meaning {
     Term(Term),
     /// A definition with parameters.
     Macro(Rc<Macro>),
+    /// What belongs to a datatype with parameters.
+    Generic(Generic),
 }
 
 /// `(define-fun name (parameters) sort body)`
@@ -30,6 +34,8 @@ pub(crate) enum SortMeaning {
     Declared(usize),
     /// From `define-sort`.
     Defined(Rc<SortMacro>),
+    /// One of the datatypes that were declared together.
+    Datatype(Rc<Family>, usize),
     /// A parameter of `define-sort`.
     Given(Sort),
 }

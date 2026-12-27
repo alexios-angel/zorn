@@ -9,6 +9,7 @@ use zorn_smtlib::Script;
 use zorn_term::{Op, Rational, SortKind, Term, Terms};
 
 use crate::arrays::is_read;
+use crate::data;
 use crate::floats;
 use crate::instances::{self, Examples};
 use crate::replay::inside;
@@ -189,7 +190,7 @@ impl<'p> Checker<'_, 'p> {
             }
             "fp_bits" => self.equation(clause).map(|pair| self.bits.push(pair)).is_some(),
             "la_definition" => numbers::is_definition(self.terms, clause),
-            _ => return Ok(None),
+            _ => return Ok(data::is_lemma(self.terms, rule, clause)),
         }))
     }
 
@@ -226,6 +227,7 @@ impl<'p> Checker<'_, 'p> {
             "evaluate" => is_evaluation(self.terms, a, b),
             "define" => is_definition(self.terms, a, b),
             "conjunction" => is_same_conjunction(self.terms, a, b),
+            "dt_simplify" => data::is_simplified(self.terms, a, b),
             "commute" => is_commuted(self.terms, a, b),
             "number" => numbers::is_same(self.terms, a, b)?,
             "polynomial" => polynomial::same(self.terms, a, b)?,

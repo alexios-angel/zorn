@@ -32,6 +32,15 @@
 //!   that a step is right: it can only try it. `@fp.bits.x` gives the bits of `x`, in the order
 //!   in which IEEE 754 stores them, and a way to round has its place in the list RNE, RNA, RTP,
 //!   RTN, RTZ, from 0 on.
+//! - `dt_simplify`: what a field or a tester gives for a term that a constructor made, or what an
+//!   equation between two such terms says.
+//! - `dt_collapse`: the same for a term that is equal to one that a constructor made.
+//! - `dt_distinct` and `dt_injective`: two constructors never make equal terms, and the same one
+//!   only does for equal arguments.
+//! - `dt_split` and `dt_unique`: a value was built by one of the constructors, and by no more.
+//! - `dt_inst`: a value that was built by a constructor is what that makes of the value's fields.
+//! - `dt_cycle`: no value is inside of itself. Each equation has a part of a term on the left that
+//!   is inside of the term on the right of the equation before.
 //! - `array_ext`: two arrays are equal, or `@array_deq_diff` of them is a place where they
 //!   differ.
 //!

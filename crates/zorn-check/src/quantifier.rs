@@ -11,6 +11,8 @@ use zorn_term::{Bits, Evaluator, Model, Op, Rational, Sort, SortKind, Term, Term
 const MAX_INSTANCES: usize = 20_000;
 /// How many formulas that nobody knows can be left open, to see if they matter.
 const MAX_OPEN: usize = 4;
+/// How many values of a datatype are tried. If there are fewer, these are all.
+const NUM_DATA: usize = 64;
 
 pub(crate) struct Trial<'a> {
     terms: &'a mut Terms,
@@ -114,6 +116,18 @@ impl<'a> Trial<'a> {
                 // No sort is empty, so without names the model says nothing about it.
                 let are_all = !elements.is_empty();
                 (elements, are_all)
+            }
+            SortKind::Datatype { .. } => {
+                // Arrays and declared sorts can have more values than these.
+                let is_open = |&sort: &Sort| {
+                    let kind = self.terms.sort_kind(sort);
+                    matches!(kind, SortKind::Array { .. } | SortKind::Uninterpreted { .. })
+                };
+                let is_open = self.terms.sorts_inside(sort).iter().any(is_open);
+                let some = self.terms.some_values(sort, NUM_DATA);
+                let are_all = some.len() < NUM_DATA && !is_open;
+                let some = some.iter().filter_map(|value| self.terms.value_term(sort, value));
+                (some.collect(), are_all)
             }
             _ => (Vec::new(), false),
         }

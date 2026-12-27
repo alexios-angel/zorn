@@ -11,12 +11,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_arith::comparison;
 use zorn_array::{Clash, Parts, check_arrays, congruence, difference, wrong_applications};
 use zorn_bv::Circuits;
+use zorn_data::{Built, check_datatypes};
 use zorn_euf::shared_equations;
 use zorn_proof::{Context, Proof, Textbook};
 use zorn_rewrite::Facts;
 use zorn_sat::{Lit, Outcome};
 use zorn_term::{
-    Bits, Evaluator, Function, Lemma, Model, Op, Rational, Sort, SortKind, Term, Terms, Value,
+    Bits, Evaluator, Function, Lemma, Model, Op, Rational, Role, Sort, SortKind, Term, Terms, Value,
 };
 
 use crate::answer::Reason;
@@ -249,7 +250,9 @@ impl<E: Encoder> Engine<E> {
             _ => false,
         };
         match *cx.terms.sort_kind(cx.terms.sort(term)) {
-            SortKind::Uninterpreted { .. } => self.add_to_classes(cx, term),
+            SortKind::Uninterpreted { .. } | SortKind::Datatype { .. } => {
+                self.add_to_classes(cx, term)
+            }
             SortKind::Array { index, .. } => {
                 if matches!(cx.terms.sort_kind(index), SortKind::Array { .. }) {
                     return Err(Reason::Unsupported("an array with arrays as its indices".into()));
@@ -270,7 +273,6 @@ impl<E: Encoder> Engine<E> {
                 self.meet_number(cx, term)
             }
             SortKind::Int | SortKind::Real => Ok(()),
-            SortKind::Datatype { .. } => Err(Reason::Unsupported("a datatype".into())),
             SortKind::Rounding | SortKind::Float(_) => unreachable!("they became bit-vectors"),
         }
     }
@@ -368,10 +370,19 @@ impl<E: Encoder> Engine<E> {
         }
         self.num_lemmas += lemmas.len() as u64;
         for lemma in &lemmas {
-            self.add_lemma(cx, lemma, |_, _| true)?;
+            self.add_lemma(cx, lemma, is_simplified)?;
             self.meet_leaves(cx)?;
         }
-        Ok(Some(lemmas.into_iter().flat_map(|lemma| lemma.clause).collect()))
+        let mut formulas = Vec::new();
+        // The search has to decide what a lemma says, or it would break it again.
+        for &formula in lemmas.iter().flat_map(|lemma| &lemma.clause) {
+            let is_simplified = is_simplified(cx.terms, formula);
+            formulas.push(match is_simplified {
+                true => cx.rewriter.rewrite(cx.terms, formula),
+                false => formula,
+            });
+        }
+        Ok(Some(formulas))
     }
 
     /// The assumptions that can't be true together, after there was no model.
@@ -392,7 +403,17 @@ impl<E: Encoder> Engine<E> {
             }
             Err(clashes) => return Ok(clashes.iter().map(|clash| clash.lemma(terms)).collect()),
         };
-        Ok(wrong.into_iter().map(|(a, b)| congruence(terms, a, b)).collect())
+        if !wrong.is_empty() || !terms.has_datatypes() {
+            return Ok(wrong.into_iter().map(|(a, b)| congruence(terms, a, b)).collect());
+        }
+        let (mut values, _) = self.values(terms, &nothing).expect("the arrays are right");
+        match check_datatypes(terms, &self.only_relevant(&self.unknowns), &mut values) {
+            Ok(_) => Ok(Vec::new()),
+            Err(broken) if broken.is_empty() => {
+                Err(Reason::Unsupported("datatypes with arrays of few values".into()))
+            }
+            Err(broken) => Ok(broken.iter().map(|one| one.lemma(terms)).collect()),
+        }
     }
 
     fn only_relevant(&self, terms: &[Term]) -> Vec<Term> {
@@ -455,7 +476,7 @@ impl<E: Encoder> Engine<E> {
     pub(crate) fn model(&self, terms: &Terms) -> Model {
         let nothing = Model::default();
         let (mut values, arrays) = self.values(terms, &nothing).expect("the model is right");
-        self.fill_model(terms, &mut values, &arrays)
+        self.fill_model(terms, &mut values, &arrays).0
     }
 
     /// The elements of uninterpreted sorts: one for each class of equal terms.
@@ -473,24 +494,46 @@ impl<E: Encoder> Engine<E> {
         elements
     }
 
-    /// The model in which the unknowns and these arrays have these values.
-    fn fill_model(&self, terms: &Terms, values: &mut Evaluator<'_>, arrays: &[Term]) -> Model {
+    /// The values of datatypes, in place of the elements that the search has for them.
+    fn data(&self, terms: &Terms, values: &mut Evaluator<'_>) -> Built {
+        if !terms.has_datatypes() {
+            return Built::default();
+        }
+        let unknowns = self.only_relevant(&self.unknowns);
+        check_datatypes(terms, &unknowns, values).expect("the model is right")
+    }
+
+    /// The model in which the unknowns and these arrays have these values, and the values that
+    /// it has for datatypes.
+    fn fill_model(
+        &self,
+        terms: &Terms,
+        values: &mut Evaluator<'_>,
+        arrays: &[Term],
+    ) -> (Model, Built) {
         let mut model = Model::default();
         for (sort, size) in self.elements(terms).sizes {
-            model.set_size(sort, size);
+            if !matches!(terms.sort_kind(sort), SortKind::Datatype { .. }) {
+                model.set_size(sort, size);
+            }
         }
+        let data = self.data(terms, values);
+        for (sort, largest) in data.largest_elements(terms) {
+            model.set_size(sort, model.size(sort).max(largest + 1));
+        }
+        let mut real_value = |term| data.value_of(terms, term, values);
         for unknown in self.only_relevant(&self.unknowns).into_iter().chain(arrays.iter().copied())
         {
-            if let Some(function) = terms.function(unknown) {
-                let args = terms.args(unknown).iter().map(|&arg| values.value(arg)).collect();
-                model.set(terms, function, args, values.value(unknown));
+            if let Some(function) = terms.function(unknown).filter(|&one| !terms.is_defined(one)) {
+                let args = terms.args(unknown).iter().map(|&arg| real_value(arg)).collect();
+                model.set(terms, function, args, real_value(unknown));
             }
         }
         // Then fewer instances of the quantifiers are false.
         if !self.quantifiers.is_empty() {
             model.use_common_defaults();
         }
-        model
+        (model, data)
     }
 }
 
@@ -580,10 +623,7 @@ impl Engine<Circuits> {
             if is_right && broken.is_empty() {
                 return Ok(true);
             }
-            // The search has to decide what a lemma says, or it would break it again.
-            let simple = |formula: &Term| cx.rewriter.rewrite(cx.terms, *formula);
-            let formulas: Vec<Term> = broken.iter().map(simple).collect();
-            self.add_relevant(cx.terms, &formulas);
+            self.add_relevant(cx.terms, &broken);
         }
         Ok(false)
     }
@@ -686,22 +726,30 @@ impl Engine<Textbook> {
     }
 }
 
+/// Whether a formula of a lemma gets into its simplest form first. An equation between terms of
+/// a datatype doesn't, nor does a test: the rewriter knows what a constructor is, and would make
+/// formulas of them that say nothing about these terms.
+fn is_simplified(terms: &Terms, formula: Term) -> bool {
+    let atom = if terms.op(formula) == Op::Not { terms.args(formula)[0] } else { formula };
+    let is_data = |term: Term| !terms.constructors(terms.sort(term)).is_empty();
+    let is_test = matches!(terms.role_of(atom), Some(Role::Tester(_)));
+    !is_test && !(terms.op(atom) == Op::Eq && is_data(terms.args(atom)[0]))
+}
+
 fn is_array(terms: &Terms, term: Term) -> bool {
     matches!(terms.sort_kind(terms.sort(term)), SortKind::Array { .. })
 }
 
 /// Whether the congruence closure looks into a term.
 fn belongs_to_classes(terms: &Terms, term: Term) -> bool {
-    let is_uninterpreted =
-        |sort: Sort| matches!(terms.sort_kind(sort), SortKind::Uninterpreted { .. });
     let is_simple = |function: Function| {
         let signature = terms.signature(function);
         let sorts = signature.params.iter().chain([&signature.result]);
-        sorts.copied().all(|sort| sort == Sort::BOOL || is_uninterpreted(sort))
+        sorts.copied().all(|sort| sort == Sort::BOOL || terms.has_classes(sort))
     };
     let args = terms.args(term);
     match terms.function(term) {
         Some(function) => !args.is_empty() && is_simple(function),
-        None => terms.op(term) == Op::Eq && is_uninterpreted(terms.sort(args[0])),
+        None => terms.op(term) == Op::Eq && terms.has_classes(terms.sort(args[0])),
     }
 }

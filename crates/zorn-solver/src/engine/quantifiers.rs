@@ -178,13 +178,21 @@ impl Engine<Circuits> {
     fn known(&self, terms: &Terms) -> Known {
         let nothing = Model::default();
         let (mut values, arrays) = self.values(terms, &nothing).expect("the model is right");
-        let model = self.fill_model(terms, &mut values, &arrays);
+        let (model, data) = self.fill_model(terms, &mut values, &arrays);
         let mut known = Known { model, ..Known::default() };
-        for &term in self.unknowns.iter().chain(&self.parts.arrays) {
-            if self.is_relevant(term) && !terms.is_quantifier(term) {
-                known.add(terms, &mut values, term);
-            }
+        let all = [&self.unknowns[..], &self.parts.arrays].concat();
+        let used = self.only_relevant(&all);
+        let mut real = Evaluator::new(terms, &nothing);
+        used.iter().for_each(|&term| real.set(term, data.value_of(terms, term, &mut values)));
+        for term in used.into_iter().filter(|&term| !terms.is_quantifier(term)) {
+            known.add(terms, &mut real, term);
         }
+        self.add_quantifiers(&mut known, &mut values);
+        known
+    }
+
+    /// Say which quantifiers the question depends on, and whether they are true.
+    fn add_quantifiers(&self, known: &mut Known, values: &mut Evaluator<'_>) {
         for (place, quantifier) in self.quantifiers.iter().enumerate() {
             if self.is_relevant(quantifier.term) {
                 let value = values.value(quantifier.term);
@@ -192,7 +200,6 @@ impl Engine<Circuits> {
                 known.others.push((quantifier.term, value));
             }
         }
-        known
     }
 
     /// Add lemmas for the quantifiers that the model doesn't fit. Returns their formulas, or

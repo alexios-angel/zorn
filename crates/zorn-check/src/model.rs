@@ -39,7 +39,10 @@ fn read_again(steps: &[Step], model: &str) -> Result<Judge, String> {
     }
     for step in steps {
         match &step.declared {
-            None => judge.run(&step.chunk)?,
+            None => {
+                judge.run(&step.chunk)?;
+                judge.define_fields(&step.chunk, &definitions)?;
+            }
             Some(name) => {
                 let definition = definitions.get(name.as_str());
                 let definition =
@@ -84,6 +87,28 @@ impl Judge {
         let command = self.script.command(&mut self.terms, chunk);
         if let Command::Assert { formula, .. } = command.map_err(|error| error.message)? {
             self.formulas.push((formula, chunk.error(String::new()).line));
+        }
+        Ok(())
+    }
+
+    /// After a datatype was declared, the model can say what its fields give for the values of
+    /// other constructors.
+    fn define_fields(
+        &mut self,
+        declaration: &Chunk,
+        definitions: &HashMap<&str, &str>,
+    ) -> Result<(), String> {
+        if !declaration.text.contains("(declare-datatype") {
+            return Ok(());
+        }
+        for (name, definition) in definitions {
+            let Some(field) = name.strip_prefix(Terms::OPEN_FIELD) else { continue };
+            // The arguments of the datatype can follow.
+            let field = field.split(' ').next().unwrap_or(field);
+            if declaration.text.contains(field) {
+                self.declare_elements(definition)?;
+                self.run(&chunk(definition))?;
+            }
         }
         Ok(())
     }

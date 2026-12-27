@@ -15,6 +15,7 @@ workspace = true
 rustc-hash.workspace = true
 zorn-arith.workspace = true
 zorn-array.workspace = true
+zorn-data.workspace = true
 zorn-bv.workspace = true
 zorn-euf.workspace = true
 zorn-fp.workspace = true

@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 use zorn_term::{Evaluator, Model, Op, Term, Terms, Value};
 
+use crate::data::simplify_data;
 use crate::linear::{divides_by_zero, is_about_numbers, simplify_number};
 use crate::pattern::Rule;
 use crate::quantifier::simplify_quantifier;
@@ -52,6 +53,8 @@ pub enum Reason {
     Order,
     /// A quantifier became simpler, or went away.
     Quantifier,
+    /// What a constructor, a field or a tester says is clear.
+    Data,
 }
 
 /// Simplifies terms, and remembers how.
@@ -164,25 +167,33 @@ impl Rewriter {
         if let Some(result) = define(terms, term) {
             return Some((Reason::Definition, result));
         }
+        if let Some(result) = simplify_data(terms, term) {
+            return Some((Reason::Data, result));
+        }
         for (place, rule) in &BY_OP[terms.op(term) as usize] {
             if let Some(result) = rule.apply(terms, term) {
                 return Some((Reason::Rule(*place), result));
             }
         }
-        match terms.op(term) {
-            Op::And => simplify_and(terms, term).map(|result| (Reason::Conjunction, result)),
-            // Sums and products choose the order of their parts themselves.
-            Op::BvAdd => simplify_sum(terms, term).map(|result| (Reason::Sum, result)),
-            Op::BvMul => match simplify_product(terms, term) {
-                Some(result) => Some((Reason::Product, result)),
-                None => simplify_sum(terms, term).map(|result| (Reason::Sum, result)),
-            },
-            Op::Eq => match simplify_equation(terms, term) {
-                Some(result) => Some((Reason::Sum, result)),
-                None => in_order(terms, term),
-            },
-            _ => in_order(terms, term),
-        }
+        last_step(terms, term)
+    }
+}
+
+/// One step for a term that no rule of the tables fits.
+fn last_step(terms: &mut Terms, term: Term) -> Option<(Reason, Term)> {
+    match terms.op(term) {
+        Op::And => simplify_and(terms, term).map(|result| (Reason::Conjunction, result)),
+        // Sums and products choose the order of their parts themselves.
+        Op::BvAdd => simplify_sum(terms, term).map(|result| (Reason::Sum, result)),
+        Op::BvMul => match simplify_product(terms, term) {
+            Some(result) => Some((Reason::Product, result)),
+            None => simplify_sum(terms, term).map(|result| (Reason::Sum, result)),
+        },
+        Op::Eq => match simplify_equation(terms, term) {
+            Some(result) => Some((Reason::Sum, result)),
+            None => in_order(terms, term),
+        },
+        _ => in_order(terms, term),
     }
 }
 

@@ -15,16 +15,17 @@ USES = {
     "zorn-arith": "sat term",
     "zorn-array": "term",
     "zorn-bv": "sat term",
+    "zorn-data": "term",
     "zorn-euf": "sat term",
     "zorn-fp": "rewrite term",
     "zorn-quant": "term",
     "zorn-proof": "arith rewrite sat smtlib term",
-    "zorn-solver": "arith array bv euf fp proof quant rewrite sat term",
+    "zorn-solver": "arith array bv data euf fp proof quant rewrite sat term",
     "zorn-check": "proof rewrite smtlib term",
     "zorn-cli": "sat smtlib solver term",
     "zorn-py": "rewrite smtlib solver term",
 }
-THEORIES = ["zorn-arith", "zorn-array", "zorn-bv", "zorn-euf", "zorn-fp", "zorn-quant"]
+THEORIES = ["zorn-arith", "zorn-array", "zorn-bv", "zorn-data", "zorn-euf", "zorn-fp", "zorn-quant"]
 
 # Crates that run a program while they are built, and what it does. It has to be read before
 # a crate is added here.

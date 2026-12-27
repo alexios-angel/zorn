@@ -5,6 +5,7 @@
 //! Tests try both of these for all inputs.
 
 mod arrays;
+mod data;
 mod floats;
 mod instances;
 pub mod lrat;

@@ -300,8 +300,10 @@ impl Simplifier {
     }
 }
 
+/// Whether a term is an unknown without arguments. A constructor without any is a value.
 fn is_constant(terms: &Terms, term: Term) -> bool {
-    terms.op(term) == Op::Apply && terms.args(term).is_empty()
+    let is_alone = terms.op(term) == Op::Apply && terms.args(term).is_empty();
+    is_alone && terms.role_of(term).is_none()
 }
 
 /// What a fact says about constants: pairs of a constant and what it's equal to.

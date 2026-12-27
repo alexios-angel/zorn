@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use zorn_term::{Op, SortKind, Term, Terms};
+use zorn_term::{Op, Term, Terms};
 
 /// How many parts of a formula are looked at. More could only find more equations.
 const MAX_PARTS: usize = 1000;
@@ -74,7 +74,7 @@ impl Classes {
 }
 
 fn is_uninterpreted(terms: &Terms, term: Term) -> bool {
-    matches!(terms.sort_kind(terms.sort(term)), SortKind::Uninterpreted { .. })
+    terms.has_classes(terms.sort(term))
 }
 
 #[cfg(test)]

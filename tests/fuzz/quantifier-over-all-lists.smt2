@@ -1,0 +1,6 @@
+(declare-datatype Chain ((empty) (link (item Bool) (rest Chain))))
+(declare-fun c () Chain)
+(assert (=> (item c) (forall ((q Chain)) ((_ is link) q)) false))
+(check-sat)
+(assert (forall ((q Chain)) (=> (item q) ((_ is link) q))))
+(check-sat)

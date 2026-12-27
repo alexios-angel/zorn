@@ -72,6 +72,7 @@ impl Textbook {
                 "quantifier"
             }
             Reason::Number => "number",
+            Reason::Data => "dt_simplify",
         };
         let equation = terms.make(Op::Eq, &[term, next]);
         self.proof.add(Step { clause: vec![equation], rule, premises, args })

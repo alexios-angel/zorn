@@ -562,6 +562,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "zorn-data"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+ "zorn-term",
+]
+
+[[package]]
 name = "zorn-euf"
 version = "0.1.0"
 dependencies = [
@@ -649,6 +657,7 @@ dependencies = [
  "zorn-array",
  "zorn-bv",
  "zorn-check",
+ "zorn-data",
  "zorn-euf",
  "zorn-fp",
  "zorn-proof",

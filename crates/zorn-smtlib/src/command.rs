@@ -113,8 +113,8 @@ struct Scope {
 /// Reads the commands of one script, and remembers what its names mean.
 #[derive(Clone, Default)]
 pub struct Script {
-    names: Names<Meaning>,
-    sorts: Names<SortMeaning>,
+    pub(crate) names: Names<Meaning>,
+    pub(crate) sorts: Names<SortMeaning>,
     /// The terms that got a name from `:named`.
     named: Vec<(String, Term)>,
     /// Commands that were refused, although the answers depend on them.
@@ -192,6 +192,8 @@ impl Script {
             "check-sat-assuming" => self.assumptions(terms, lexer).map(Command::CheckSatAssuming),
             "declare-const" | "declare-fun" | "declare-sort" | "define-const" | "define-fun"
             | "define-sort" => return self.declaration(terms, lexer),
+            "declare-datatype" => return self.declare_datatypes(terms, lexer, false),
+            "declare-datatypes" => return self.declare_datatypes(terms, lexer, true),
             "echo" => match lexer.expect()? {
                 Token::String(text) => Ok(Command::Echo(text.to_string())),
                 _ => lexer.wrong("expected a string"),
@@ -219,14 +221,7 @@ impl Script {
                 self.reset_assertions();
                 return Ok(Command::ResetAssertions);
             }
-            "set-info" => {
-                keyword(lexer)?;
-                if !lexer.skip_if(Token::Close)? {
-                    lexer.skip_expression()?;
-                    lexer.close()?;
-                }
-                return Ok(Command::Done);
-            }
+            "set-info" => return skip_info(lexer),
             "set-logic" => Ok(Command::SetLogic(lexer.symbol()?.to_string())),
             "set-option" => return self.set_option(lexer),
             "simplify" => self.term(terms, lexer).map(Command::Simplify),
@@ -236,7 +231,7 @@ impl Script {
         Ok(command)
     }
 
-    fn reader<'a, 't>(
+    pub(crate) fn reader<'a, 't>(
         &'a mut self,
         terms: &'a mut Terms,
         lexer: &'a mut Lexer<'t>,
@@ -328,25 +323,36 @@ impl Script {
         Ok(Command::Assert { formula, name })
     }
 
-    /// `(name (sorts) sort)` and its relatives.
-    fn declaration(&mut self, terms: &mut Terms, lexer: &mut Lexer<'_>) -> Result<Command> {
-        let command = lexer.text_from(lexer.at);
+    /// A name that no function has yet.
+    pub(crate) fn new_name<'t>(&self, lexer: &mut Lexer<'t>) -> Result<&'t str> {
         let name = lexer.symbol()?;
-        let is_taken = match command {
-            "declare-sort" | "define-sort" => {
-                matches!(name, "Bool" | "Int" | "Real" | "Array" | "RoundingMode")
-                    || self.sorts.get(name).is_some()
-            }
-            _ => self.names.get(name).is_some(),
-        };
-        if is_taken {
+        if self.names.get(name).is_some() {
             return lexer.wrong(format!("{name} has a meaning already"));
         }
         let by_zero = [Op::Div, Op::IntDiv, Op::Mod].map(Terms::by_zero_name);
-        let is_reserved = by_zero.contains(&Some(name)) || name.starts_with(Terms::OPEN_CASE);
+        let is_reserved = by_zero.contains(&Some(name))
+            || [Terms::OPEN_CASE, Terms::OPEN_FIELD].iter().any(|start| name.starts_with(start));
         if !self.is_model && is_reserved {
             return lexer.wrong(format!("{name} is a name that belongs to the solver"));
         }
+        Ok(name)
+    }
+
+    /// A name that no sort has yet.
+    pub(crate) fn new_sort_name<'t>(&self, lexer: &mut Lexer<'t>) -> Result<&'t str> {
+        let name = lexer.symbol()?;
+        let is_taken = matches!(name, "Bool" | "Int" | "Real" | "Array" | "RoundingMode")
+            || self.sorts.get(name).is_some();
+        if is_taken { lexer.wrong(format!("{name} has a meaning already")) } else { Ok(name) }
+    }
+
+    /// `(name (sorts) sort)` and its relatives.
+    fn declaration(&mut self, terms: &mut Terms, lexer: &mut Lexer<'_>) -> Result<Command> {
+        let command = lexer.text_from(lexer.at);
+        let name = match command {
+            "declare-sort" | "define-sort" => self.new_sort_name(lexer)?,
+            _ => self.new_name(lexer)?,
+        };
         match command {
             "declare-const" => return self.declare(terms, lexer, name, false),
             "declare-fun" => return self.declare(terms, lexer, name, true),
@@ -504,6 +510,16 @@ impl Script {
         lexer.close()?;
         Ok(Command::SetOption { name, value })
     }
+}
+
+/// `:name value)`, or `:name)`.
+fn skip_info(lexer: &mut Lexer<'_>) -> Result<Command> {
+    keyword(lexer)?;
+    if !lexer.skip_if(Token::Close)? {
+        lexer.skip_expression()?;
+        lexer.close()?;
+    }
+    Ok(Command::Done)
 }
 
 fn keyword(lexer: &mut Lexer<'_>) -> Result<String> {

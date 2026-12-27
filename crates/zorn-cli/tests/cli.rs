@@ -257,7 +257,7 @@ fn scripts_from_oxiz_are_never_answered_wrongly() {
         threads.into_iter().map(|thread| thread.join().unwrap()).sum()
     });
     // A few of the others need a model that Zorn can't find, so the time ends them.
-    assert_eq!((num_right, scripts.len() - num_right), (167, 50), "right answers, and no answers");
+    assert_eq!((num_right, scripts.len() - num_right), (177, 40), "right answers, and no answers");
 }
 
 /// Whether the answers to a script are what its line in the list says. None may be wrong.

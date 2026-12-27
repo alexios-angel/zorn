@@ -4,7 +4,8 @@ use std::fmt::Write;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_term::{
-    ArrayValue, Function, Model, Op, Rational, Sort, SortKind, Term, Terms, Value, quoted,
+    ArrayValue, Function, Model, Op, Rational, Role, Signature, Sort, SortKind, Term, Terms, Value,
+    quoted,
 };
 
 use crate::floats::{show_float, show_rounding};
@@ -149,7 +150,12 @@ fn head(terms: &Terms, term: Term) -> String {
     match op {
         Op::Apply => {
             let function = terms.function(term).expect("an application has a function");
-            quoted(&terms.signature(function).name).to_string()
+            let name = quoted(&terms.signature(function).name).to_string();
+            match terms.role(function) {
+                Some(Role::Tester(_)) => format!("(_ is {name})"),
+                Some(Role::Constructor(_)) => qualified(terms, name, terms.sort(term)),
+                _ => name,
+            }
         }
         // Only somebody who looks into a quantifier meets a variable without a name.
         Op::Var => quoted(terms.variable_name(term)).to_string(),
@@ -164,23 +170,43 @@ fn head(terms: &Terms, term: Term) -> String {
     }
 }
 
+/// The name of a constructor. If the datatype has parameters, the arguments don't always say
+/// what they are.
+fn qualified(terms: &Terms, name: String, sort: Sort) -> String {
+    match terms.sort_kind(sort) {
+        SortKind::Datatype { args, .. } if !args.is_empty() => {
+            format!("(as {name} {})", terms.show_sort(sort))
+        }
+        _ => name,
+    }
+}
+
 /// A value as SMT-LIB writes it.
 pub fn show_value(terms: &Terms, sort: Sort, value: &Value) -> String {
     match (value, terms.sort_kind(sort)) {
         (Value::Bool(value), _) => value.to_string(),
         (Value::Bits(bits), _) => bits.to_string(),
         (Value::Number(number), _) => show_number(sort, number),
-        (Value::Rounding(rounding), _) => show_rounding(*rounding).to_string(),
-        (Value::Float(float), _) => show_float(float),
+        (Value::Rounding(value), _) => show_rounding(*value).to_string(),
+        (Value::Float(value), _) => show_float(value),
         (Value::Element(number), SortKind::Uninterpreted { name, .. }) => {
-            let element = format!("@{name}_{number}");
-            format!("(as {} {})", quoted(&element), terms.show_sort(sort))
+            format!("(as {} {})", quoted(&format!("@{name}_{number}")), terms.show_sort(sort))
         }
         (Value::Array(array), &SortKind::Array { index, element }) => {
             show_array(terms, sort, (index, element), array)
         }
+        (Value::Data(place, args), _) => show_data(terms, sort, *place as usize, args),
         (value, kind) => panic!("{value:?} isn't a value of {kind:?}"),
     }
+}
+
+/// What a constructor makes of these arguments.
+fn show_data(terms: &Terms, sort: Sort, place: usize, args: &[Value]) -> String {
+    let Signature { name, params, .. } = terms.signature(terms.constructors(sort)[place].function);
+    let name = qualified(terms, quoted(name).to_string(), sort);
+    let args = params.iter().zip(args);
+    let args: Vec<String> = args.map(|(&sort, arg)| show_value(terms, sort, arg)).collect();
+    if args.is_empty() { name } else { format!("({name} {})", args.join(" ")) }
 }
 
 /// SMT-LIB has no negative numerals, and writes a fraction as a division.
@@ -228,23 +254,29 @@ pub fn show_model(
     let is_open_case = |one: &Function| terms.signature(*one).name.starts_with(Terms::OPEN_CASE);
     let mut open_cases: Vec<Function> = model.functions().filter(is_open_case).collect();
     open_cases.sort_unstable_by_key(|&one| &terms.signature(one).name);
-    for function in functions.chain(by_zero).chain(open_cases) {
-        let signature = terms.signature(function);
-        let params: Vec<String> = (signature.params.iter().enumerate())
-            .map(|(place, &sort)| format!("(x!{place} {})", terms.show_sort(sort)))
-            .collect();
-        let body = show_function(terms, model, function);
-        writeln!(
-            text,
-            "  (define-fun {} ({}) {}\n    {body})",
-            quoted(&signature.name),
-            params.join(" "),
-            terms.show_sort(signature.result)
-        )
-        .expect("writing to a string can't fail");
+    let is_field = |one: &Function| matches!(terms.role(*one), Some(Role::Field(..)));
+    let fields = model.functions().filter(is_field);
+    // The declaration of a datatype says what its functions are.
+    let functions = functions.filter(|&function| terms.role(function).is_none());
+    for function in functions.chain(by_zero).chain(open_cases).chain(fields) {
+        text += &show_definition(terms, model, function);
     }
     text.push(')');
     text
+}
+
+fn show_definition(terms: &Terms, model: &Model, function: Function) -> String {
+    let signature = terms.signature(function);
+    let name = match terms.role(function) {
+        Some(Role::Field(..)) => terms.field_name(function),
+        _ => signature.name.to_string(),
+    };
+    let params: Vec<String> = (signature.params.iter().enumerate())
+        .map(|(place, &sort)| format!("(x!{place} {})", terms.show_sort(sort)))
+        .collect();
+    let result = terms.show_sort(signature.result);
+    let body = show_function(terms, model, function);
+    format!("  (define-fun {} ({}) {result}\n    {body})\n", quoted(&name), params.join(" "))
 }
 
 /// The body of a function's definition: one `ite` for each entry.

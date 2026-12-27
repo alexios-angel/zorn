@@ -189,6 +189,11 @@ fn what_isnt_supported_has_a_name() {
              (assert (forall ((m (Array Int U))) (= (select m 0) a)))",
             "arrays",
         ),
+        (
+            "(declare-sort U 0) (declare-datatype Box ((none) (box (thing U)))) (declare-const a U)
+             (assert (forall ((b Box)) (= (thing b) a)))",
+            "datatypes with elements",
+        ),
     ] {
         let reply = run(&format!("{script} (check-sat) (get-info :reason-unknown)"));
         assert!(reply.starts_with("unknown") && reply.contains(hint), "{reply}");

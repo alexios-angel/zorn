@@ -270,7 +270,7 @@ fn errors_say_where_and_what() {
             "1:13: @div0 is a name that belongs to the solver",
         ),
         ("(assert (= x z))", "1:14: unknown or unsupported function z"),
-        ("(assert (match s ((q a))))", "1:10: match isn't supported yet"),
+        ("(assert (match s ((q a))))", "1:18: match needs a term of a datatype"),
         ("(assert (forall () a))", "1:18: expected an opening parenthesis"),
         ("(assert (forall ((q S)) q))", "1:26: the body of forall is a formula, not S"),
         ("(assert (forall ((q S)) (= q s)) q)", "1:34: expected a closing parenthesis"),

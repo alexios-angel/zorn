@@ -14,6 +14,7 @@
 
 #[cfg(test)]
 mod check;
+mod data;
 mod expand;
 mod facts;
 mod linear;

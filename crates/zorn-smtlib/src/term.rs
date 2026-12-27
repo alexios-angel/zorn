@@ -6,9 +6,10 @@ use num_bigint::{BigInt, BigUint};
 use rustc_hash::FxHashSet;
 use zorn_term::{Bits, Op, Rational, Sort, SortKind, Term, Terms};
 
+use crate::datatypes::Generic;
 use crate::floats::short_name;
 use crate::lexer::{Lexer, Result, Token};
-use crate::names::{Macro, Meaning, Names, SortMacro, SortMeaning};
+use crate::names::{Macro, Meaning, Names, SortMeaning};
 
 /// What is applied to arguments.
 enum Head {
@@ -28,6 +29,19 @@ enum Open<'t> {
     Annotated,
     /// `(forall (variables) `. Until its end, the variables are constants.
     Quantifier(Quantifier),
+    /// `(match `
+    Subject,
+    /// `(match term (case ... (pattern `. The last case has no result yet.
+    Case(Match),
+}
+
+/// A `match` whose last case is being read.
+struct Match {
+    subject: Term,
+    /// The places of the constructors, if the cases aren't for all, and the results.
+    cases: Vec<(Option<usize>, Term)>,
+    case: Option<usize>,
+    names_before: usize,
 }
 
 /// A quantifier whose body is being read, and how many names and patterns there were before.
@@ -122,6 +136,11 @@ impl<'t> TermReader<'_, 't> {
                 self.lexer.close()?;
                 self.quantify(quantifier, term).map(Some)
             }
+            Open::Subject => {
+                self.lexer.open()?;
+                self.next_case(term, Vec::new(), open)
+            }
+            Open::Case(case) => self.end_case(case, term, open),
             Open::Annotated => {
                 let before = self.named.len();
                 self.attributes(term)?;
@@ -131,6 +150,40 @@ impl<'t> TermReader<'_, 't> {
                 Ok(Some(term))
             }
         }
+    }
+
+    /// After the term of a case: another case, or the end of the `match`.
+    fn end_case(
+        &mut self,
+        Match { subject, mut cases, case, names_before }: Match,
+        term: Term,
+        open: &mut Vec<Open<'t>>,
+    ) -> Result<Option<Term>> {
+        self.lexer.close()?;
+        self.names.forget(names_before);
+        cases.push((case, term));
+        if !self.lexer.skip_if(Token::Close)? {
+            return self.next_case(subject, cases, open);
+        }
+        self.lexer.close()?;
+        self.matched(subject, &cases).map(Some).or_else(|error| self.lexer.wrong(error))
+    }
+
+    /// `(pattern `, after the other cases of a `match`.
+    fn next_case(
+        &mut self,
+        subject: Term,
+        cases: Vec<(Option<usize>, Term)>,
+        open: &mut Vec<Open<'t>>,
+    ) -> Result<Option<Term>> {
+        if self.terms.constructors(self.terms.sort(subject)).is_empty() {
+            return self.lexer.wrong("match needs a term of a datatype");
+        }
+        self.lexer.open()?;
+        let names_before = self.names.len();
+        let case = self.case(subject)?;
+        open.push(Open::Case(Match { subject, cases, case, names_before }));
+        Ok(None)
     }
 
     /// After a term in the bindings of a `let`: another binding, or the body.
@@ -179,7 +232,11 @@ impl<'t> TermReader<'_, 't> {
                 open.push(self.variables(Op::Exists)?);
                 return Ok(None);
             }
-            Token::Symbol(name @ ("match" | "lambda" | "choice")) => {
+            Token::Symbol("match") => {
+                open.push(Open::Subject);
+                return Ok(None);
+            }
+            Token::Symbol(name @ ("lambda" | "choice")) => {
                 return self.lexer.wrong(format!("{name} isn't supported yet"));
             }
             Token::Symbol(name) => self.head(name, Vec::new())?,
@@ -287,6 +344,9 @@ impl<'t> TermReader<'_, 't> {
         match self.lexer.symbol()? {
             "_" => {
                 let name = self.lexer.symbol()?;
+                if name == "is" {
+                    return self.tester().map(Head::Meaning);
+                }
                 let mut params = Vec::new();
                 while !self.lexer.skip_if(Token::Close)? {
                     params.push(self.lexer.number_u32()?);
@@ -302,10 +362,29 @@ impl<'t> TermReader<'_, 't> {
                         SortKind::Array { .. } => Ok(Head::Op(Op::ConstArray, vec![sort.index()])),
                         _ => self.lexer.wrong("(as const ...) needs an array sort"),
                     },
-                    _ => self.head(name, Vec::new()),
+                    _ => match self.generic(name) {
+                        Some(generic) => self.qualified(&generic, sort),
+                        None => self.head(name, Vec::new()),
+                    },
                 }
             }
             other => self.lexer.wrong(format!("expected _ or as, not {other}")),
+        }
+    }
+
+    /// The meaning of a name, if it belongs to a datatype with parameters.
+    fn generic(&self, name: &str) -> Option<Generic> {
+        match self.names.get(name) {
+            Some(Meaning::Generic(generic)) => Some(generic.clone()),
+            _ => None,
+        }
+    }
+
+    /// The function that a name stands for in a datatype.
+    fn qualified(&mut self, generic: &Generic, sort: Sort) -> Result<Head> {
+        match self.qualified_function(generic, sort) {
+            Some(function) => Ok(Head::Meaning(Meaning::Function(function))),
+            None => self.lexer.wrong("this belongs to another sort"),
         }
     }
 
@@ -347,6 +426,10 @@ impl<'t> TermReader<'_, 't> {
             return Ok(var);
         }
         self.lexer.at = at;
+        if let Some(generic) = self.generic(name) {
+            let head = self.qualified(&generic, sort)?;
+            return self.apply(&head, &[]);
+        }
         let term = self.atom(Token::Symbol(name))?;
         if self.terms.sort(term) == sort {
             Ok(term)
@@ -387,7 +470,14 @@ impl<'t> TermReader<'_, 't> {
             Head::Op(op, params) => {
                 self.terms.add(*op, params, args).and_then(|term| self.with_open_case(term))
             }
-            Head::Meaning(Meaning::Function(function)) => self.terms.apply(*function, args),
+            Head::Meaning(Meaning::Function(function)) => {
+                self.terms.apply(*function, args).and_then(|term| self.with_open_field(term))
+            }
+            Head::Meaning(Meaning::Generic(generic)) => {
+                let function = self.generic_function(generic, args);
+                let term = function.and_then(|function| self.terms.apply(function, args));
+                term.and_then(|term| self.with_open_field(term))
+            }
             Head::Meaning(Meaning::Term(term)) if args.is_empty() => Ok(*term),
             Head::Meaning(Meaning::Term(_)) => Err("this is a constant, not a function".into()),
             Head::Meaning(Meaning::Macro(definition)) => self.expand(definition, args),
@@ -533,10 +623,13 @@ impl<'t> TermReader<'_, 't> {
             (Some(SortMeaning::Declared(arity)), _, args) if arity == args.len() => {
                 Ok(self.terms.uninterpreted_sort(name, args))
             }
+            (Some(SortMeaning::Datatype(family, member)), _, args) => {
+                self.datatype(&family, member, args)
+            }
             (Some(SortMeaning::Defined(definition)), _, args)
                 if definition.params.len() == args.len() =>
             {
-                self.defined_sort(&definition, args)
+                self.sort_from(&definition.text, &definition.params, args)
             }
             (Some(_), _, _) => self.lexer.wrong(format!("{name} takes another number of sorts")),
             (None, "Bool", []) => Ok(Sort::BOOL),
@@ -553,12 +646,18 @@ impl<'t> TermReader<'_, 't> {
         }
     }
 
-    fn defined_sort(&mut self, definition: &SortMacro, args: &[Sort]) -> Result<Sort> {
+    /// Read a sort, with these sorts for the parameters in its text.
+    pub(crate) fn sort_from(
+        &mut self,
+        text: &str,
+        params: &[String],
+        args: &[Sort],
+    ) -> Result<Sort> {
         let before = self.sorts.len();
-        for (param, &arg) in definition.params.iter().zip(args) {
+        for (param, &arg) in params.iter().zip(args) {
             self.sorts.add(param, SortMeaning::Given(arg));
         }
-        let mut lexer = Lexer::new(&definition.text);
+        let mut lexer = Lexer::new(text);
         let mut reader = TermReader {
             lexer: &mut lexer,
             terms: self.terms,

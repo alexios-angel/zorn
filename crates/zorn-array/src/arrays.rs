@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use zorn_term::{
-    ArrayValue, Bits, Evaluator, Lemma, Op, Sort, SortKind, Term, Terms, Value, default_value,
+    ArrayValue, Bits, Evaluator, Lemma, Op, Sort, SortKind, Term, Terms, Value, default_element,
 };
 
 /// The rule for lemmas about reads and writes.
@@ -331,7 +331,7 @@ impl Search<'_, '_, '_> {
             }
             let default = match elements.first() {
                 Some(&element) => self.values.value(element),
-                None => default_value(self.terms, self.element_sort(start)),
+                None => default_element(self.terms, self.element_sort(start)),
             };
             group.into_iter().for_each(|array| defaults[array] = Some(default.clone()));
         }
@@ -376,8 +376,7 @@ impl Search<'_, '_, '_> {
         }
         // One of the places wasn't written, or they were all that there are. Only other sorts
         // can have more elements than those that have names.
-        let sort = self.terms.sort_kind(self.sorts(group[0]).0);
-        self.needs_small_sort |= matches!(sort, SortKind::Uninterpreted { .. });
+        self.needs_small_sort |= self.terms.has_classes(self.sorts(group[0]).0);
     }
 
     /// Places of which one isn't written in a group of arrays, or else all that there are.

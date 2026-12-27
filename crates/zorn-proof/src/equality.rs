@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use zorn_term::{Op, SortKind, Term, Terms};
+use zorn_term::{Op, Sort, Term, Terms};
 
 /// A clause that is true by a rule without premises.
 pub(crate) struct Axiom {
@@ -86,8 +86,8 @@ impl Closure<'_> {
         let (mut seen, mut all) = (FxHashSet::default(), Vec::new());
         // Inside of bit-vectors and arrays, equality has other reasons.
         let matters = |term| {
-            let sort = terms.sort_kind(terms.sort(term));
-            matches!(sort, SortKind::Bool | SortKind::Uninterpreted { .. }) && seen.insert(term)
+            let sort = terms.sort(term);
+            (sort == Sort::BOOL || terms.has_classes(sort)) && seen.insert(term)
         };
         terms.visit(clause, matters, |term| all.push(term));
         let (yes, no) = (terms.bool(true), terms.bool(false));

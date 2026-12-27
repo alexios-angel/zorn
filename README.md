@@ -85,14 +85,15 @@ Zorn can't do yet, such as powers and tactics, isn't there or raises a `Z3Except
 ## What it can do
 
 Formulas about truth values, fixed-width integers (bit-vectors), integers, reals, floating-point
-numbers, arrays and unknown functions, with `push`, `pop`, assumptions, models, unsat cores, proofs,
-and limits on steps, time and memory. `forall` and `exists` work for all of these but floating-point
-numbers.
+numbers, arrays, datatypes and unknown functions, with `push`, `pop`, assumptions, models, unsat
+cores, proofs, and limits on steps, time and memory. `forall` and `exists` work for all of these but
+floating-point numbers.
 
 - An array can hold other arrays, but they can't be its indices yet.
 - Unknown integers and reals can't be multiplied or divided by each other.
 - Floating-point numbers can't be turned into reals or back unless they are known, and arrays of them
   can't be compared.
+- Datatypes can't have floating-point numbers or arrays of themselves in them.
 - For some questions with quantifiers there is no way to know when to stop, so set a limit. A model
   says how many elements each declared sort has, in a comment.
 
@@ -141,6 +142,7 @@ pre-commit install
 | `zorn-arith` | sums of integers and reals, with bounds |
 | `zorn-fp` | floating-point numbers, which become bit-vectors |
 | `zorn-array` | lemmas for functions and arrays, added when a model needs them |
+| `zorn-data` | lemmas for datatypes, and their values in a model |
 | `zorn-proof` | proofs: a simpler way to clauses, with a reason for each |
 | `zorn-solver` | sessions that bring all of these together |
 | `zorn-check` | checks models and proofs, with no code from the search |
