@@ -11,7 +11,7 @@ use zorn_sat::{Budget, Interrupt, Lit};
 use zorn_term::{Evaluator, Model, Op, SortKind, Term, Terms, Value};
 
 use crate::answer::{Answer, Limits, Reason};
-use crate::engine::{Engine, work_out};
+use crate::engine::{Engine, Room, work_out};
 use crate::floats::without_floats;
 use crate::simplify::Simplifier;
 
@@ -88,7 +88,8 @@ impl Solver {
         self.interrupt = Some(Arc::new(is_over));
     }
 
-    fn budget(&self, limits: &Limits) -> Budget {
+    /// What these limits allow, from now on. An interrupt counts too.
+    pub fn budget(&self, limits: &Limits) -> Budget {
         match &self.interrupt {
             Some(interrupt) => limits.budget().with_interrupt(Arc::clone(interrupt)),
             None => limits.budget(),
@@ -171,9 +172,13 @@ impl Solver {
 
     /// Is there a model in which all asserted formulas and these assumptions are true?
     pub fn check(&mut self, assumptions: &[Term], limits: &Limits) -> Answer {
+        self.check_within(assumptions, &mut self.budget(limits))
+    }
+
+    /// Like [`Solver::check`], for one of many questions that have a budget together.
+    pub fn check_within(&mut self, assumptions: &[Term], budget: &mut Budget) -> Answer {
         self.model = None;
         self.core = Core::default();
-        let budget = &mut self.budget(limits);
         match self.find_model(assumptions, budget) {
             Ok(Some(model)) => {
                 self.model = Some(model);
@@ -182,6 +187,18 @@ impl Solver {
             Ok(None) => Answer::Unsat,
             Err(reason) => Answer::Unknown(reason),
         }
+    }
+
+    /// How far a number can go from the model while no comparison changes, after
+    /// [`Answer::Sat`]. Returns nothing if that isn't clear, or if the question said nothing
+    /// about the number.
+    pub fn room(&mut self, term: Term, budget: &mut Budget) -> Result<Option<Room>, Reason> {
+        assert!(self.model.is_some(), "the last answer was sat");
+        let cx = &mut Context { terms: &mut self.terms, rewriter: &mut self.rewriter, budget };
+        let mark = self.simplifier.mark();
+        let simple = self.simplifier.simplify(cx, term);
+        self.simplifier.go_back(mark);
+        self.engine.room(cx, simple?)
     }
 
     /// The simplest form of a term that the rewriting rules find. The assertions don't

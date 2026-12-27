@@ -6,6 +6,7 @@
 //! from arrays, are unknowns at first, and get lemmas once a model contradicts them.
 
 mod quantifiers;
+mod room;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_arith::comparison;
@@ -27,6 +28,7 @@ use crate::simplify::Simplifier;
 use crate::theories::Theories;
 use quantifiers::Quantifier;
 pub(crate) use quantifiers::{has_quantifier, work_out};
+pub use room::Room;
 
 /// What a question depends on.
 #[derive(Default)]

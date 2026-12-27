@@ -32,6 +32,12 @@ impl NumberTerms {
         true
     }
 
+    /// The unknown for a term, if there is one. A whole number is the same one as a real one.
+    pub(crate) fn unknown(&self, terms: &Terms, term: Term) -> Option<Unknown> {
+        let term = if terms.op(term) == Op::ToReal { terms.args(term)[0] } else { term };
+        self.unknowns.get(&term).copied()
+    }
+
     /// The unknown for a sum of terms that are known here.
     pub(crate) fn sum(&self, numbers: &mut Numbers, parts: Vec<(Term, Rational)>) -> Unknown {
         let parts = parts.into_iter().map(|(term, factor)| (self.unknowns[&term], factor));

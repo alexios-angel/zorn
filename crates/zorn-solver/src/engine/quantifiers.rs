@@ -191,6 +191,10 @@ impl Engine<Circuits> {
         known
     }
 
+    pub(super) fn has_relevant_quantifiers(&self) -> bool {
+        self.quantifiers.iter().any(|quantifier| self.is_relevant(quantifier.term))
+    }
+
     /// Say which quantifiers the question depends on, and whether they are true.
     fn add_quantifiers(&self, known: &mut Known, values: &mut Evaluator<'_>) {
         for (place, quantifier) in self.quantifiers.iter().enumerate() {

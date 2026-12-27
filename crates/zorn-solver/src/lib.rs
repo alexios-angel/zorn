@@ -31,6 +31,7 @@ mod skeleton;
 mod theories;
 
 pub use answer::{Answer, Limits, Reason};
+pub use engine::Room;
 pub use session::{Core, Solver};
 pub use zorn_proof::Proof;
 pub use zorn_sat::Stop;
