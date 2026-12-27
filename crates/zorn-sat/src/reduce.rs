@@ -74,7 +74,14 @@ impl Solver {
                 }
             }
             hints.push(self.clauses.id(clause));
-            self.replace_lits(clause, &kept, &hints);
+            if kept.len() > 1 {
+                return self.replace_lits(clause, &kept, &hints);
+            }
+            // A theory can explain a literal by others that were false long before, and then
+            // nobody notices when only this one is left.
+            let id = self.derive(&kept, &hints);
+            self.install(&kept, false, 0, id);
+            self.clauses.mark_garbage(clause);
         }
     }
 
@@ -98,6 +105,27 @@ impl Solver {
                     self.watch(clause);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_late_explanation_can_leave_one_literal_or_none() {
+        for (units, is_contradictory) in [(1, false), (2, true)] {
+            let mut solver = Solver::new();
+            let [a, b, c] = [0; 3].map(|_| solver.new_var().positive());
+            solver.add_theory_clause(&[a, b]);
+            for lit in &[!a, !b][..units] {
+                solver.add_clause(&[*lit]);
+            }
+            solver.add_theory_clause(&[c, a]);
+            solver.collect_garbage();
+            assert_eq!(solver.contradictory, is_contradictory);
+            assert!(solver.refs.is_empty() && solver.fixed(c) > 0);
         }
     }
 }
