@@ -80,6 +80,22 @@ or if it never applies.
    and `model` collects the values.
 4. Compare it with the slowest and simplest version that you can write, on random formulas, as
    [`zorn-euf`](crates/zorn-euf/tests/random.rs) does.
+5. Add its sorts and operations to `THEORIES` in [formulas.py](tools/formulas.py), and compare Zorn
+   with other solvers.
+
+### Compare with other solvers
+
+You need [uv](https://docs.astral.sh/uv/), and at least one of `z3`, `cvc5` and `bitwuzla` on the
+`PATH`:
+
+```sh
+cargo build --release
+tools/fuzz.py --count 1000
+```
+
+It writes random scripts, and compares the answers of all solvers. `zorn-check` checks the models,
+and another solver the unsat cores. A script that shows a fault is made small and kept in
+`target/fuzz`. Give it files, and it examines these instead.
 
 ## Licence
 

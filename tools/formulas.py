@@ -1,0 +1,297 @@
+#!/usr/bin/env -S uv run --script
+"""Write random SMT-LIB scripts.
+
+Every script is well sorted, and the same seed always gives the same script. To cover
+another theory, add its sorts and its operations to THEORIES.
+"""
+
+from __future__ import annotations
+
+import argparse
+import random
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator
+from itertools import permutations
+from typing import NamedTuple
+
+BOOL = "Bool"
+OPTIONS = ["(set-option :produce-models true)", "(set-option :produce-unsat-cores true)"]
+
+# Operations on two bit-vectors of the same width. Products and quotients are apart,
+# because wide ones are hard for every solver.
+SUMS = ("bvadd", "bvsub", "bvand", "bvor", "bvxor", "bvnand", "bvnor", "bvxnor")
+SHIFTS = ("bvshl", "bvlshr", "bvashr")
+PRODUCTS = ("bvmul", "bvudiv", "bvurem", "bvsdiv", "bvsrem", "bvsmod")
+ORDER = ("bvult", "bvule", "bvugt", "bvuge", "bvslt", "bvsle", "bvsgt", "bvsge")
+OVERFLOWS = ("bvuaddo", "bvsaddo", "bvusubo", "bvssubo", "bvsdivo")
+PRODUCT_OVERFLOWS = ("bvumulo", "bvsmulo")
+
+
+class Operation(NamedTuple):
+    """What a term can start with. Without parameters it is a whole term."""
+
+    head: str
+    params: tuple[str, ...]
+    result: str
+
+
+class Theory(NamedTuple):
+    """Functions that choose sorts, given those so far, and operations for all sorts."""
+
+    sorts: Callable[[random.Random, list[str]], list[str]]
+    operations: Callable[[random.Random, list[str]], Iterator[Operation]]
+
+
+def core(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
+    """Truth values, equality and choice."""
+    yield from (Operation(head, (), BOOL) for head in ("true", "false"))
+    yield Operation("not", (BOOL,), BOOL)
+    for head in ("and", "or", "xor", "=>"):
+        yield Operation(head, (BOOL,) * rng.choice([2, 2, 3]), BOOL)
+    for sort in sorts:
+        yield Operation("=", (sort,) * rng.choice([2, 2, 3]), BOOL)
+        yield Operation("distinct", (sort,) * rng.choice([2, 3]), BOOL)
+        yield Operation("ite", (BOOL, sort, sort), sort)
+
+
+def bit_vector(width: int) -> str:
+    """Give the sort of the bit-vectors of a width."""
+    return f"(_ BitVec {width})"
+
+
+def widths(sorts: list[str]) -> list[int]:
+    """Give the widths of the bit-vector sorts among some sorts."""
+    return [int(sort.split()[2][:-1]) for sort in sorts if sort.startswith("(_ BitVec")]
+
+
+def bit_vector_sorts(rng: random.Random, _: list[str]) -> list[str]:
+    """Choose widths that can be joined and cut into each other."""
+    first = rng.choice([1, 2, 3, 4, 4, 5, 6, 7, 8, 8, 12, 16, 32, 33, 64, 65])
+    second = rng.choice([1, 2, 3, 4, 8, first])
+    chosen = [first, second, first + second][: rng.randint(1, 3)]
+    return [bit_vector(width) for width in dict.fromkeys(chosen)]
+
+
+def bit_vectors(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
+    """Give every operation of the logic QF_BV that fits the widths."""
+    for width in widths(sorts):
+        yield from one_width(rng, width)
+    for wide, narrow in permutations(widths(sorts), 2):
+        yield from two_widths(rng, wide, narrow, wide - narrow in widths(sorts))
+
+
+def one_width(rng: random.Random, width: int) -> Iterator[Operation]:
+    """Give literals and operations of one width."""
+    sort, top = bit_vector(width), 1 << width
+    for value in (0, 1, top - 1, top // 2, rng.randrange(top), rng.randrange(top)):
+        yield Operation(f"(_ bv{value % top} {width})", (), sort)
+    has_products = width <= 8 or rng.random() < 0.1
+    for head in SUMS + SHIFTS + PRODUCTS * has_products:
+        yield Operation(head, (sort, sort), sort)
+    for head in ("bvadd", "bvand", "bvor", "bvxor"):
+        yield Operation(head, (sort,) * 3, sort)
+    for head in ("rotate_left", "rotate_right"):
+        yield Operation(f"(_ {head} {rng.randrange(2 * width)})", (sort,), sort)
+    for head in ("bvnot", "bvneg"):
+        yield Operation(head, (sort,), sort)
+    for head in ORDER + OVERFLOWS + PRODUCT_OVERFLOWS * has_products:
+        yield Operation(head, (sort, sort), BOOL)
+    yield Operation("bvnego", (sort,), BOOL)
+
+
+def two_widths(rng: random.Random, wide: int, narrow: int, has_rest: bool) -> Iterator[Operation]:
+    """Give the operations that go from one width to another."""
+    long, short = bit_vector(wide), bit_vector(narrow)
+    if narrow == 1:
+        yield Operation("bvcomp", (long, long), short)
+    if wide < narrow:
+        return
+    for _ in range(2):
+        low = rng.randint(0, wide - narrow)
+        yield Operation(f"(_ extract {low + narrow - 1} {low})", (long,), short)
+    for head in ("zero_extend", "sign_extend"):
+        yield Operation(f"(_ {head} {wide - narrow})", (short,), long)
+    if wide % narrow == 0:
+        yield Operation(f"(_ repeat {wide // narrow})", (short,), long)
+    if has_rest:
+        yield Operation("concat", (short, bit_vector(wide - narrow)), long)
+
+
+def declared_sorts(rng: random.Random, _: list[str]) -> list[str]:
+    """Choose how many sorts the script declares."""
+    return ["U", "V"][: rng.choice([0, 1, 1, 2])]
+
+
+THEORIES = {
+    "bv": Theory(bit_vector_sorts, bit_vectors),
+    # Its functions are declared while the script is written.
+    "uf": Theory(declared_sorts, lambda _rng, _sorts: iter(())),
+}
+
+
+class Scope:
+    """Operations that can be used in a part of a script, by the sort of their result."""
+
+    def __init__(self, operations: Iterable[Operation] = ()) -> None:
+        """Start with some operations."""
+        self.inner: defaultdict[str, list[Operation]] = defaultdict(list)
+        self.leaves: defaultdict[str, list[Operation]] = defaultdict(list)
+        for operation in operations:
+            self.add(operation)
+
+    def add(self, operation: Operation, weight: int = 1) -> None:
+        """Make one more operation known. A weight makes it more likely than others."""
+        table = self.inner if operation.params else self.leaves
+        table[operation.result] += [operation] * weight
+
+
+class Writer:
+    """Writes one script, command by command."""
+
+    def __init__(self, seed: int, theories: Iterable[str]) -> None:
+        """Choose what the script is about, and declare a constant of every sort."""
+        self.rng = random.Random(seed)
+        rng = self.rng
+        names = [name for name in theories if rng.random() < 0.8]
+        self.has_functions = "uf" in names
+        self.has_names = rng.random() < 0.5
+        self.depth = rng.randint(1, 5)
+        self.num_names = 0
+        self.sorts = [BOOL]
+        for name in names:
+            self.sorts += THEORIES[name].sorts(rng, self.sorts)
+        self.commands = [*OPTIONS[: 1 + self.has_names], "(set-logic ALL)"]
+        self.commands += [f"(declare-sort {sort} 0)" for sort in self.sorts if sort in "UV"]
+        tables = [core, *(THEORIES[name].operations for name in names)]
+        self.scopes = [Scope(table(rng, self.sorts)) for table in tables]
+        self.scopes.append(Scope())
+        self.num_fixed = len(self.scopes)
+        for sort in self.sorts * 2:
+            self.declare((), sort)
+
+    def name(self, letter: str) -> str:
+        """Give a name that is used nowhere else."""
+        self.num_names += 1
+        return f"{letter}{self.num_names}"
+
+    def term(self, sort: str, depth: int) -> str:
+        """Write a term. It is remembered, so that later terms can contain it."""
+        if depth > 1 and self.rng.random() < 0.05:
+            return self.let(sort, depth)
+        if depth == 0 or self.rng.random() < 0.15:
+            return self.leaf(sort)
+        fitting = [scope.inner[sort] for scope in self.scopes if scope.inner[sort]]
+        operation = self.rng.choice(self.rng.choice(fitting))
+        args = [self.term(param, depth - 1) for param in operation.params]
+        text = f"({operation.head} {' '.join(args)})"
+        if len(text) < 200:
+            self.scopes[-1].add(Operation(text, (), sort))
+        return text
+
+    def leaf(self, sort: str) -> str:
+        """Choose a constant or an earlier term, and now and then a literal."""
+        fixed, own = self.scopes[: self.num_fixed - 1], self.scopes[self.num_fixed - 1 :]
+        for scopes in (fixed, own) if self.rng.random() < 0.15 else (own,):
+            fitting = [scope.leaves[sort] for scope in scopes if scope.leaves[sort]]
+            if fitting:
+                break
+        return self.rng.choice(self.rng.choice(fitting)).head
+
+    def let(self, sort: str, depth: int) -> str:
+        """Write a term that gives names to its parts."""
+        sorts = self.rng.choices(self.sorts, k=self.rng.randint(1, 2))
+        bound = [Operation(self.name("v"), (), sort) for sort in sorts]
+        values = [f"({name.head} {self.term(name.result, depth - 1)})" for name in bound]
+        body = self.inside(bound, sort, depth - 1)
+        return f"(let ({' '.join(values)}) {body})"
+
+    def inside(self, names: list[Operation], sort: str, depth: int) -> str:
+        """Write a term that can use some more names."""
+        self.scopes.append(Scope(names))
+        text = self.term(sort, depth)
+        self.scopes.pop()
+        return text
+
+    def declare(self, params: tuple[str, ...], result: str) -> None:
+        """Declare a constant or a function."""
+        name = self.name("f" if params else "c")
+        self.commands.append(f"(declare-fun {name} ({' '.join(params)}) {result})")
+        self.scopes[-1].add(Operation(name, params, result), weight=5)
+
+    def declare_any(self) -> None:
+        """Declare something with random sorts."""
+        num_params = self.rng.choice([0, 1, 1, 2, 3]) if self.has_functions else 0
+        *params, result = self.rng.choices(self.sorts, k=num_params + 1)
+        self.declare(tuple(params), result)
+
+    def define(self) -> None:
+        """Define a function."""
+        *sorts, result = self.rng.choices(self.sorts, k=self.rng.randint(1, 3))
+        params = [Operation(self.name("a"), (), sort) for sort in sorts]
+        body = self.inside(params, result, self.depth)
+        name = self.name("d")
+        listed = " ".join(f"({param.head} {param.result})" for param in params)
+        self.commands.append(f"(define-fun {name} ({listed}) {result} {body})")
+        self.scopes[-1].add(Operation(name, tuple(sorts), result))
+
+    def assertion(self) -> None:
+        """Assert a formula, sometimes with a name."""
+        formula = self.term(BOOL, self.depth)
+        if self.has_names and self.rng.random() < 0.6:
+            name = self.name("n")
+            formula = f"(! {formula} :named {name})"
+            self.scopes[-1].add(Operation(name, (), BOOL))
+        self.commands.append(f"(assert {formula})")
+
+    def push(self) -> None:
+        """Open one level or two."""
+        count = self.rng.choice([1, 1, 2])
+        self.commands.append(f"(push {count})")
+        self.scopes += [Scope() for _ in range(count)]
+
+    def pop(self) -> None:
+        """Close some levels, if any are open."""
+        count = self.rng.randint(0, len(self.scopes) - self.num_fixed)
+        self.commands.append(f"(pop {count})")
+        del self.scopes[len(self.scopes) - count :]
+
+    def check(self) -> None:
+        """Ask whether the assertions can be true."""
+        self.commands.append("(check-sat)")
+
+    def check_assuming(self) -> None:
+        """Ask it with some assumptions."""
+        count = self.rng.randint(1, 3)
+        formulas = [self.term(BOOL, self.rng.randint(0, self.depth)) for _ in range(count)]
+        self.commands.append(f"(check-sat-assuming ({' '.join(formulas)}))")
+
+    def write(self) -> list[str]:
+        """Write all commands."""
+        steps = {
+            self.assertion: 10,
+            self.push: 2,
+            self.pop: 2,
+            self.check: 3,
+            self.check_assuming: 2,
+            self.declare_any: 3,
+            self.define: 1,
+        }
+        length = self.rng.choice([3, 6, 12, 25])
+        for step in self.rng.choices(list(steps), list(steps.values()), k=length):
+            step()
+        self.assertion()
+        self.check()
+        return self.commands
+
+
+def main() -> None:
+    """Print one script."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,uf")
+    options = parser.parse_args()
+    print("\n".join(Writer(options.seed, options.theories.split(",")).write()))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,181 @@
+#!/usr/bin/env -S uv run --script
+"""Compare zorn with z3, cvc5 and bitwuzla on random scripts.
+
+Every model is checked by zorn-check, and every unsat core by asking another solver
+again without the rest. A script that shows a fault is made small and kept.
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+from pathlib import Path
+
+from formulas import THEORIES, Writer
+from shrink import shrink
+from solvers import JUDGES, RELEASE, ZORN, Node, Reply, ask, found_judges, parse, show
+
+SECONDS = 5
+# Zorn has no limit here other than the time, so "unknown" is a fault too.
+FAULTS = ["wrong answer", "wrong model", "wrong core", "crash", "refused", "unknown"]
+
+
+def with_requests(script: list[Node]) -> tuple[str, int]:
+    """Ask for a model or a core after each question. Returns their number too."""
+    requests = ["(get-model)", "(get-unsat-assumptions)"]
+    if [":produce-unsat-cores", "true"] in [command[1:] for command in script]:
+        requests.append("(get-unsat-core)")
+    lines = []
+    for command in script:
+        lines.append(show(command))
+        lines += requests if command[0].startswith("check-sat") else []
+    return "\n".join(lines), len(requests)
+
+
+def models_are_right(script: str, replies: str) -> bool:
+    """Let zorn-check work out all formulas with the models."""
+    with tempfile.TemporaryDirectory() as folder:
+        files = [Path(folder, "script.smt2"), Path(folder, "replies")]
+        files[0].write_text(script)
+        files[1].write_text(replies)
+        command = [RELEASE / "zorn-check", *files]
+        return subprocess.run(command, capture_output=True, check=False).returncode == 0
+
+
+def core_script(script: list[Node], cores: list[list[Node]]) -> str:
+    """Ask each question again with nothing but the assumptions in its core."""
+    lines = []
+    cores = cores[::-1]
+    for command in script:
+        match command:
+            case ["assert", ["!", formula, ":named", name]]:
+                lines.append(f"(define-fun {name} () Bool {show(formula)})")
+                lines.append(f"(declare-fun with-{name} () Bool)")
+                lines.append(f"(assert (=> with-{name} {name}))")
+            case ["check-sat"] | ["check-sat-assuming", _]:
+                lines.append(f"(check-sat-assuming {show(cores.pop())})")
+            case _:
+                lines.append(show(command))
+    return "\n".join(lines)
+
+
+def cores_are_right(script: list[Node], replies: list[list[Node]]) -> bool:
+    """Ask a judge whether the assumptions and assertions in each core are enough."""
+    cores = []
+    for answer, _, assumptions, *names in replies:
+        named = [f"with-{name}" for name in names[0]] if names else []
+        cores.append([*assumptions, *named] if answer == "unsat" else [])
+    judge = ask(JUDGES[found_judges()[0]], core_script(script, cores), SECONDS)
+    pairs = zip(replies, judge.answers, strict=False)
+    return all(judged != "sat" for (answer, *_), judged in pairs if answer == "unsat")
+
+
+def compare(judges: dict[str, Reply], mine: Reply) -> Counter[str]:
+    """Count on how many questions the solvers agree, and on how many they don't."""
+    counts = Counter(mine.answers)
+    for name, reply in judges.items():
+        pairs = list(zip(mine.answers, reply.answers, strict=False))
+        counts[f"as {name}"] = sum(one == other != "unknown" for one, other in pairs)
+        counts["wrong answer"] += sum({one, other} == {"sat", "unsat"} for one, other in pairs)
+    return counts
+
+
+def examine(names: list[str], script: list[Node]) -> Counter[str]:
+    """Count the answers to a script, and the faults in them."""
+    text, num_requests = with_requests(script)
+    mine = ask(ZORN, text, SECONDS)
+    if mine.code not in (0, 1):
+        return Counter(["scripts", "timeout" if mine.code is None else "crash"])
+    plain = "\n".join(map(show, script))
+    judges = {name: ask(JUDGES[name], plain, SECONDS) for name in names}
+    judges = {name: reply for name, reply in judges.items() if "error" not in reply.text}
+    # When nobody can read a script, the script is at fault.
+    if not judges:
+        return Counter(["scripts", "not judged"])
+    counts = compare(judges, mine) + Counter(["scripts"])
+    size, items = 1 + num_requests, parse(mine.text)
+    replies = [items[start : start + size] for start in range(0, len(items), size)]
+    # One line more or less than expected is an error message.
+    if len(items) != size * sum(command[0].startswith("check-sat") for command in script):
+        return counts + Counter(["refused"])
+    counts["wrong model"] = int(not models_are_right(text, mine.text))
+    counts["wrong core"] = int(not cores_are_right(script, replies))
+    return counts
+
+
+def faults(counts: Counter[str]) -> list[str]:
+    """Name what went wrong."""
+    return [fault for fault in FAULTS if counts[fault]]
+
+
+def read(theories: list[str], source: Path | int) -> list[Node]:
+    """Read a script from a file, or write the random one that belongs to a number."""
+    if isinstance(source, Path):
+        script = parse(source.read_text())
+        # The questions about models and cores are added later.
+        return [one for one in script if not one[0].startswith(("get-", "echo", "exit"))]
+    return parse("\n".join(Writer(source, theories).write()))
+
+
+def examine_source(theories: list[str], judges: list[str], source: Path | int) -> Counter[str]:
+    """Examine one script."""
+    return examine(judges, read(theories, source))
+
+
+def keep(folder: Path, source: Path | int, script: list[Node], judges: list[str]) -> int:
+    """Make a script small for each of its faults, and write that to a file."""
+    found = faults(examine(judges, script))
+    folder.mkdir(parents=True, exist_ok=True)
+    for fault in found:
+        small = shrink(
+            script, lambda smaller, fault=fault: fault in faults(examine(judges, smaller))
+        )
+        name = source.stem if isinstance(source, Path) else source
+        path = folder / f"{fault.replace(' ', '-')}-{name}.smt2"
+        path.write_text("\n".join(map(show, small)) + "\n")
+        print(f"{fault}: {path}", flush=True)
+    return len(found)
+
+
+def examine_all(options: argparse.Namespace, judges: list[str]) -> Counter[str]:
+    """Examine every script, and keep those with a fault."""
+    theories, total, num_faults = options.theories.split(","), Counter(), 0
+    sources = options.files or range(options.seed, options.seed + options.count)
+    pool = ProcessPoolExecutor(options.jobs)
+    results = pool.map(partial(examine_source, theories, judges), sources, chunksize=10)
+    for source, counts in zip(sources, results, strict=True):
+        total += counts
+        if faults(counts):
+            num_faults += keep(options.keep, source, read(theories, source), judges)
+        # These have to be mended first, and others often have the same cause.
+        if num_faults >= 3:
+            break
+    pool.shutdown(cancel_futures=True)
+    return total
+
+
+def main() -> None:
+    """Compare as many scripts as asked for, and print the counts."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("files", nargs="*", type=Path, help="scripts, instead of random ones")
+    parser.add_argument("--count", type=int, default=1000)
+    parser.add_argument("--seed", type=int, default=0, help="the first seed")
+    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,uf")
+    parser.add_argument("--jobs", type=int, default=5)
+    parser.add_argument("--keep", type=Path, default=RELEASE.parent / "fuzz")
+    options = parser.parse_args()
+    judges = found_judges()
+    if not judges:
+        sys.exit("none of the other solvers is on the PATH")
+    total = examine_all(options, judges)
+    print(", ".join(f"{count} {name}" for name, count in total.items()))
+    sys.exit(bool(faults(total)))
+
+
+if __name__ == "__main__":
+    main()
