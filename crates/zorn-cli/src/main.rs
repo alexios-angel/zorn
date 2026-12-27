@@ -5,6 +5,7 @@ mod script;
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{self, ExitCode};
 use std::thread;
 use std::time::Duration;
@@ -38,6 +39,11 @@ struct Arguments {
     prints_statistics: bool,
 }
 
+/// The name and the value in `name=value`. The names of files can have this sign too.
+fn as_setting(arg: &str) -> Option<(&str, &str)> {
+    arg.split_once('=').filter(|_| !Path::new(arg).exists())
+}
+
 /// Read the arguments. If they ask for a text, that is the result instead.
 fn parse(args: impl Iterator<Item = String>) -> Result<Arguments, String> {
     let mut parsed = Arguments::default();
@@ -49,7 +55,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Arguments, String> {
         // Z3 takes two dashes as well.
         let option = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'));
         let Some(option) = option else {
-            if let Some((name, value)) = arg.split_once('=') {
+            if let Some((name, value)) = as_setting(&arg) {
                 parsed.settings.set(name, value)?;
             } else if parsed.file.replace(arg).is_some() {
                 return Err("only one file can be read at a time".into());

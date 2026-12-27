@@ -200,6 +200,16 @@ fn faults_dont_come_back() {
     assert!(num_scripts > 0, "there are no scripts");
 }
 
+/// `width=9.smt2` looks like an option with a value.
+#[test]
+fn a_file_can_have_an_equals_sign_in_its_name() {
+    let file = std::env::temp_dir().join(format!("zorn-test={}.smt2", std::process::id()));
+    fs::write(&file, "(check-sat)").unwrap();
+    let (reply, _) = run(&[file.to_str().unwrap()], "");
+    fs::remove_file(file).unwrap();
+    assert_eq!(reply, "sat\n");
+}
+
 /// These arrays are only equal if `U` has no elements but `a` and `b`, and nothing in a model
 /// can say so.
 #[test]
