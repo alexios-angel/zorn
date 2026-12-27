@@ -2,9 +2,10 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::datatype::{Constructor, NewConstructor};
 use crate::op::Op;
 use crate::sort::{Sort, SortKind};
-use crate::terms::{Function, Term, Terms};
+use crate::terms::{Function, Signature, Term, Terms};
 
 /// Copies terms from one store to another one, and remembers the copies. So it has to get
 /// the same two stores every time.
@@ -61,6 +62,10 @@ impl Copies {
         let params: Vec<Sort> =
             signature.params.iter().map(|&sort| self.sort(from, to, sort)).collect();
         let result = self.sort(from, to, signature.result);
+        // The functions of a datatype came with its sort.
+        if let Some(&copy) = self.functions.get(&function) {
+            return copy;
+        }
         let copy = to.declare(&signature.name, &params, result);
         self.functions.insert(function, copy);
         copy
@@ -92,8 +97,35 @@ impl Copies {
                 let args: Vec<Sort> = args.iter().map(|&arg| self.sort(from, to, arg)).collect();
                 to.uninterpreted_sort(name, &args)
             }
+            SortKind::Datatype { name, args, .. } => {
+                let args: Vec<Sort> = args.iter().map(|&arg| self.sort(from, to, arg)).collect();
+                let copy = to.new_datatype(name, &args);
+                return self.datatype(from, to, sort, copy);
+            }
         };
         self.sorts.insert(sort, copy);
+        copy
+    }
+
+    /// Give the copy of a datatype its constructors. Their arguments can be of the same sort.
+    fn datatype(&mut self, from: &Terms, to: &mut Terms, sort: Sort, copy: Sort) -> Sort {
+        self.sorts.insert(sort, copy);
+        let originals = from.constructors(sort);
+        let mut constructors: Vec<NewConstructor> = Vec::new();
+        for Constructor { function, fields, .. } in originals {
+            let mut field = |&field: &Function| {
+                let Signature { name, result, .. } = from.signature(field);
+                (name.to_string(), self.sort(from, to, *result))
+            };
+            let fields = fields.iter().map(&mut field).collect();
+            constructors.push((from.signature(*function).name.to_string(), fields));
+        }
+        to.set_constructors(copy, &constructors);
+        to.finish_like(copy, from, sort);
+        for (old, new) in originals.iter().zip(to.constructors(copy)) {
+            self.functions.extend([(old.function, new.function), (old.tester, new.tester)]);
+            self.functions.extend(old.fields.iter().copied().zip(new.fields.iter().copied()));
+        }
         copy
     }
 }

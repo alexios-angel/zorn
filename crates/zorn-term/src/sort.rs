@@ -54,6 +54,15 @@ pub enum SortKind {
         /// The sorts that it was applied to.
         args: Box<[Sort]>,
     },
+    /// A sort from `declare-datatype`, whose values are built by constructors.
+    Datatype {
+        /// The declared name.
+        name: Box<str>,
+        /// The sorts that it was applied to.
+        args: Box<[Sort]>,
+        /// Tells two datatypes with the same name apart.
+        number: u32,
+    },
 }
 
 /// All sorts that were used so far, each one once.

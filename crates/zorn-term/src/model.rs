@@ -8,6 +8,7 @@ use num_traits::One;
 use rustc_hash::FxHashMap;
 
 use crate::bits::Bits;
+use crate::datatype::Constructor;
 use crate::float::{Float, Rounding};
 use crate::rational::Rational;
 use crate::sort::{Sort, SortKind};
@@ -31,6 +32,9 @@ pub enum Value {
     Element(u32),
     /// An array.
     Array(Arc<ArrayValue>),
+    /// A value of a datatype: the place of its constructor, and the arguments.
+    // ponytail: comparing and dropping these goes as deep as they are nested.
+    Data(u32, Arc<[Value]>),
 }
 
 /// An array: some places with their elements, and one element for all others.
@@ -68,7 +72,7 @@ impl ArrayValue {
     /// is the most common element. Only arrays with few places can have more than one form.
     pub fn canonical(self, terms: &Terms, sort: Sort) -> ArrayValue {
         let SortKind::Array { index, .. } = *terms.sort_kind(sort) else { return self };
-        let Some(places) = small_sort(terms, index, 2 * self.entries.len()) else { return self };
+        let Some(places) = self.places(terms, index) else { return self };
         let mut counts: BTreeMap<&Value, usize> = BTreeMap::new();
         for place in &places {
             *counts.entry(self.select(place)).or_default() += 1;
@@ -82,8 +86,21 @@ impl ArrayValue {
     }
 }
 
+impl ArrayValue {
+    /// All places of the array, if it has entries for at least half of them.
+    fn places(&self, terms: &Terms, index: Sort) -> Option<Vec<Value>> {
+        // A search has numbers in place of the values of datatypes. Nobody knows yet which value
+        // a number stands for, so all places are only known when all have an entry.
+        if self.entries.keys().any(|place| matches!(place, Value::Element(_))) {
+            let is_full = num_values(terms, index)? == self.entries.len().into();
+            return is_full.then(|| self.entries.keys().cloned().collect());
+        }
+        small_sort(terms, index, 2 * self.entries.len())
+    }
+}
+
 /// All values of a sort, if there are at most this many.
-fn small_sort(terms: &Terms, sort: Sort, most: usize) -> Option<Vec<Value>> {
+pub(crate) fn small_sort(terms: &Terms, sort: Sort, most: usize) -> Option<Vec<Value>> {
     match *terms.sort_kind(sort) {
         SortKind::Bool if most >= 2 => Some(vec![Value::Bool(false), Value::Bool(true)]),
         SortKind::BitVec(width) if width < 32 && most >= 1 << width => {
@@ -98,6 +115,9 @@ fn small_sort(terms: &Terms, sort: Sort, most: usize) -> Option<Vec<Value>> {
                 (*float.bits() == bits).then_some(Value::Float(float))
             });
             Some(floats.collect())
+        }
+        SortKind::Datatype { .. } if num_values(terms, sort)? <= most.into() => {
+            Some(terms.some_values(sort, most))
         }
         _ => None,
     }
@@ -261,12 +281,24 @@ pub fn default_value(terms: &Terms, sort: Sort) -> Value {
             let default = default_value(terms, element);
             Value::Array(Arc::new(ArrayValue { entries: BTreeMap::new(), default }))
         }
+        SortKind::Datatype { .. } => terms.default_data(sort),
+    }
+}
+
+/// The same value as a search has it, where an element stands for each value of a datatype.
+pub fn default_element(terms: &Terms, sort: Sort) -> Value {
+    match *terms.sort_kind(sort) {
+        SortKind::Datatype { .. } => Value::Element(0),
+        SortKind::Array { element, .. } => {
+            Value::Array(Arc::new(ArrayValue::constant(default_element(terms, element))))
+        }
+        _ => default_value(terms, sort),
     }
 }
 
 /// How many values a sort has, unless there is no limit. An uninterpreted sort
 /// can be as large as a formula needs.
-fn num_values(terms: &Terms, sort: Sort) -> Option<BigUint> {
+pub fn num_values(terms: &Terms, sort: Sort) -> Option<BigUint> {
     match *terms.sort_kind(sort) {
         SortKind::Bool => Some(2u32.into()),
         SortKind::BitVec(width) => Some(BigUint::one() << width),
@@ -282,7 +314,21 @@ fn num_values(terms: &Terms, sort: Sort) -> Option<BigUint> {
             let index = u32::try_from(&index).ok().filter(|&index| index <= 64)?;
             Some(element.pow(index))
         }
+        SortKind::Datatype { .. } if terms.is_recursive(sort) => None,
+        SortKind::Datatype { .. } => {
+            let count = |one: &Constructor| {
+                let params = terms.signature(one.function).params.iter();
+                params.map(|&param| num_values(terms, param)).product::<Option<BigUint>>()
+            };
+            terms.constructors(sort).iter().map(count).sum()
+        }
     }
+}
+
+/// Whether these arguments of a function are equal.
+fn args_equal(terms: &Terms, function: Function, left: &[Value], right: &[Value]) -> bool {
+    let params = terms.signature(function).params.iter();
+    params.zip(left.iter().zip(right)).all(|(&sort, (a, b))| values_equal(terms, sort, a, b))
 }
 
 /// Whether two values of a sort are equal.
@@ -290,10 +336,14 @@ fn num_values(terms: &Terms, sort: Sort) -> Option<BigUint> {
 /// Arrays can be equal without looking the same: when all places have entries,
 /// the default doesn't matter.
 pub fn values_equal(terms: &Terms, sort: Sort, a: &Value, b: &Value) -> bool {
-    let SortKind::Array { index, element } = *terms.sort_kind(sort) else { return a == b };
     if a == b {
         return true;
     }
+    if let (Value::Data(place, left), Value::Data(other, right)) = (a, b) {
+        let function = terms.constructors(sort)[*place as usize].function;
+        return place == other && args_equal(terms, function, left, right);
+    }
+    let SortKind::Array { index, element } = *terms.sort_kind(sort) else { return false };
     let (a, b) = (a.as_array(), b.as_array());
     let mut places: Vec<&Value> = a.entries.keys().chain(b.entries.keys()).collect();
     places.sort_unstable();

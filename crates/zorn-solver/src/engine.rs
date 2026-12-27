@@ -270,6 +270,7 @@ impl<E: Encoder> Engine<E> {
                 self.meet_number(cx, term)
             }
             SortKind::Int | SortKind::Real => Ok(()),
+            SortKind::Datatype { .. } => Err(Reason::Unsupported("a datatype".into())),
             SortKind::Rounding | SortKind::Float(_) => unreachable!("they became bit-vectors"),
         }
     }

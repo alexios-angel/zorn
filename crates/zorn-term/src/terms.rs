@@ -8,6 +8,7 @@ use num_bigint::{BigInt, BigUint, Sign};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use crate::bits::Bits;
+use crate::datatype::Datatypes;
 use crate::float::Format;
 use crate::op::Op;
 use crate::rational::Rational;
@@ -65,7 +66,8 @@ pub struct Terms {
     /// without copying them.
     lists: Vec<Term>,
     table: HashTable<Term>,
-    sorts: Sorts,
+    pub(crate) sorts: Sorts,
+    pub(crate) datatypes: Datatypes,
     functions: Vec<Signature>,
     declared: FxHashMap<Signature, Function>,
     has_floats: bool,
@@ -296,7 +298,7 @@ impl Terms {
         function
     }
 
-    fn add_function(&mut self, signature: Signature) -> Function {
+    pub(crate) fn add_function(&mut self, signature: Signature) -> Function {
         self.functions.push(signature);
         Function(self.functions.len() as u32 - 1)
     }
@@ -549,10 +551,12 @@ impl fmt::Display for ShowSort<'_> {
             SortKind::Array { index, element } => {
                 write!(f, "(Array {} {})", show(*index), show(*element))
             }
-            SortKind::Uninterpreted { name, args } if args.is_empty() => {
+            SortKind::Uninterpreted { name, args } | SortKind::Datatype { name, args, .. }
+                if args.is_empty() =>
+            {
                 write!(f, "{}", quoted(name))
             }
-            SortKind::Uninterpreted { name, args } => {
+            SortKind::Uninterpreted { name, args } | SortKind::Datatype { name, args, .. } => {
                 write!(f, "({}", quoted(name))?;
                 args.iter().try_for_each(|&arg| write!(f, " {}", show(arg)))?;
                 write!(f, ")")

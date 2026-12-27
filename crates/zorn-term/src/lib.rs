@@ -12,6 +12,7 @@
 
 mod bits;
 mod copies;
+mod datatype;
 mod eval;
 mod float;
 mod float_terms;
@@ -28,11 +29,15 @@ mod undo;
 
 pub use bits::Bits;
 pub use copies::Copies;
+pub use datatype::{Constructor, NewConstructor, Role, combinations};
 pub use eval::Evaluator;
 pub use float::{Float, Format, Rounding};
 pub use lemma::Lemma;
 pub use linear::Linear;
-pub use model::{ArrayValue, FunctionValue, Model, Value, default_value, values_equal};
+pub use model::{
+    ArrayValue, FunctionValue, Model, Value, default_element, default_value, num_values,
+    values_equal,
+};
 pub use op::Op;
 pub use rational::Rational;
 pub use sort::{Sort, SortKind};

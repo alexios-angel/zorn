@@ -183,6 +183,11 @@ impl World<'_> {
                 Pair { original, plain: Value::Bits(bits) }
             }
             SortKind::Array { index, element } => self.array(index, element),
+            // None of these has floating-point numbers in it.
+            SortKind::Datatype { .. } => {
+                let some = self.terms.some_values(sort, 8);
+                same(some[self.below(some.len() as u64) as usize].clone())
+            }
         }
     }
 

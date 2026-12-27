@@ -9,11 +9,12 @@ use num_bigint::BigInt;
 use rustc_hash::FxHashMap;
 
 use crate::bits::Bits;
+use crate::datatype::Role;
 use crate::float::Float;
 use crate::model::{ArrayValue, Model, Value, values_equal};
 use crate::op::Op;
 use crate::rational::Rational;
-use crate::terms::{Term, Terms};
+use crate::terms::{Function, Term, Terms};
 
 /// Works out the values of terms in one model. Each term is only worked out once.
 pub struct Evaluator<'a> {
@@ -82,7 +83,7 @@ impl<'a> Evaluator<'a> {
             Apply => {
                 let function = self.terms.function(term).expect("an application");
                 let args: Vec<Value> = args.into_iter().cloned().collect();
-                self.model.apply(self.terms, function, &args)
+                self.apply_function(function, args)
             }
             BvValue | NumValue | True | False | RoundNearestEven | RoundNearestAway
             | RoundPositive | RoundNegative | RoundToZero => self.literal(term),
@@ -119,6 +120,23 @@ impl<'a> Evaluator<'a> {
                     _ => self.apply_to_bits(term, &bits),
                 }
             }
+        }
+    }
+
+    /// What a function gives. The model decides that, unless a datatype does.
+    fn apply_function(&self, function: Function, args: Vec<Value>) -> Value {
+        let place = |value: &Value| match value {
+            Value::Data(place, _) => *place as usize,
+            other => panic!("expected a value of a datatype, not {other:?}"),
+        };
+        match self.terms.role(function) {
+            Some(Role::Constructor(place)) => Value::Data(place as u32, args.into()),
+            Some(Role::Tester(tested)) => Value::Bool(place(&args[0]) == tested),
+            Some(Role::Field(constructor, number)) if place(&args[0]) == constructor => {
+                let Value::Data(_, fields) = &args[0] else { unreachable!("it has a place") };
+                fields[number].clone()
+            }
+            _ => self.model.apply(self.terms, function, &args),
         }
     }
 
