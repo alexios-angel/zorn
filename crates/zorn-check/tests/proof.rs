@@ -221,6 +221,16 @@ const ARRAYS: &[(&str, &[&str])] = &[
              (= c d)",
         ],
     ),
+    // The write is to another place than `b`, which is the place of the read by its other name.
+    (
+        "array_read",
+        &[
+            "(= b d) (not (= a b)) (= (select (store ((as const (Array U U)) c) d a) a) c)",
+            "(not (= a b)) (= (select (store ((as const (Array U U)) c) d a) a) c)",
+            "(= b d) (= (select (store ((as const (Array U U)) c) d a) a) c)",
+            "(= b d) (not (= a c)) (= (select (store ((as const (Array U U)) c) d a) a) c)",
+        ],
+    ),
 ];
 
 #[test]

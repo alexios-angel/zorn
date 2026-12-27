@@ -64,7 +64,7 @@ impl Facts<'_> {
 
     /// Whether two arrays have the same element at places that are the same.
     fn agree(&self, (a, a_place): Access, (b, b_place): Access) -> bool {
-        let places: Vec<Term> = [a_place, b_place].into_iter().flatten().collect();
+        let mut places: Vec<Term> = [a_place, b_place].into_iter().flatten().collect();
         match places[..] {
             [first, second] if first != second && !self.has(true, first, second) => false,
             // Two arrays with one element everywhere can be compared at any place.
@@ -72,7 +72,13 @@ impl Facts<'_> {
                 let any = self.equations(false).flatten().map(|place| vec![place]);
                 any.chain([Vec::new()]).any(|places| self.is_linked(a, b, &places))
             }
-            _ => self.is_linked(a, b, &places),
+            // An equation gives a place another name.
+            _ => {
+                let is_named = |[a, b]: &[Term; 2]| places.contains(a) || places.contains(b);
+                let names: Vec<Term> = self.equations(true).filter(is_named).flatten().collect();
+                places.extend(names);
+                self.is_linked(a, b, &places)
+            }
         }
     }
 
