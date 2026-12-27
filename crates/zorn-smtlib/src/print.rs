@@ -7,6 +7,8 @@ use zorn_term::{
     ArrayValue, Function, Model, Op, Rational, Sort, SortKind, Term, Terms, Value, quoted,
 };
 
+use crate::floats::{show_float, show_rounding};
+
 /// A term as SMT-LIB writes it. Parts that occur more than once are written once,
 /// with `let`.
 pub fn show_term(terms: &Terms, root: Term) -> String {
@@ -91,6 +93,8 @@ pub fn show_value(terms: &Terms, sort: Sort, value: &Value) -> String {
         (Value::Bool(value), _) => value.to_string(),
         (Value::Bits(bits), _) => bits.to_string(),
         (Value::Number(number), _) => show_number(sort, number),
+        (Value::Rounding(rounding), _) => show_rounding(*rounding).to_string(),
+        (Value::Float(float), _) => show_float(float),
         (Value::Element(number), SortKind::Uninterpreted { name, .. }) => {
             let element = format!("@{name}_{number}");
             format!("(as {} {})", quoted(&element), terms.show_sort(sort))
@@ -128,8 +132,8 @@ fn show_array(
     text
 }
 
-/// A model as an answer to `get-model`. What a division by zero gives belongs to it too, if
-/// the model says so.
+/// A model as an answer to `get-model`. What a division by zero gives belongs to it too, and
+/// what SMT-LIB leaves open about floating-point numbers, if the model says so.
 pub fn show_model(
     terms: &Terms,
     model: &Model,
@@ -138,7 +142,10 @@ pub fn show_model(
     let mut text = String::from("(\n");
     let by_zero = [Op::Div, Op::IntDiv, Op::Mod].map(|op| terms.known_by_zero(op));
     let by_zero = by_zero.into_iter().flatten().filter(|&one| model.function(one).is_some());
-    for function in functions.chain(by_zero) {
+    let is_open_case = |one: &Function| terms.signature(*one).name.starts_with(Terms::OPEN_CASE);
+    let mut open_cases: Vec<Function> = model.functions().filter(is_open_case).collect();
+    open_cases.sort_unstable_by_key(|&one| &terms.signature(one).name);
+    for function in functions.chain(by_zero).chain(open_cases) {
         let signature = terms.signature(function);
         let params: Vec<String> = (signature.params.iter().enumerate())
             .map(|(place, &sort)| format!("(x!{place} {})", terms.show_sort(sort)))

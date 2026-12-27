@@ -12,19 +12,13 @@ use crate::replay::{Step, inside, items};
 /// The script is read again, with the definitions of the model in place of its
 /// declarations. Then the formulas only consist of values, and can be worked out.
 pub(crate) fn check_model(steps: &[Step], model: &str) -> Result<(), String> {
-    let mut definitions = HashMap::new();
-    for item in inside(model) {
-        let [_, name, ..] = inside(item)[..] else {
-            return Err(format!("{item} isn't a definition"));
-        };
-        definitions.insert(name.trim_matches('|'), item);
-    }
+    let definitions = definitions(model)?;
     let mut judge = Judge { script: Script::with_model(), ..Judge::default() };
-    for op in [Op::Div, Op::IntDiv, Op::Mod] {
-        let name = Terms::by_zero_name(op).expect("it is a division");
-        if let Some(definition) = definitions.get(name) {
-            judge.run(&chunk(definition))?;
-        }
+    let by_zero = [Op::Div, Op::IntDiv, Op::Mod].map(Terms::by_zero_name);
+    let is_open_case =
+        |name: &str| by_zero.contains(&Some(name)) || name.starts_with(Terms::OPEN_CASE);
+    for (_, definition) in definitions.iter().filter(|(name, _)| is_open_case(name)) {
+        judge.run(&chunk(definition))?;
     }
     for step in steps {
         match &step.declared {
@@ -45,6 +39,18 @@ pub(crate) fn check_model(steps: &[Step], model: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The definitions in a model, by their names.
+fn definitions(model: &str) -> Result<HashMap<&str, &str>, String> {
+    let mut definitions = HashMap::new();
+    for item in inside(model) {
+        let [_, name, ..] = inside(item)[..] else {
+            return Err(format!("{item} isn't a definition"));
+        };
+        definitions.insert(name.trim_matches('|'), item);
+    }
+    Ok(definitions)
 }
 
 /// Reads the script once more.

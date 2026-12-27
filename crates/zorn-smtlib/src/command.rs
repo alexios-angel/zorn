@@ -315,7 +315,8 @@ impl Script {
         let name = lexer.symbol()?;
         let is_taken = match command {
             "declare-sort" | "define-sort" => {
-                matches!(name, "Bool" | "Int" | "Real" | "Array") || self.sorts.get(name).is_some()
+                matches!(name, "Bool" | "Int" | "Real" | "Array" | "RoundingMode")
+                    || self.sorts.get(name).is_some()
             }
             _ => self.names.get(name).is_some(),
         };
@@ -323,7 +324,8 @@ impl Script {
             return lexer.wrong(format!("{name} has a meaning already"));
         }
         let by_zero = [Op::Div, Op::IntDiv, Op::Mod].map(Terms::by_zero_name);
-        if !self.is_model && by_zero.contains(&Some(name)) {
+        let is_reserved = by_zero.contains(&Some(name)) || name.starts_with(Terms::OPEN_CASE);
+        if !self.is_model && is_reserved {
             return lexer.wrong(format!("{name} is a name that belongs to the solver"));
         }
         match command {

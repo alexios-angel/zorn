@@ -5,6 +5,7 @@ use std::rc::Rc;
 use num_bigint::{BigInt, BigUint};
 use zorn_term::{Bits, Op, Rational, Sort, SortKind, Term, Terms};
 
+use crate::floats::short_name;
 use crate::lexer::{Lexer, Result, Token};
 use crate::names::{Macro, Meaning, Names, SortMacro, SortMeaning};
 
@@ -145,7 +146,10 @@ impl<'t> TermReader<'_, 't> {
         if let (Some(meaning), true) = (self.names.get(name), params.is_empty()) {
             return Ok(Head::Meaning(meaning.clone()));
         }
-        match Op::from_name(name).filter(|op| self.is_proof || !op.is_for_proofs()) {
+        match Op::from_name(name)
+            .or_else(|| short_name(name))
+            .filter(|op| self.is_proof || !op.is_for_proofs())
+        {
             Some(op) if op.num_params() == params.len() => Ok(Head::Op(op, params)),
             Some(op) => self.lexer.wrong(format!("{name} needs {} numbers", op.num_params())),
             None => self.lexer.wrong(format!("unknown or unsupported function {name}")),
@@ -182,6 +186,9 @@ impl<'t> TermReader<'_, 't> {
     /// `(_ bvN width)`, after the underscore.
     fn indexed_value(&mut self) -> Result<Term> {
         let name = self.lexer.symbol()?;
+        if matches!(name, "+oo" | "-oo" | "+zero" | "-zero" | "NaN") {
+            return self.special_float(name);
+        }
         let digits = name.strip_prefix("bv").and_then(|digits| digits.parse::<BigUint>().ok());
         let Some(number) = digits else {
             return self.lexer.wrong(format!("unknown or unsupported value {name}"));
@@ -248,7 +255,9 @@ impl<'t> TermReader<'_, 't> {
         let args = real.as_deref().unwrap_or(args);
         let result = match head {
             Head::Op(op @ (Op::Div | Op::IntDiv | Op::Mod), _) => self.divide(*op, args),
-            Head::Op(op, params) => self.terms.add(*op, params, args),
+            Head::Op(op, params) => {
+                self.terms.add(*op, params, args).and_then(|term| self.with_open_case(term))
+            }
             Head::Meaning(Meaning::Function(function)) => self.terms.apply(*function, args),
             Head::Meaning(Meaning::Term(term)) if args.is_empty() => Ok(*term),
             Head::Meaning(Meaning::Term(_)) => Err("this is a constant, not a function".into()),
@@ -282,6 +291,7 @@ impl<'t> TermReader<'_, 't> {
             Head::Op(Add | Sub | Mul | Le | Lt | Ge | Gt | Eq | Distinct | Ite, _) => {
                 args.iter().map(|&arg| sort(arg)).find(|&sort| sort == Sort::REAL)
             }
+            Head::Op(ToFp, _) if place == 1 => Some(Sort::REAL),
             Head::Op(Select | Store, _) => of_array(sort(args[0])),
             Head::Op(ConstArray, params) => self.terms.element_of(params[0]),
             Head::Meaning(Meaning::Function(function)) => {
@@ -313,7 +323,7 @@ impl<'t> TermReader<'_, 't> {
         Ok(result)
     }
 
-    fn expand(
+    pub(crate) fn expand(
         &mut self,
         definition: &Rc<Macro>,
         args: &[Term],
@@ -382,6 +392,7 @@ impl<'t> TermReader<'_, 't> {
                 self.lexer.close()?;
                 Ok(self.terms.bit_vec_sort(width))
             }
+            "FloatingPoint" => self.format(),
             name => self.lexer.wrong(format!("the sort {name} isn't supported yet")),
         }
     }
@@ -403,12 +414,11 @@ impl<'t> TermReader<'_, 't> {
             (None, "Real", []) => Ok(Sort::REAL),
             (None, "Array", &[index, element]) => Ok(self.terms.array_sort(index, element)),
             (None, "Array", _) => self.lexer.wrong("Array takes two sorts"),
-            (
-                None,
-                "String" | "RegLan" | "Float16" | "Float32" | "Float64" | "Float128"
-                | "RoundingMode" | "Seq",
-                _,
-            ) => self.lexer.wrong(format!("the sort {name} isn't supported yet")),
+            (None, "RoundingMode", []) => Ok(self.terms.rounding_sort()),
+            (None, "String" | "RegLan" | "Seq", _) => {
+                self.lexer.wrong(format!("the sort {name} isn't supported yet"))
+            }
+            (None, _, []) if let Some(sort) = self.usual_format(name) => Ok(sort),
             (None, _, _) => self.lexer.wrong(format!("unknown or unsupported sort {name}")),
         }
     }

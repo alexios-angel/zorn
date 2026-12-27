@@ -243,5 +243,5 @@ fn scripts_from_oxiz_are_never_answered_wrongly() {
             refused += 1;
         }
     }
-    assert_eq!((right, refused), (112, 105), "right answers, and refused questions");
+    assert_eq!((right, refused), (124, 93), "right answers, and refused questions");
 }

@@ -1,7 +1,7 @@
 //! Scripts are read, and what was read is printed again.
 
 use zorn_smtlib::{Command, Reader, Script, show_model, show_term, show_value};
-use zorn_term::{Bits, Evaluator, Model, Op, Rational, Sort, Terms, Value};
+use zorn_term::{Bits, Evaluator, Float, Format, Model, Op, Rational, Sort, Terms, Value};
 
 /// A script that is read piece by piece.
 #[derive(Default)]
@@ -144,6 +144,48 @@ fn models_say_what_a_division_by_zero_gives() {
     assert_eq!(values.collect::<Vec<_>>(), [9, 0, 1].map(|number| Value::Number(number.into())));
 }
 
+/// The second column is what the terms are printed as.
+#[test]
+fn floats_survive_printing_and_reading() {
+    let mut session = Session::default();
+    session.read(
+        "(declare-const p (_ FloatingPoint 2 3)) (declare-const x Float32)
+         (declare-const r RoundingMode) (declare-const w (_ BitVec 32))",
+    );
+    for (text, expected) in [
+        ("(= p (fp #b1 #b01 #b10))", "(= p (fp #b1 #b01 #b10))"),
+        ("(= p (_ -zero 2 3))", "(= p (fp #b1 #b00 #b00))"),
+        ("(= p (_ +oo 2 3))", "(= p (fp #b0 #b11 #b00))"),
+        ("(= r RTZ roundTowardPositive)", "(= r roundTowardZero roundTowardPositive)"),
+        (
+            "(fp.lt x ((_ to_fp 8 24) RNE 1))",
+            "(fp.lt x ((_ to_fp 8 24) roundNearestTiesToEven 1.0))",
+        ),
+        ("(= w ((_ fp.to_sbv 32) r (fp.abs x)))", "(= w ((_ fp.to_sbv 32) r (fp.abs x)))"),
+    ] {
+        assert_eq!(session.assertions(&format!("(assert {text})")), [expected], "{text}");
+    }
+    let format = Format { exponent: 2, digits: 3 };
+    let show = |bits| {
+        let float = Float::from_bits(format, &Bits::new(5, bits));
+        show_value(&session.terms, Sort::BOOL, &Value::Float(float))
+    };
+    let shown = [0b00000, 0b10000, 0b01100, 0b11100, 0b11110, 0b10110].map(show);
+    let names = ["+zero", "-zero", "+oo", "-oo", "NaN"].map(|name| format!("(_ {name} 2 3)"));
+    assert_eq!(shown[..5], names);
+    assert_eq!(shown[5], "(fp #b1 #b01 #b10)");
+    for (text, message) in [
+        ("(declare-const q (_ FloatingPoint 1 5))", "at least 2 bits"),
+        ("(declare-const q (_ FloatingPoint 21 5))", "aren't supported"),
+        ("(declare-const q (_ FloatingPoint 3))", "expected"),
+        ("(declare-const @fp.min0_2_3 Bool)", "belongs to the solver"),
+        ("(assert (fp.lt x p))", ""),
+    ] {
+        let error = session.error(text);
+        assert!(error.contains(message), "{error}");
+    }
+}
+
 #[test]
 fn let_binds_all_names_at_once() {
     let mut session = Session::default();
@@ -230,7 +272,7 @@ fn errors_say_where_and_what() {
         ("(assert (= x z))", "1:14: unknown or unsupported function z"),
         ("(assert (forall ((q S)) (= q s)))", "1:10: forall isn't supported yet"),
         ("(assert x)", "1:9: only a formula can be asserted, not a term of sort (_ BitVec 8)"),
-        ("(declare-const r Float32)", "1:18: the sort Float32 isn't supported yet"),
+        ("(declare-const r RegLan)", "1:18: the sort RegLan isn't supported yet"),
         ("(maximize x)", "1:2: the command maximize isn't supported"),
         ("(declare-const x Bool)", "1:16: x has a meaning already"),
         ("(define-fun g () Bool x)", "1:23: the definition has the sort (_ BitVec 8), not Bool"),

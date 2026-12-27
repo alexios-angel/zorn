@@ -26,6 +26,15 @@ ORDER = ("bvult", "bvule", "bvugt", "bvuge", "bvslt", "bvsle", "bvsgt", "bvsge")
 OVERFLOWS = ("bvuaddo", "bvsaddo", "bvusubo", "bvssubo", "bvsdivo")
 PRODUCT_OVERFLOWS = ("bvumulo", "bvsmulo")
 
+ROUNDING = "RoundingMode"
+ROUNDINGS = [
+    ("RNE", "roundNearestTiesToEven"),
+    ("RNA", "roundNearestTiesToAway"),
+    ("RTP", "roundTowardPositive"),
+    ("RTN", "roundTowardNegative"),
+    ("RTZ", "roundTowardZero"),
+]
+
 
 class Operation(NamedTuple):
     """What a term can start with. Without parameters it is a whole term.
@@ -170,6 +179,83 @@ def numbers(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
         yield Operation("is_int", ("Real",), BOOL)
 
 
+def float_sort(exponent: int, digits: int) -> str:
+    """Give the sort of the floating-point numbers of a format."""
+    return f"(_ FloatingPoint {exponent} {digits})"
+
+
+def formats(sorts: list[str]) -> list[tuple[int, int]]:
+    """Give the formats of the floating-point sorts among some sorts."""
+    words = [sort[:-1].split() for sort in sorts if sort.startswith("(_ FloatingPoint")]
+    return [(int(exponent), int(digits)) for _, _, exponent, digits in words]
+
+
+def float_sorts(rng: random.Random, _: list[str]) -> list[str]:
+    """Choose formats, mostly tiny ones, and sometimes the bit-vectors for one of them."""
+    small = [(2, 2), (2, 3), (3, 2), (2, 5), (3, 3), (3, 5), (4, 4), (5, 3)]
+    chosen = rng.sample(small, rng.choice([1, 1, 2]))
+    if rng.random() < 0.15:
+        chosen[-1] = rng.choice([(5, 11), (8, 24), (11, 53)])
+    sorts = [float_sort(*format) for format in chosen]
+    if rng.random() < 0.4:
+        sorts.append(bit_vector(sum(chosen[0])))
+    return [*sorts, ROUNDING]
+
+
+def floats(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
+    """Give the operations on floating-point numbers."""
+    for short, long in ROUNDINGS:
+        yield Operation(rng.choice([short, long]), (), ROUNDING)
+    for exponent, digits in formats(sorts):
+        yield from one_format(rng, exponent, digits)
+        yield from float_conversions(rng, sorts, exponent, digits)
+
+
+def one_format(rng: random.Random, exponent: int, digits: int) -> Iterator[Operation]:
+    """Give literals and operations of one format."""
+    sort = float_sort(exponent, digits)
+    for name in ("+oo", "-oo", "+zero", "-zero", "NaN"):
+        yield Operation(f"(_ {name} {exponent} {digits})", (), sort)
+    for _ in range(4):
+        bits = "".join(rng.choices("01", k=exponent + digits))
+        parts = f"#b{bits[0]} #b{bits[1 : exponent + 1]} #b{bits[exponent + 1 :]}"
+        yield Operation(f"(fp {parts})", (), sort)
+    is_small = exponent + digits <= 9
+    has_products = is_small or rng.random() < 0.2
+    for head in ("fp.add", "fp.sub", *("fp.mul", "fp.div") * has_products):
+        yield Operation(head, (ROUNDING, sort, sort), sort)
+    if has_products:
+        yield Operation("fp.fma", (ROUNDING, sort, sort, sort), sort)
+        yield Operation("fp.sqrt", (ROUNDING, sort), sort)
+    for head in ("fp.min", "fp.max", *("fp.rem",) * is_small):
+        yield Operation(head, (sort, sort), sort)
+    yield Operation("fp.roundToIntegral", (ROUNDING, sort), sort)
+    yield from (Operation(head, (sort,), sort) for head in ("fp.abs", "fp.neg"))
+    for head in ("fp.leq", "fp.lt", "fp.geq", "fp.gt", "fp.eq"):
+        yield Operation(head, (sort,) * rng.choice([2, 2, 3]), BOOL)
+    for kind in ("Normal", "Subnormal", "Zero", "Infinite", "NaN", "Negative", "Positive"):
+        yield Operation(f"fp.is{kind}", (sort,), BOOL)
+
+
+def float_conversions(
+    rng: random.Random, sorts: list[str], exponent: int, digits: int
+) -> Iterator[Operation]:
+    """Give the operations that go to a format or away from it."""
+    sort, head = float_sort(exponent, digits), f"(_ to_fp {exponent} {digits})"
+    for other in formats(sorts):
+        yield Operation(head, (ROUNDING, float_sort(*other)), sort)
+    value = rng.choice([f"{rng.randint(0, 20)}.{rng.randint(0, 99)}", "(/ 1.0 3.0)", "(- 2.5)"])
+    yield Operation(f"({head} {{}} {value})", (ROUNDING,), sort)
+    for width in widths(sorts):
+        word = bit_vector(width)
+        if width == exponent + digits:
+            yield from [Operation(head, (word,), sort)] * 2
+        yield Operation(head, (ROUNDING, word), sort)
+        yield Operation(f"(_ to_fp_unsigned {exponent} {digits})", (ROUNDING, word), sort)
+        yield Operation(f"(_ fp.to_ubv {width})", (ROUNDING, sort), word)
+        yield Operation(f"(_ fp.to_sbv {width})", (ROUNDING, sort), word)
+
+
 def declared_sorts(rng: random.Random, _: list[str]) -> list[str]:
     """Choose how many sorts the script declares."""
     return ["U", "V"][: rng.choice([0, 1, 1, 2])]
@@ -195,7 +281,8 @@ def arrays(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
         yield Operation("select", (sort, place), element)
         yield from [Operation("store", (sort, place, element), sort)] * 3
         # cvc5 only takes literals here, so terms that aren't are rare.
-        known = {BOOL: "false", "Int": "1", "Real": "1.5"}
+        known = {BOOL: "false", "Int": "1", "Real": "1.5", ROUNDING: "RTZ"}
+        known |= {float_sort(*one): f"(_ -zero {one[0]} {one[1]})" for one in formats(sorts)}
         literal = known.get(element, element.replace("(_ BitVec", "(_ bv1"))
         if element not in ("U", "V") and not element.startswith("(Array"):
             yield Operation(f"((as const {sort}) {literal})", (), sort)
@@ -206,6 +293,7 @@ def arrays(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
 THEORIES = {
     "bv": Theory(bit_vector_sorts, bit_vectors),
     "numbers": Theory(number_sorts, numbers),
+    "fp": Theory(float_sorts, floats),
     # Its functions are declared while the script is written.
     "uf": Theory(declared_sorts, lambda _rng, _sorts: iter(())),
     # This comes last, because its places and elements have the other sorts.
@@ -244,6 +332,8 @@ class Writer:
         self.sorts = [BOOL]
         for name in names:
             self.sorts += THEORIES[name].sorts(rng, self.sorts)
+            # Two theories can choose the same bit-vectors.
+            self.sorts = list(dict.fromkeys(self.sorts))
         self.commands = [*OPTIONS[: 1 + self.has_names], "(set-logic ALL)"]
         self.commands += [f"(declare-sort {sort} 0)" for sort in self.sorts if sort in "UV"]
         tables = [core, *(THEORIES[name].operations for name in names)]

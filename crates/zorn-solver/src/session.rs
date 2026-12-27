@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use zorn_bv::Circuits;
+use zorn_fp::Floats;
 use zorn_proof::{Context, Proof};
 use zorn_rewrite::Rewriter;
 use zorn_sat::{Budget, Interrupt, Lit};
@@ -21,6 +22,7 @@ pub struct Solver {
     terms: Terms,
     rewriter: Rewriter,
     simplifier: Simplifier,
+    floats: Floats,
     engine: Engine<Circuits>,
     assertions: Vec<Assertion>,
     /// How many assertions the engine knows.
@@ -232,7 +234,11 @@ impl Solver {
             self.restart();
         }
         for level in self.first_new_level()..=self.levels.len() {
-            self.assert_level(level, budget)?;
+            if let Err(reason) = self.assert_level(level, budget) {
+                // The simplifier may have facts that the engine didn't get.
+                self.restart();
+                return Err(reason);
+            }
         }
         let (simple, lits) = self.simplify_assumptions(assumptions, budget)?;
         if self.has_leftovers {
@@ -248,16 +254,21 @@ impl Solver {
         if self.engine.solve(cx, &all)? {
             return self.checked_model(assumptions).map(Some);
         }
-        let has_failed = |lit: &Lit| self.engine.failed().contains(lit);
-        let failed = |(place, lit): (usize, Option<Lit>)| {
-            lit.is_some_and(|lit| has_failed(&lit)).then_some(place)
-        };
-        let tracked = self.assertions.iter().map(|assertion| assertion.lit).enumerate();
-        self.core = Core {
-            assertions: tracked.filter_map(failed).collect(),
-            assumptions: lits.into_iter().map(Some).enumerate().filter_map(failed).collect(),
-        };
+        self.core = self.found_core(&lits);
         Ok(None)
+    }
+
+    /// What the contradiction needs that the engine found under these assumptions.
+    fn found_core(&self, assumptions: &[Lit]) -> Core {
+        let failed = |(place, lit): (usize, Option<Lit>)| {
+            lit.is_some_and(|lit| self.engine.failed().contains(&lit)).then_some(place)
+        };
+        let tracked = self.assertions.iter().map(|assertion| assertion.lit);
+        let assumptions = assumptions.iter().copied().map(Some);
+        Core {
+            assertions: tracked.enumerate().filter_map(failed).collect(),
+            assumptions: assumptions.enumerate().filter_map(failed).collect(),
+        }
     }
 
     /// The level of the first assertion that the engine doesn't know.
@@ -280,7 +291,10 @@ impl Solver {
             .filter(|assertion| !assertion.is_tracked)
             .map(|assertion| assertion.formula)
             .collect();
-        let facts = self.simplifier.add(cx, &formulas)?;
+        let mut facts = self.simplifier.add(cx, &formulas)?;
+        for fact in &mut facts {
+            *fact = without_floats(&mut self.floats, cx, *fact)?;
+        }
         if let (Some(level), false) = (level.checked_sub(1), facts.is_empty()) {
             self.levels[level].lit.get_or_insert_with(|| self.engine.new_literal());
         }
@@ -291,6 +305,7 @@ impl Solver {
         self.facts.extend(facts);
         for assertion in self.assertions[new].iter_mut().filter(|assertion| assertion.is_tracked) {
             let simple = self.simplifier.simplify(cx, assertion.formula)?;
+            let simple = without_floats(&mut self.floats, cx, simple)?;
             let lit = *assertion.lit.get_or_insert_with(|| self.engine.new_literal());
             self.engine.assert(cx, simple, Some(lit))?;
             self.facts.push(simple);
@@ -310,7 +325,10 @@ impl Solver {
         let simple: Result<Vec<Term>, _> =
             assumptions.iter().map(|&formula| self.simplifier.simplify(cx, formula)).collect();
         self.simplifier.go_back(mark);
-        let simple = simple?;
+        let mut simple = simple?;
+        for formula in &mut simple {
+            *formula = without_floats(&mut self.floats, cx, *formula)?;
+        }
         let lits = simple.iter().map(|&formula| self.engine.literal(cx, formula));
         let lits = lits.collect::<Result<Vec<Lit>, Reason>>()?;
         Ok((simple, lits))
@@ -318,7 +336,8 @@ impl Solver {
 
     /// The model that was found, after working out every formula in it.
     fn checked_model(&self, assumptions: &[Term]) -> Result<Model, Reason> {
-        let mut model = self.engine.model(&self.terms);
+        let model = self.engine.model(&self.terms);
+        let mut model = self.floats.model(&self.terms, model);
         let mut values = Evaluator::new(&self.terms, &model);
         let mut defined = Vec::new();
         for &(constant, definition) in self.simplifier.definitions().iter().rev() {
@@ -338,4 +357,16 @@ impl Solver {
         }
         Ok(model)
     }
+}
+
+/// The formula with bit-vectors in place of its floating-point numbers.
+fn without_floats(
+    floats: &mut Floats,
+    cx: &mut Context<'_>,
+    formula: Term,
+) -> Result<Term, Reason> {
+    let before = cx.terms.len();
+    let result = floats.translate(cx.terms, cx.rewriter, formula).map_err(Reason::Unsupported)?;
+    cx.budget.spend((cx.terms.len() - before) as u64, || cx.terms.bytes())?;
+    Ok(result)
 }

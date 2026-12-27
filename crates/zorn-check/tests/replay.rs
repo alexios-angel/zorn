@@ -100,3 +100,29 @@ fn other_replies_are_skipped() {
     // This text looks like an answer.
     assert!(check_replies("(echo \"sat\") (check-sat)", "sat unsat").is_err());
 }
+
+/// SMT-LIB leaves open what these operators give, so the model has to say it.
+#[test]
+fn open_cases_of_floats_are_part_of_the_model() {
+    let script = "(declare-const p (_ FloatingPoint 2 5)) (declare-const q (_ FloatingPoint 2 5))
+        (assert (= (fp.max p q) p))
+        (assert (= ((_ fp.to_ubv 7) RTP ((_ to_fp 2 5) RNE 3.875)) #b0000100))
+        (assert (= ((_ fp.to_sbv 2) RTP ((_ to_fp 2 5) RNE 3.875)) #b01))
+        (check-sat) (get-model)";
+    let reply = |is_negative: bool, word: &str| {
+        format!(
+            "sat ((define-fun p () (_ FloatingPoint 2 5) (_ -zero 2 5))
+             (define-fun q () (_ FloatingPoint 2 5) (_ +zero 2 5))
+             (define-fun @fp.max0_2_5 ((x (_ FloatingPoint 2 5))) Bool {is_negative})
+             (define-fun @fp.to_ubv7_2_5 ((r RoundingMode) (x (_ FloatingPoint 2 5)))
+                (_ BitVec 7) #b1111111)
+             (define-fun @fp.to_sbv2_2_5 ((r RoundingMode) (x (_ FloatingPoint 2 5)))
+                (_ BitVec 2) {word}))"
+        )
+    };
+    assert_eq!(check_replies(script, &reply(true, "#b01")).unwrap().models, 1);
+    for (reply, line) in [(reply(false, "#b01"), 2), (reply(true, "#b11"), 4)] {
+        let error = check_replies(script, &reply).unwrap_err();
+        assert!(error.contains(&format!("line {line} is false in the model")), "{error}");
+    }
+}

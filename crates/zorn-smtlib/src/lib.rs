@@ -16,6 +16,7 @@
 //! ```
 
 mod command;
+mod floats;
 mod lexer;
 mod names;
 mod print;

@@ -638,6 +638,7 @@ dependencies = [
  "zorn-bv",
  "zorn-check",
  "zorn-euf",
+ "zorn-fp",
  "zorn-proof",
  "zorn-rewrite",
  "zorn-sat",
