@@ -8,9 +8,10 @@ The lists in bench/sample say which files. Unpack the archives of SMT-LIB 2026
     tools/bench.py run z3 z3.jsonl QF_BV QF_UF --files ~/smt-lib
     tools/bench.py table zorn.jsonl z3.jsonl
 
-Every solver gets the same time and the same address space. A file counts as solved
-when all of its questions are answered in time. PAR-2 is the mean time, where a file
-that isn't solved counts as twice the limit.
+Every solver gets the same time and the same address space, but for Eldarica the limit
+is on its heap: it reserves many times the addresses that it uses. A file counts as
+solved when all of its questions are answered in time. PAR-2 is the mean time, where a
+file that isn't solved counts as twice the limit.
 """
 
 from __future__ import annotations
@@ -29,16 +30,18 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+LETTERS = {"sat": "s", "unsat": "u", "unknown": "?"}
+# These limits are part of the measurement. Results with others can't be compared.
+SECONDS, MEGABYTES, JOBS = 10, 600, 5
 COMMANDS = {
     "zorn": [str(ROOT / "target/release/zorn")],
     "z3": ["z3"],
     "cvc5": ["cvc5", "--incremental", "--produce-models"],
     "bitwuzla": ["bitwuzla"],
+    "golem": ["golem", "-l"],
+    "eldarica": ["eldarica", f"-Xmx{MEGABYTES}m"],
 }
-LETTERS = {"sat": "s", "unsat": "u", "unknown": "?"}
 QUESTION = re.compile(rb"^\s*\((?:check-sat|set-info\s+:status\s+(\w+))", re.MULTILINE)
-# These limits are part of the measurement. Results with others can't be compared.
-SECONDS, MEGABYTES, JOBS = 10, 600, 5
 
 
 def expected_answers(path: Path) -> str:
@@ -60,16 +63,22 @@ def limit_memory() -> None:
     resource.setrlimit(resource.RLIMIT_AS, (MEGABYTES << 20, MEGABYTES << 20))
 
 
-def execute(command: list[str]) -> tuple[list[str], int, float, int]:
+def command(solver: str, path: Path, logic: str) -> list[str]:
+    """How to start a solver. Golem has to know which kind of numbers it will read."""
+    numbers = ["QF_LRA" if "LRA" in logic else "QF_LIA"] if solver == "golem" else []
+    return [*COMMANDS[solver], *numbers, str(path)]
+
+
+def execute(solver: str, path: Path, logic: str) -> tuple[list[str], int, float, int]:
     """The lines that a solver prints, its exit code, its seconds and its megabytes."""
     with tempfile.TemporaryFile() as out:
         start = time.monotonic()
         process = subprocess.Popen(
-            command,
+            command(solver, path, logic),
             stdout=out,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
-            preexec_fn=limit_memory,
+            preexec_fn=None if solver == "eldarica" else limit_memory,
         )
         timer = threading.Timer(SECONDS, process.kill)
         timer.start()
@@ -94,7 +103,7 @@ def outcome(answers: str, expected: str, code: int, *, is_late: bool) -> str:
 def measure(solver: str, folder: Path, name: str) -> dict[str, object]:
     """Run a solver on one file."""
     expected = expected_answers(folder / name)
-    lines, code, seconds, megabytes = execute([*COMMANDS[solver], str(folder / name)])
+    lines, code, seconds, megabytes = execute(solver, folder / name, name.split("/")[1])
     answers = "".join(LETTERS[line.strip()] for line in lines if line.strip() in LETTERS)
     pairs = zip(answers, expected, strict=False)
     return {
@@ -137,7 +146,8 @@ def table(options: argparse.Namespace) -> None:
     solvers: dict[str, None] = {}
     for row in (json.loads(line) for path in options.results for line in path.open()):
         kind, logic = row["file"].split("/")[:2]
-        groups[f"sessions {logic}" if kind == "incremental" else logic][row["solver"]].append(row)
+        name = {"incremental": "sessions ", "HORN": "HORN "}.get(kind, "") + logic
+        groups[name][row["solver"]].append(row)
         solvers[row["solver"]] = None
     print(f"{'':20}{'':>6}" + "".join(f"{name:>39}" for name in solvers))
     head = f"{'solved':>7}{'questions':>14}{'PAR-2':>6}{'MB':>6}{'wrong':>6}"
