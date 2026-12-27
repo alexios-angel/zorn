@@ -94,7 +94,7 @@ impl<'r> Replay<'r> {
                     self.checked.models += 1;
                 }
             }
-            Command::GetUnsatCore => _ = self.reply()?,
+            Command::GetUnsatAssumptions | Command::GetUnsatCore => _ = self.reply()?,
             Command::SetLogic(_) | Command::SetOption { .. } | Command::Exit => {}
             other => return Err(format!("{other:?} can't be checked")),
         }
