@@ -122,5 +122,39 @@ fn question(criterion: &mut Criterion) {
     });
 }
 
-criterion_group!(parts, terms, circuit, search, question);
+/// A chain of jobs, each of which takes some time and has to wait for one before it, or for the
+/// one before that. They can't all end in time.
+fn jobs(count: usize) -> String {
+    let mut text = String::from("(declare-const t0 Real) (declare-const t1 Real)");
+    text += "(assert (>= t0 0.0)) (assert (>= t1 (+ t0 1.0)))";
+    for job in 2..count {
+        let (last, earlier) = (job - 1, job - 2);
+        text += &format!(
+            "(declare-const t{job} Real)
+             (assert (or (>= t{job} (+ t{last} 1.0)) (>= t{job} (+ t{earlier} 2.0))))",
+        );
+    }
+    text + &format!("(assert (< t{} {}.0))", count - 1, count - 1)
+}
+
+/// Bounds of real numbers, and nothing for the other theories.
+fn numbers(criterion: &mut Criterion) {
+    let text = jobs(12);
+    let start = || {
+        let (terms, formulas) = read(&text);
+        let mut solver = Solver::new();
+        *solver.terms_mut() = terms;
+        formulas.into_iter().for_each(|formula| solver.assert(formula));
+        solver
+    };
+    let check = |mut solver: Solver| {
+        assert_eq!(solver.check(&[], &Limits::default()), Answer::Unsat);
+        solver
+    };
+    criterion.bench_function("12 jobs without enough time", |bencher| {
+        bencher.iter_batched(start, check, BatchSize::SmallInput);
+    });
+}
+
+criterion_group!(parts, terms, circuit, search, question, numbers);
 criterion_main!(parts);
