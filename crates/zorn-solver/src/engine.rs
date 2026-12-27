@@ -7,7 +7,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_array::{Clash, Lemma, Parts, check_arrays, congruence, difference, wrong_applications};
 use zorn_bv::Circuits;
-use zorn_euf::Congruence;
+use zorn_euf::{Congruence, shared_equations};
 use zorn_proof::{Context, Proof, Textbook};
 use zorn_sat::{Lit, Outcome, Theory};
 use zorn_term::{Evaluator, Function, Model, Op, Sort, SortKind, Term, Terms, Value};
@@ -361,8 +361,11 @@ impl Engine<Circuits> {
         condition: Option<Lit>,
     ) -> Result<(), Reason> {
         self.count_bytes(cx);
-        let wire = self.encoder.formula(cx.terms, formula, cx.budget)?;
-        self.encoder.assert(&mut self.sat, wire, condition);
+        let shared = shared_equations(cx.terms, formula);
+        for formula in shared.into_iter().chain([formula]) {
+            let wire = self.encoder.formula(cx.terms, formula, cx.budget)?;
+            self.encoder.assert(&mut self.sat, wire, condition);
+        }
         self.meet_leaves(cx)
     }
 

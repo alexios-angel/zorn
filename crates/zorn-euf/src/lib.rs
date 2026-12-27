@@ -10,8 +10,10 @@
 //! are in one class. So equations need no rules of their own: when one is false,
 //! every other equation between the same two classes becomes false too.
 
+mod cases;
 mod classes;
 mod explain;
 mod table;
 
+pub use cases::shared_equations;
 pub use classes::Congruence;
