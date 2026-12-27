@@ -15,9 +15,11 @@
 !/.config/
 !/.github/
 
-# Notes, plans and drafts, by people or by AI assistants, stay out as well. Only READMEs are shared.
+# Notes, plans and drafts, by people or by AI assistants, stay out as well. Only READMEs are shared,
+# and AGENTS.md, which tells AI assistants how to work here.
 *.md
 !README.md
+!/AGENTS.md
 /scratch/
 /tmp/
 
