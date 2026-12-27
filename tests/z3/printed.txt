@@ -838,3 +838,21 @@ s + 100000 * t + 100000 * o < s * t * o * 100000 - 100000 * s * s * s, And(s + 1
         t))
 s % t + o, (s % t) * o, s * (t % o), -(s % t), s % (t + o)
     (fpRem(s, t) + o, fpRem(s, t) * o, s * fpRem(t, o), -fpRem(s, t), fpRem(s, t + o))
+List.cons, List.nil, List.car, List.is_cons, List.cons(1, List.nil), List.is_cons(l), List.is_nil(l), List.cdr(List.cons(i, l))
+    (cons, nil, car, is(cons), cons(1, nil), is(cons, l), is(nil, l), cdr(cons(i, l)))
+[d.kind() for d in (List.cons, List.car, List.is_cons, List.nil.decl())], [d.name() for d in (List.cons, List.car, List.is_cons, List.nil.decl())], List.kind(), l.sort_kind(), List.name(), type(l).__name__, type(List).__name__
+    ([2048, 2051, 2050, 2048], ['cons', 'car', 'is', 'nil'], 6, 6, 'List', 'DatatypeRef', 'DatatypeSortRef')
+List.num_constructors(), List.constructor(0), List.recognizer(0), List.accessor(0, 1), List.constructor(1).arity(), List.constructor(0).domain(1), List.car.range(), List.is_cons.params(), List.car.arity()
+    (2, cons, is(cons), cdr, 0, List, Int, [cons], 1)
+List.cons(1, l).sexpr(), List.is_cons(l).sexpr(), List.car(l).sexpr(), List.cons.sexpr()
+    ('(cons 1 l)', '((_ is cons) l)', '(car l)', '(declare-fun cons (Int List) List)')
+[str(simplify(t)) for t in (List.car(List.cons(i, l)), List.is_cons(List.nil), List.cons(1, l) == List.nil, List.cdr(List.cons(i, l)))]
+    ['i', 'False', 'False', 'l']
+Color, red, green, red == green, simplify(red == green), Color.constructor(2), Color.recognizer(1)(blue), Consts("e1 e2", Color)
+    (Color, red, green, red == green, False, blue, is(green, blue), [e1, e2])
+Pair, pair, fst(pair(i, x)), simplify(snd(pair(i, x)))
+    (Pair, Pair, project0(Pair(i, x)), x)
+l == List.nil, Not(List.is_cons(l)), If(List.is_cons(l), List.car(l), 0), is_app(l), is_const(List.nil), is_expr(List.nil), is_func_decl(List.cons), is_sort(List)
+    (l == nil, Not(is(cons, l)), If(is(cons, l), car(l), 0), True, True, True, True, True)
+Tree.node(Wood.nil), Wood.grow(Tree.leaf(3), Wood.nil), Tree.val(Tree.leaf(3)), DisjointSum("S", [IntSort(), BoolSort()])
+    (node(nil), grow(leaf(3), nil), val(leaf(3)), (S, [(inject0, project0), (inject1, project1)]))

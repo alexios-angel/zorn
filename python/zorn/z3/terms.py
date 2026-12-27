@@ -339,6 +339,52 @@ class FPRMSortRef(SortRef):
         return apply(value) if isinstance(value, str) else super().cast(value)
 
 
+class DatatypeSortRef(SortRef):
+    """A datatype. Its constructors, fields and testers are attributes, such as `List.cons`."""
+
+    def kind(self) -> int:
+        """Return Z3's number for this kind of sort."""
+        return kinds.Z3_DATATYPE_SORT
+
+    def num_constructors(self) -> int:
+        """Return how many constructors there are."""
+        return len(self.handle.constructors)
+
+    def constructor(self, idx: int) -> FuncDeclRef:
+        """Return a constructor."""
+        return wrap_function(self._at(idx)[0])
+
+    def recognizer(self, idx: int) -> FuncDeclRef:
+        """Return the function that tells whether a constructor built a value."""
+        return wrap_function(self._at(idx)[2])
+
+    def accessor(self, i: int, j: int) -> FuncDeclRef:
+        """Return the function that gives back an argument of a constructor."""
+        fields = self._at(i)[1]
+        if not 0 <= j < len(fields):
+            refuse(f"the constructor {i} of {self} has no field {j}")
+        return wrap_function(fields[j])
+
+    def _at(self, idx: int) -> tuple[zorn.Function, list[zorn.Function], zorn.Function]:
+        if not 0 <= idx < self.num_constructors():
+            refuse(f"{self} has no constructor {idx}")
+        return self.handle.constructors[idx]
+
+    def __getattr__(self, name: str) -> Any:
+        """Return the constructor, the field or the tester with this name."""
+        # Python asks for some names before there is a handle.
+        for constructor, fields, tester in [] if name == "handle" else self.handle.constructors:
+            if name == constructor.name:
+                found = wrap_function(constructor)
+                return found if fields else found()
+            if name == f"is_{constructor.name}":
+                return wrap_function(tester)
+            if name in (names := [field.name for field in fields]):
+                return wrap_function(fields[names.index(name)])
+        message = f"{type(self).__name__!r} object has no attribute {name!r}"
+        raise AttributeError(message)
+
+
 def wrap_sort(handle: zorn.Sort) -> SortRef:
     """Return the class of Z3 that fits a sort."""
     if handle == zorn.BoolSort():
@@ -351,6 +397,8 @@ def wrap_sort(handle: zorn.Sort) -> SortRef:
         return FPSortRef(handle)
     if handle == zorn.RoundingSort():
         return FPRMSortRef(handle)
+    if handle.constructors:
+        return DatatypeSortRef(handle)
     return ArraySortRef(handle) if handle.parts is not None else SortRef(handle)
 
 
@@ -367,17 +415,29 @@ class FuncDeclRef(AstRef):
         """Hold all that tells one operator from another. The last sort is the result's."""
         self.op, self.numbers, self.sorts, self.function = op, params, sorts, function
         self.handle = function or (op, params, sorts)
+        # What it is for a datatype, if it has to do with one.
+        self.role = function.role if function is not None else None
 
     def shown_name(self) -> str:
         """Return the name that Z3 prints."""
+        if self.role == "tester":
+            return "is"
         return self.function.name if self.function is not None else shown_name(self.op)
 
     def layout(self) -> Layout:
         """Return how Z3 prints it."""
-        return text(self.shown_name())
+        name = self.shown_name()
+        return call(name, [text(self.name_of_tested())]) if self.role == "tester" else text(name)
+
+    def name_of_tested(self) -> str:
+        """Return the name of the constructor that a tester is about."""
+        assert self.function is not None
+        return self.function.name
 
     def name(self) -> str:
         """Return the name in SMT-LIB."""
+        if self.role == "tester":
+            return "is"
         return self.function.name if self.function is not None else self.op
 
     def sexpr(self) -> str:
@@ -391,7 +451,9 @@ class FuncDeclRef(AstRef):
             return kinds.Z3_OP_UMINUS
         if self.op == "value" and self.sorts[-1].width is None:
             return kinds.Z3_OP_ANUM
-        return kinds.KINDS.get(self.op) or refuse(f"Z3 has no number for the operator {self.op}")
+        return kinds.KINDS.get(self.role or self.op) or refuse(
+            f"Z3 has no number for the operator {self.op}"
+        )
 
     def arity(self) -> int:
         """Return how many arguments it takes."""
@@ -407,6 +469,9 @@ class FuncDeclRef(AstRef):
 
     def params(self) -> list[Any]:
         """Return what belongs to the operator: numbers, or the sort of a constant array."""
+        if self.role == "tester":
+            constructors = [one[0] for one in self.sorts[0].constructors]
+            return [wrap_function(one) for one in constructors if one.name == self.name_of_tested()]
         return [self.range()] if self.op == "const" else list(self.numbers)
 
     def __call__(self, *args: Any) -> ExprRef:
@@ -422,6 +487,11 @@ class FuncDeclRef(AstRef):
         if self.op == "const":
             return wrap(guarded(zorn.ConstArray, self.sorts[-1], cast[0].handle))
         return apply(self.op, *cast, params=self.numbers)
+
+
+def wrap_function(function: zorn.Function) -> FuncDeclRef:
+    """Return the class of Z3 for a function of `zorn`."""
+    return FuncDeclRef("apply", (), tuple(function.sorts), function)
 
 
 class ExprRef(AstRef):
@@ -1094,6 +1164,21 @@ class FPRMRef(ExprRef):
         return self.sexpr()
 
 
+class DatatypeRef(ExprRef):
+    """A term of a datatype."""
+
+    def update_field(self, field_accessor: FuncDeclRef, new_value: Any) -> ExprRef:
+        """Return the same value with another one in a field. A value without the field stays."""
+        sort = self.sort()
+        for place in range(sort.num_constructors()):
+            build, is_it = sort.constructor(place), sort.recognizer(place)
+            fields = [sort.accessor(place, number) for number in range(build.arity())]
+            if any(field.eq(field_accessor) for field in fields):
+                args = [new_value if one.eq(field_accessor) else one(self) for one in fields]
+                return apply("ite", is_it(self), build(*args), self)
+        refuse(f"{field_accessor} isn't a field of {sort}")
+
+
 def wrap(handle: zorn.Term) -> ExprRef:
     """Return the class of Z3 that fits a term."""
     sort = handle.sort
@@ -1111,6 +1196,8 @@ def wrap(handle: zorn.Term) -> ExprRef:
         return FPNumRef(handle) if handle.op == "value" else FPRef(handle)
     if sort == zorn.RoundingSort():
         return FPRMRef(handle)
+    if sort.constructors:
+        return DatatypeRef(handle)
     return ArrayRef(handle) if sort.parts is not None else ExprRef(handle)
 
 

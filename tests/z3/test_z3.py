@@ -144,6 +144,40 @@ def test_floating_point_terms_that_z3_refuses(build):
         build(z3.FP("s", z3.Float32()))
 
 
+def test_trees_of_the_guide(capsys):
+    """Its last answer has any three different lists."""
+    found = run_example("02-advanced-18")
+    first, second, model = capsys.readouterr().out.split("\n", 2)
+    assert (first, second) == ("node(cons(leaf(10), nil), nil)", "10")
+    assert all(f"{found[name]} = " in model for name in ("t1", "t2", "t3"))
+
+
+def test_datatypes():
+    pairs = z3.Datatype("Two")
+    pairs.declare("two", ("one", z3.IntSort()), ("other", BYTE))
+    pairs = pairs.create()
+    p, q = z3.Consts("p q", pairs)
+    changed = p.update_field(pairs.one, 5)
+    z3.prove(pairs.other(changed) == pairs.other(p))
+    solver = z3.Solver()
+    solver.add(q == changed, pairs.other(p) == 200)
+    assert solver.check() == z3.sat
+    value = solver.model()[q]
+    assert str(value) == "two(5, 200)"
+    assert value.sort() == pairs
+    assert z3.is_datatype(value)
+    # The text declares the datatype again, so its formulas are about another one.
+    again = z3.Solver()
+    again.from_string(solver.sexpr())
+    assert again.check() == z3.sat
+    with pytest.raises(z3.Z3Exception, match="declare the datatype"):
+        z3.parse_smt2_string("(assert true)", sorts={"Two": pairs})
+    alone = z3.Datatype("Alone")
+    alone.declare("one", ("other", z3.Datatype("Other")))
+    with pytest.raises(z3.Z3Exception, match="same time"):
+        alone.create()
+
+
 def test_clauses_of_the_guide_mean_the_same():
     """Their order isn't fixed, because the program goes through sets of terms."""
     found = run_example("04-formula-simplification")

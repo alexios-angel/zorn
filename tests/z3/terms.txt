@@ -235,3 +235,12 @@ get_default_rounding_mode(), get_default_fp_sort()
 simplify(FPVal(1.5, Float32()) + 1), simplify(fpToFP(RNE(), RealVal(1.5), Float32())), simplify(fpToIEEEBV(FPVal(1.0, Float32()))), simplify(fpToSBV(RTZ(), FPVal(-2.5, Float32()), BitVecSort(8))), simplify(FPVal(1) < 2), simplify(fpToReal(FPVal(0.5))), simplify(fpSqrt(RNE(), FPVal(2.0)))
 s + 100000 * t + 100000 * o < s * t * o * 100000 - 100000 * s * s * s, And(s + 100000 * t + 100000 * o < s * t * o * 100000 - 100000 * s, fpAbs(s + 100000 * t + 100000 * o + 100000 * s) == t)
 s % t + o, (s % t) * o, s * (t % o), -(s % t), s % (t + o)
+List.cons, List.nil, List.car, List.is_cons, List.cons(1, List.nil), List.is_cons(l), List.is_nil(l), List.cdr(List.cons(i, l))
+[d.kind() for d in (List.cons, List.car, List.is_cons, List.nil.decl())], [d.name() for d in (List.cons, List.car, List.is_cons, List.nil.decl())], List.kind(), l.sort_kind(), List.name(), type(l).__name__, type(List).__name__
+List.num_constructors(), List.constructor(0), List.recognizer(0), List.accessor(0, 1), List.constructor(1).arity(), List.constructor(0).domain(1), List.car.range(), List.is_cons.params(), List.car.arity()
+List.cons(1, l).sexpr(), List.is_cons(l).sexpr(), List.car(l).sexpr(), List.cons.sexpr()
+[str(simplify(t)) for t in (List.car(List.cons(i, l)), List.is_cons(List.nil), List.cons(1, l) == List.nil, List.cdr(List.cons(i, l)))]
+Color, red, green, red == green, simplify(red == green), Color.constructor(2), Color.recognizer(1)(blue), Consts("e1 e2", Color)
+Pair, pair, fst(pair(i, x)), simplify(snd(pair(i, x)))
+l == List.nil, Not(List.is_cons(l)), If(List.is_cons(l), List.car(l), 0), is_app(l), is_const(List.nil), is_expr(List.nil), is_func_decl(List.cons), is_sort(List)
+Tree.node(Wood.nil), Wood.grow(Tree.leaf(3), Wood.nil), Tree.val(Tree.leaf(3)), DisjointSum("S", [IntSort(), BoolSort()])

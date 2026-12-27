@@ -24,6 +24,19 @@ s, t, o = FPs("s t o", Float32())
 e = FP("e", Float64())
 rm = Const("rm", RNE().sort())
 special = [0.0, -0.0, float("inf"), float("-inf")]
+List = Datatype("List")
+List.declare("cons", ("car", IntSort()), ("cdr", List))
+List.declare("nil")
+List = List.create()
+l = Const("l", List)
+Color, (red, green, blue) = EnumSort("Color", ["red", "green", "blue"])
+Pair, pair, (fst, snd) = TupleSort("Pair", [IntSort(), BitVecSort(16)])
+Tree, Wood = Datatype("Tree"), Datatype("Wood")
+Tree.declare("leaf", ("val", IntSort()))
+Tree.declare("node", ("kids", Wood))
+Wood.declare("nil")
+Wood.declare("grow", ("one", Tree), ("rest", Wood))
+Tree, Wood = CreateDatatypes(Tree, Wood)
 fv = [FPVal(value, Float32()) for value in [1.5, -20.0, 1e-40, 0.1, 1e30, *special, float("nan")]]
 """
 

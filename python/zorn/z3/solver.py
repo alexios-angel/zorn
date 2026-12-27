@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
 import zorn
 from zorn.z3.build import Bool, Const, Implies, K, Not, Or, Update, is_const, is_var, simplify
+from zorn.z3.datatypes import declare_datatypes
 from zorn.z3.show import Layout, Shown, TermPrinter, brackets, options, render, row, shorten, text
 from zorn.z3.terms import (
     ArraySortRef,
     BoolSortRef,
+    DatatypeSortRef,
     ExprRef,
     FPRMSortRef,
     FuncDeclRef,
@@ -21,6 +23,7 @@ from zorn.z3.terms import (
     guarded,
     refuse,
     wrap,
+    wrap_function,
     wrap_sort,
 )
 
@@ -175,6 +178,17 @@ class ModelRef(Shown):
             for place, held in value.known.items():
                 array = Update(array, self._value(index, place), self._value(element, held))
             return array
+        if isinstance(value, zorn.Data):
+            assert isinstance(sort, DatatypeSortRef)
+            build = next(
+                one for one, _, _ in sort.handle.constructors if one.name == value.constructor
+            )
+            decl = wrap_function(build)
+            args = [
+                self._value(decl.domain(place), held)
+                for place, held in enumerate(value.fields.values())
+            ]
+            return decl(*args)
         if isinstance(value, str) and not isinstance(sort, FPRMSortRef):
             return self._element(sort, int(value.rpartition("_")[2]))
         return sort.cast(value)
@@ -203,7 +217,7 @@ class ModelRef(Shown):
 
     def decls(self) -> list[FuncDeclRef]:
         """Return the constants and functions, in the order of their declaration."""
-        found = [FuncDeclRef("apply", (), tuple(f.sorts), f) for f in self._model.functions]
+        found = [wrap_function(function) for function in self._model.functions]
         elements = {constant.handle.function for constant in self._elements.values()}
         found = [decl for decl in found if decl.function not in elements - self._known]
         return sorted(found, key=lambda decl: decl.arity() > 0)
@@ -461,7 +475,9 @@ class Solver(Shown):
         """Return the declarations and formulas in SMT-LIB."""
         formulas = self.assertions()
         sorts, functions = _declared(formulas)
-        lines = [f"(declare-sort {sort} 0)" for sort in sorts]
+        datatypes = [sort for sort in sorts if isinstance(sort, DatatypeSortRef)]
+        lines = [f"(declare-sort {sort} 0)" for sort in sorts if sort not in datatypes]
+        lines += [declare_datatypes(datatypes)] * bool(datatypes)
         lines += [decl.sexpr() for decl in functions]
         lines += [f"(assert {formula.sexpr()})" for formula in formulas]
         return "\n".join(lines) + "\n"
@@ -478,15 +494,25 @@ def _declared(formulas: AstVector) -> tuple[list[SortRef], list[FuncDeclRef]]:
     functions: dict[FuncDeclRef, None] = {}
     while open_terms:
         decl = (term := open_terms.pop()).decl()
-        if decl.function is not None and not is_var(term):
+        if decl.function is not None and decl.role is None and not is_var(term):
             functions[decl] = None
-        for sort in map(wrap_sort, decl.sorts):
-            parts = [sort.domain(), sort.range()] if isinstance(sort, ArraySortRef) else [sort]
-            sorts.update((part, None) for part in parts if part.handle.name is not None)
+        _add_parts(sorts, decl.sorts)
         new = [arg for arg in term.children() if arg.get_id() not in seen]
         seen.update(arg.get_id() for arg in new)
         open_terms += new
     return list(sorts), list(functions)
+
+
+def _add_parts(found: dict[SortRef, None], sorts: Iterable[zorn.Sort]) -> None:
+    """Add the sorts that need a declaration, and those that they are made of."""
+    for sort in map(wrap_sort, sorts):
+        if sort in found:
+            continue
+        if sort.handle.name is not None:
+            found[sort] = None
+        _add_parts(found, sort.handle.parts or ())
+        for constructor, _, _ in sort.handle.constructors:
+            _add_parts(found, constructor.sorts[:-1])
 
 
 def SimpleSolver() -> Solver:
@@ -502,6 +528,9 @@ def SolverFor(logic: str) -> Solver:
 
 def parse_smt2_string(s: str, sorts: Any = None, decls: Any = None) -> AstVector:
     """Return the formulas of a text in SMT-LIB. It can use the sorts and the declarations."""
+    for name, sort in (sorts or {}).items():
+        if isinstance(sort, DatatypeSortRef):
+            refuse(f"the text has to declare the datatype {name} itself")
     known = [f"(declare-sort {name} 0)" for name in sorts or {}]
     for name, decl in (decls or {}).items():
         decl = decl.decl() if isinstance(decl, ExprRef) else decl

@@ -328,6 +328,8 @@ class TermPrinter:
         args = shorten(self.term(arg, depth + 1) for arg in expr.children())
         if op == "const":
             args.insert(0, expr.sort().domain().layout())
+        elif expr.decl().role == "tester":
+            args.insert(0, text(expr.decl().name_of_tested()))
         elif op != "apply" and not op.startswith("fp."):
             numbers = [text(str(number)) for number in expr.params()]
             args = numbers + args if op in NUMBERS_FIRST else args + numbers

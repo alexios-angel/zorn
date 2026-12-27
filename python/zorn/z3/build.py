@@ -36,6 +36,7 @@ from zorn.z3.terms import (
     variable,
     variable_index,
     wrap,
+    wrap_function,
     wrap_sort,
 )
 
@@ -214,8 +215,7 @@ def Array(name: str, *sorts: SortRef) -> Any:
 def Function(name: str, *sig: SortRef) -> FuncDeclRef:
     """Return a function. The last sort is that of its results."""
     sorts = [sort.handle for sort in get_args(sig)]
-    function = guarded(zorn.Function, name, *sorts)
-    return FuncDeclRef("apply", (), tuple(sorts), function)
+    return wrap_function(guarded(zorn.Function, name, *sorts))
 
 
 def FreshFunction(*sig: SortRef) -> FuncDeclRef:
