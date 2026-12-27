@@ -26,6 +26,7 @@ hashbrown = { version = "0.16", default-features = false }
 num-bigint = "0.4"
 num-integer = "0.1"
 num-traits = "0.2"
+pyo3 = { version = "0.30.1", features = ["abi3-py311", "num-bigint"] }
 rustc-hash = "2"
 
 [workspace.lints.rust]

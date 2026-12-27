@@ -1,5 +1,10 @@
 #!/bin/sh -ex
-# Everything that has to pass before a commit. Mend the format first with: cargo fmt
+# Everything that has to pass before a commit. Mend the format first with:
+# cargo fmt; uv run ruff format
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --quiet
+uv run --locked ruff format --check
+uv run --locked ruff check
+uv run --locked ty check --quiet
+uv run --locked pytest --quiet

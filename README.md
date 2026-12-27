@@ -24,6 +24,27 @@ sat
 `zorn formula.cnf` solves a formula in the DIMACS format, and `-proof:FILE` writes an LRAT proof for
 it. `zorn -h` lists the options.
 
+## Use it from Python
+
+```python
+from zorn import BitVec, Solver
+
+x = BitVec("x", 32)
+solver = Solver(seconds=2)
+solver.add(x * x == 49, x.ult(100))
+answer = solver.check()
+if answer.sat:
+    print(answer.model[x])  # 7
+```
+
+`uv run python square.py` runs this here, and `uv build --wheel` makes a package for Python 3.11 and
+later.
+
+Operators build terms. `<`, `>>`, `/` and `%` are refused, because they don't say whether numbers have
+a sign: `x.ult(y)` compares without one, and `x.slt(y)` with one. `with solver.scope():` takes back
+what was added inside. Ctrl-C stops a question, and so does `solver.cancel()` in another thread.
+`parse(text)` reads formulas from SMT-LIB. `help(zorn)` explains the rest.
+
 ## What it can do
 
 Formulas about truth values, fixed-width integers (bit-vectors) and unknown functions, with `push`,
@@ -51,7 +72,8 @@ An answer counts as checked only if the script asks for a model or a proof after
 
 ## Work on it
 
-You need [Rust](https://rustup.rs) and [pre-commit](https://pre-commit.com). Then:
+You need [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and
+[pre-commit](https://pre-commit.com). Then:
 
 ```sh
 pre-commit install
@@ -71,8 +93,9 @@ pre-commit install
 | `zorn-solver` | sessions that bring all of these together |
 | `zorn-check` | checks models and proofs, with no code from the search |
 | `zorn-cli` | the `zorn` command |
+| `zorn-py` | the compiled half of the Python package |
 
-No theory knows another, and nothing compiles or links C.
+No theory knows another, and nothing compiles or links C, apart from what the Python package needs.
 
 ### Add a rewrite rule
 
@@ -100,10 +123,19 @@ or if it never applies.
 5. Add its sorts and operations to `THEORIES` in [formulas.py](tools/formulas.py), and compare Zorn
    with other solvers.
 
+### Add a Python function
+
+1. Write it in [build.rs](crates/zorn-py/src/build.rs), like the ones there. The comment above it
+   becomes its documentation.
+2. Name it in the list in [lib.rs](crates/zorn-py/src/lib.rs), with its types in
+   [_native.pyi](python/zorn/_native.pyi), and in [\_\_init\_\_.py](python/zorn/__init__.py). A test
+   fails if one of them is forgotten.
+3. Try it in [test_terms.py](tests/test_terms.py). `uv run pytest` builds the package again when the
+   Rust has changed.
+
 ### Compare with other solvers
 
-You need [uv](https://docs.astral.sh/uv/), and at least one of `z3`, `cvc5` and `bitwuzla` on the
-`PATH`:
+You need at least one of `z3`, `cvc5` and `bitwuzla` on the `PATH`:
 
 ```sh
 cargo build --release

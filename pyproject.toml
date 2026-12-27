@@ -1,0 +1,50 @@
+[project]
+name = "zorn"
+version = "0.1.0"
+description = "An SMT solver in pure Rust"
+readme = "README.md"
+license = "Apache-2.0 WITH LLVM-exception"
+license-files = ["LICENSE", "LICENSES/*", "NOTICE"]
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=9", "ruff>=0.17", "ty>=0.0.1"]
+
+[build-system]
+requires = ["maturin>=1.10,<2"]
+build-backend = "maturin"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers --strict-config"
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["ANN", "ARG", "B", "C90", "D1", "E", "F", "I", "PTH", "RUF", "SIM", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ANN", "ARG", "D"]
+
+[tool.ty.environment]
+extra-paths = ["tools"]
+
+[tool.maturin]
+manifest-path = "crates/zorn-py/Cargo.toml"
+module-name = "zorn._native"
+python-source = "python"
+# `cargo` builds this profile for the tests too, and it is fast enough to work with.
+editable-profile = "dev"
+
+# Build again when the Rust changes, not only when this file does.
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/**/*.rs" },
+    { file = "crates/**/Cargo.toml" },
+]

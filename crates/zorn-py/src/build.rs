@@ -1,0 +1,206 @@
+//! The functions that build sorts and terms.
+
+use num_bigint::BigInt;
+use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::prelude::*;
+use rustc_hash::FxHashMap;
+use zorn_smtlib::{Command, Reader, Script};
+use zorn_term::{Op, Sort, Term, Terms};
+
+use crate::store::{Store, with_store, with_store_detached};
+use crate::term::{Arg, PySort, PyTerm, build, fit};
+
+/// The sort of formulas.
+#[pyfunction(name = "BoolSort")]
+pub(crate) fn bool_sort() -> PySort {
+    PySort(Sort::BOOL)
+}
+
+/// The sort of numbers with this many bits.
+#[pyfunction(name = "BitVecSort")]
+pub(crate) fn bit_vec_sort(py: Python<'_>, width: u32) -> PyResult<PySort> {
+    if !(1..=Terms::MAX_WIDTH).contains(&width) {
+        let message = format!("a bit-vector has from 1 to {} bits, not {width}", Terms::MAX_WIDTH);
+        return Err(PyValueError::new_err(message));
+    }
+    Ok(PySort(with_store(py, |store| store.terms.bit_vec_sort(width))))
+}
+
+/// A sort of which nothing is known but its name.
+#[pyfunction(name = "DeclareSort")]
+pub(crate) fn declare_sort(py: Python<'_>, name: &str) -> PySort {
+    PySort(with_store(py, |store| store.terms.uninterpreted_sort(name, &[])))
+}
+
+/// A constant of any sort. The same name and sort give the same constant.
+#[pyfunction(name = "Const")]
+pub(crate) fn constant(py: Python<'_>, name: &str, sort: &PySort) -> PyTerm {
+    PyTerm(with_store(py, |store| store.terms.constant(name, sort.0)))
+}
+
+/// A constant that is true or false.
+#[pyfunction(name = "Bool")]
+pub(crate) fn bool_constant(py: Python<'_>, name: &str) -> PyTerm {
+    constant(py, name, &bool_sort())
+}
+
+/// A constant with this many bits.
+#[pyfunction(name = "BitVec")]
+pub(crate) fn bit_vec(py: Python<'_>, name: &str, width: u32) -> PyResult<PyTerm> {
+    Ok(constant(py, name, &bit_vec_sort(py, width)?))
+}
+
+/// `True` or `False` as a term.
+#[pyfunction(name = "BoolVal")]
+pub(crate) fn bool_value(py: Python<'_>, value: bool) -> PyTerm {
+    PyTerm(with_store(py, |store| store.terms.bool(value)))
+}
+
+/// A number as a term with this many bits.
+#[pyfunction(name = "BitVecVal")]
+pub(crate) fn bit_vec_value(py: Python<'_>, value: BigInt, width: u32) -> PyResult<PyTerm> {
+    let sort = bit_vec_sort(py, width)?.0;
+    let fitted =
+        with_store(py, |store| fit(&mut store.terms, &[Arg::Number(value)], &[Some(sort)]))?;
+    Ok(PyTerm(fitted[0]))
+}
+
+/// Whether all of these are true.
+#[pyfunction(name = "And", signature = (*formulas))]
+pub(crate) fn and(py: Python<'_>, formulas: Vec<Arg>) -> PyResult<PyTerm> {
+    join(py, Op::And, &formulas)
+}
+
+/// Whether at least one of these is true.
+#[pyfunction(name = "Or", signature = (*formulas))]
+pub(crate) fn or(py: Python<'_>, formulas: Vec<Arg>) -> PyResult<PyTerm> {
+    join(py, Op::Or, &formulas)
+}
+
+/// None of the formulas and a single one have a meaning too.
+fn join(py: Python<'_>, op: Op, formulas: &[Arg]) -> PyResult<PyTerm> {
+    if formulas.is_empty() {
+        return Ok(bool_value(py, op == Op::And));
+    }
+    let joined = build(py, op, &[], formulas)?;
+    Ok(with_store(py, |store| match *store.terms.args(joined.0) {
+        [only] => PyTerm(only),
+        _ => joined,
+    }))
+}
+
+/// The opposite of a formula, like `~formula`.
+#[pyfunction(name = "Not")]
+pub(crate) fn not(py: Python<'_>, formula: Arg) -> PyResult<PyTerm> {
+    build(py, Op::Not, &[], &[formula])
+}
+
+/// Whether exactly one of the two is true, like `a ^ b`.
+#[pyfunction(name = "Xor")]
+pub(crate) fn xor(py: Python<'_>, a: Arg, b: Arg) -> PyResult<PyTerm> {
+    build(py, Op::Xor, &[], &[a, b])
+}
+
+/// Whether `b` is true wherever `a` is.
+#[pyfunction(name = "Implies")]
+pub(crate) fn implies(py: Python<'_>, a: Arg, b: Arg) -> PyResult<PyTerm> {
+    build(py, Op::Implies, &[], &[a, b])
+}
+
+/// `then` if the condition is true, and `other` if not.
+#[pyfunction(name = "If")]
+pub(crate) fn ite(py: Python<'_>, condition: Arg, then: Arg, other: Arg) -> PyResult<PyTerm> {
+    build(py, Op::Ite, &[], &[condition, then, other])
+}
+
+/// Whether no two of these are equal.
+#[pyfunction(name = "Distinct", signature = (*terms))]
+pub(crate) fn distinct(py: Python<'_>, terms: Vec<Arg>) -> PyResult<PyTerm> {
+    if terms.len() < 2 { Ok(bool_value(py, true)) } else { build(py, Op::Distinct, &[], &terms) }
+}
+
+/// The bits of these numbers side by side. The first one has the highest bits.
+#[pyfunction(name = "Concat", signature = (*terms))]
+pub(crate) fn concat(py: Python<'_>, terms: Vec<Arg>) -> PyResult<PyTerm> {
+    build(py, Op::Concat, &[], &terms)
+}
+
+/// Apply any operator by its name in SMT-LIB, such as `apply("bvuaddo", x, y)`. The numbers
+/// that belong to the operator are `params`, as in `apply("repeat", x, params=[2])`.
+#[pyfunction(signature = (name, *args, params = Vec::new()))]
+pub(crate) fn apply(
+    py: Python<'_>,
+    name: &str,
+    args: Vec<Arg>,
+    params: Vec<u32>,
+) -> PyResult<PyTerm> {
+    let is_known = |op: &Op| !name.starts_with('#') && !op.is_for_proofs();
+    match Op::from_name(name).filter(is_known) {
+        Some(op) => build(py, op, &params, &args),
+        None => Err(PyValueError::new_err(format!(
+            "SMT-LIB has no operator {name:?} that is supported"
+        ))),
+    }
+}
+
+/// Read the formulas that an SMT-LIB text asserts. That builds a large formula in one call.
+/// A name in the text means the same constant as in Python, if the sort is the same.
+#[pyfunction]
+pub(crate) fn parse(py: Python<'_>, text: &str) -> PyResult<Vec<PyTerm>> {
+    let formulas = py.detach(|| with_store_detached(|store| read(&mut store.terms, text)));
+    Ok(formulas?.into_iter().map(PyTerm).collect())
+}
+
+fn read(terms: &mut Terms, text: &str) -> PyResult<Vec<Term>> {
+    let (mut reader, mut script) = (Reader::new(text.as_bytes()), Script::new());
+    let mut formulas = Vec::new();
+    while let Some(chunk) = reader.next_chunk()? {
+        let command = script.command(terms, &chunk);
+        match command.map_err(|error| PyValueError::new_err(error.to_string()))? {
+            Command::Assert { formula, .. } => formulas.push(formula),
+            Command::Declare(_) | Command::Done | Command::SetLogic(_) => {}
+            _ => {
+                let error = chunk.error(
+                    "only declarations, definitions and assertions can be \
+                    read here. Ask questions with a Solver"
+                        .into(),
+                );
+                return Err(PyValueError::new_err(error.to_string()));
+            }
+        }
+    }
+    Ok(formulas)
+}
+
+/// The simplest form of a term that the rewrite rules find. Both are equal in every model.
+#[pyfunction]
+pub(crate) fn simplify(py: Python<'_>, term: &PyTerm) -> PyTerm {
+    let root = term.0;
+    let rewrite = |Store { terms, rewriter }: &mut Store| rewriter.rewrite(terms, root);
+    PyTerm(py.detach(|| with_store_detached(rewrite)))
+}
+
+/// Replace terms by others of the same sort, wherever they occur.
+#[pyfunction]
+pub(crate) fn substitute(
+    py: Python<'_>,
+    term: &PyTerm,
+    replaced: Vec<(PyRef<'_, PyTerm>, Arg)>,
+) -> PyResult<PyTerm> {
+    let (old, new): (Vec<Term>, Vec<Arg>) =
+        replaced.into_iter().map(|(old, new)| (old.0, new)).unzip();
+    with_store(py, |store| {
+        let terms = &mut store.terms;
+        let sorts: Vec<Option<Sort>> = old.iter().map(|&term| Some(terms.sort(term))).collect();
+        let new = fit(terms, &new, &sorts)?;
+        if let Some((old, new)) =
+            old.iter().zip(&new).find(|(a, b)| terms.sort(**a) != terms.sort(**b))
+        {
+            let [old, new] = [old, new].map(|&term| terms.show_sort(terms.sort(term)));
+            let message = format!("a term of sort {new} can't replace one of sort {old}");
+            return Err(PyTypeError::new_err(message));
+        }
+        let replaced: FxHashMap<Term, Term> = old.into_iter().zip(new).collect();
+        Ok(PyTerm(terms.substitute(term.0, &replaced)))
+    })
+}

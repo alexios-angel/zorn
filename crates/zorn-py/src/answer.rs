@@ -1,0 +1,224 @@
+//! Answers and models.
+
+use std::sync::Arc;
+
+use num_bigint::BigUint;
+use pyo3::exceptions::{PyRuntimeError, PyTypeError};
+use pyo3::prelude::*;
+use pyo3::types::{PyBool, PyDict, PyString, PyTuple};
+use zorn_smtlib::show_model;
+use zorn_term::{Evaluator, FunctionValue, Model, Sort, SortKind, Term, Terms, Value};
+
+use crate::solver::PySolver;
+use crate::store::with_store;
+use crate::term::{PyFunction, PyTerm, number};
+
+/// What a question led to.
+pub(crate) enum Outcome {
+    Sat(Arc<Model>),
+    /// The formulas and assumptions that contradict each other.
+    Unsat(Vec<Term>),
+    /// The reason.
+    Unknown(String),
+}
+
+/// The answer to a question: one of `sat`, `unsat` and `unknown` is true.
+#[pyclass(frozen, name = "Answer", module = "zorn")]
+pub(crate) struct PyAnswer {
+    pub(crate) solver: Py<PySolver>,
+    pub(crate) assumptions: Vec<Term>,
+    pub(crate) moment: u64,
+    pub(crate) outcome: Outcome,
+}
+
+impl PyAnswer {
+    fn has_no<T>(&self, what: &str) -> PyResult<T> {
+        Err(PyRuntimeError::new_err(format!(
+            "there is no {what}: the answer is {}",
+            self.__str__()
+        )))
+    }
+}
+
+#[pymethods]
+impl PyAnswer {
+    /// There is a model, and every formula was worked out in it.
+    #[getter]
+    fn sat(&self) -> bool {
+        matches!(self.outcome, Outcome::Sat(_))
+    }
+
+    /// There is no model.
+    #[getter]
+    fn unsat(&self) -> bool {
+        matches!(self.outcome, Outcome::Unsat(_))
+    }
+
+    /// Nobody knows, for the reason in `reason`.
+    #[getter]
+    fn unknown(&self) -> bool {
+        matches!(self.outcome, Outcome::Unknown(_))
+    }
+
+    /// Why the answer is unknown.
+    #[getter]
+    fn reason(&self) -> PyResult<&str> {
+        match &self.outcome {
+            Outcome::Unknown(reason) => Ok(reason),
+            _ => self.has_no("reason"),
+        }
+    }
+
+    /// Values that make all formulas true. It stays as it is when the solver goes on.
+    #[getter]
+    fn model(&self) -> PyResult<PyModel> {
+        match &self.outcome {
+            Outcome::Sat(model) => Ok(PyModel(Arc::clone(model))),
+            _ => self.has_no("model"),
+        }
+    }
+
+    /// Assumptions that contradict the formulas and each other. If the solver has `cores`,
+    /// the formulas that take part are in it too.
+    #[getter]
+    fn core(&self) -> PyResult<Vec<PyTerm>> {
+        match &self.outcome {
+            Outcome::Unsat(core) => Ok(core.iter().copied().map(PyTerm).collect()),
+            _ => self.has_no("core"),
+        }
+    }
+
+    /// A proof that there is no model, in the Alethe format. It has to be asked for before
+    /// the solver changes, and solves the question again in a slower way.
+    fn proof(&self, py: Python<'_>) -> PyResult<String> {
+        if !self.unsat() {
+            return self.has_no("proof");
+        }
+        let solver = self.solver.get();
+        solver.detached(py, || solver.prove(&self.assumptions, self.moment))
+    }
+
+    fn __str__(&self) -> String {
+        match &self.outcome {
+            Outcome::Sat(_) => "sat".into(),
+            Outcome::Unsat(_) => "unsat".into(),
+            Outcome::Unknown(reason) => format!("unknown ({reason})"),
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        self.__str__()
+    }
+
+    fn __bool__(&self) -> PyResult<bool> {
+        Err(PyTypeError::new_err(
+            "an answer can be sat, unsat or unknown, so it isn't true or false. Use answer.sat \
+             or answer.unsat",
+        ))
+    }
+}
+
+/// A value for every constant, and a meaning for every function.
+///
+/// `model[x]` is the value of any term, and `model[f]` is a `Table` for a function. What
+/// the formulas don't mention is zero or false.
+#[pyclass(frozen, name = "Model", module = "zorn")]
+pub(crate) struct PyModel(Arc<Model>);
+
+#[pymethods]
+impl PyModel {
+    fn __getitem__<'py>(&self, key: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let py = key.py();
+        let plain = if let Ok(function) = key.cast::<PyFunction>() {
+            let function = function.get().0;
+            with_store(py, |store| {
+                let terms = &store.terms;
+                let default = || FunctionValue {
+                    entries: Default::default(),
+                    default: zorn_term::default_value(terms, terms.signature(function).result),
+                };
+                let table = self.0.function(function).cloned().unwrap_or_else(default);
+                Plain::table(
+                    terms,
+                    &terms.signature(function).params,
+                    terms.signature(function).result,
+                    &table,
+                )
+            })
+        } else if let Ok(term) = key.cast::<PyTerm>() {
+            let term = term.get().0;
+            with_store(py, |store| {
+                let value = Evaluator::new(&store.terms, &self.0).value(term);
+                Plain::new(&store.terms, store.terms.sort(term), &value)
+            })
+        } else {
+            let name = key.get_type().name()?;
+            let message = format!("a model has values for terms and functions, not for {name}");
+            return Err(PyTypeError::new_err(message));
+        };
+        plain.into_python(py)
+    }
+
+    /// The definitions of all functions and constants, as SMT-LIB writes them.
+    fn __str__(&self, py: Python<'_>) -> String {
+        with_store(py, |store| show_model(&store.terms, &self.0, self.0.functions()))
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> String {
+        self.__str__(py)
+    }
+}
+
+/// A value that knows all that Python shows of it, so that it doesn't need the store.
+enum Plain {
+    Bool(bool),
+    Number(BigUint),
+    /// An element of a sort of which nothing is known. Different names are different ones.
+    Element(String),
+    /// Arguments with their results, and the result for all others.
+    Table(Vec<(Vec<Plain>, Plain)>, Box<Plain>),
+}
+
+impl Plain {
+    fn new(terms: &Terms, sort: Sort, value: &Value) -> Plain {
+        match (value, terms.sort_kind(sort)) {
+            (Value::Bool(value), _) => Plain::Bool(*value),
+            (Value::Bits(bits), _) => Plain::Number(bits.to_biguint()),
+            (Value::Element(number), SortKind::Uninterpreted { name, .. }) => {
+                Plain::Element(format!("@{name}_{number}"))
+            }
+            (value, kind) => unreachable!("{value:?} isn't a value of {kind:?}"),
+        }
+    }
+
+    fn table(terms: &Terms, params: &[Sort], result: Sort, value: &FunctionValue) -> Plain {
+        let entry = |(args, result_value): (&Vec<Value>, &Value)| {
+            let args = params.iter().zip(args).map(|(&sort, arg)| Plain::new(terms, sort, arg));
+            (args.collect(), Plain::new(terms, result, result_value))
+        };
+        let entries = value.entries.iter().map(entry).collect();
+        Plain::Table(entries, Box::new(Plain::new(terms, result, &value.default)))
+    }
+
+    fn into_python(self, py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+        match self {
+            Plain::Bool(value) => Ok(PyBool::new(py, value).to_owned().into_any()),
+            Plain::Number(value) => number(py, &value),
+            Plain::Element(name) => Ok(PyString::new(py, &name).into_any()),
+            Plain::Table(entries, default) => {
+                let known = PyDict::new(py);
+                for (args, result) in entries {
+                    let args: Vec<_> =
+                        args.into_iter().map(|arg| arg.into_python(py)).collect::<PyResult<_>>()?;
+                    let key = match &args[..] {
+                        [arg] => arg.clone(),
+                        _ => PyTuple::new(py, args)?.into_any(),
+                    };
+                    known.set_item(key, result.into_python(py)?)?;
+                }
+                let class = py.import("zorn")?.getattr("Table")?;
+                class.call1((known, default.into_python(py)?))
+            }
+        }
+    }
+}
