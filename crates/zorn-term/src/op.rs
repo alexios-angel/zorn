@@ -34,6 +34,9 @@ operators! {
     BvValue = "#bits",
     /// A whole number or a fraction. The parameters are its words.
     NumValue = "#number",
+    /// A variable of a quantifier. The parameters are its number and the function that has its
+    /// name and its sort.
+    Var = "#var",
 
     True = "true",
     False = "false",
@@ -45,6 +48,13 @@ operators! {
     Eq = "=",
     Distinct = "distinct",
     Ite = "ite",
+
+    /// The parameter is the number of variables. They are the first arguments, and the body
+    /// and the patterns follow.
+    Forall = "forall",
+    Exists = "exists",
+    /// Terms that tell which values a quantifier is needed for.
+    Pattern = "#pattern",
 
     BvNot = "bvnot",
     BvNeg = "bvneg",
@@ -171,8 +181,10 @@ impl Op {
     /// `extract`. A value has as many as it has words.
     pub fn num_params(self) -> usize {
         match self {
-            Op::Extract | Op::ToFp | Op::ToFpUnsigned => 2,
+            Op::Var | Op::Extract | Op::ToFp | Op::ToFpUnsigned => 2,
             Op::Apply
+            | Op::Forall
+            | Op::Exists
             | Op::ZeroExtend
             | Op::SignExtend
             | Op::RotateLeft

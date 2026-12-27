@@ -18,6 +18,7 @@ mod float_terms;
 mod linear;
 mod model;
 mod op;
+mod quantifiers;
 mod rational;
 mod sort;
 mod terms;

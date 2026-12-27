@@ -19,16 +19,9 @@ impl Copies {
     pub fn term(&mut self, from: &Terms, to: &mut Terms, root: Term) -> Term {
         let (mut order, mut seen) = (Vec::new(), FxHashSet::default());
         let is_new = |term| !self.terms.contains_key(&term) && seen.insert(term);
-        from.visit(&[root], is_new, |term| order.push(term));
+        from.visit_all(&[root], is_new, |term| order.push(term));
         for term in order {
-            let params: Vec<u32> = match from.op(term) {
-                Op::Apply => {
-                    let function = from.function(term).expect("an application has a function");
-                    vec![self.function(from, to, function).index()]
-                }
-                Op::ConstArray => vec![copy_sort(from, to, from.sort(term)).index()],
-                _ => from.params(term).collect(),
-            };
+            let params = self.params(from, to, term);
             let args: Vec<Term> = from.args(term).iter().map(|arg| self.terms[arg]).collect();
             let copy = match (from.bits_of(term), from.number_of(term)) {
                 (Some(bits), _) => to.bits(&bits),
@@ -38,6 +31,24 @@ impl Copies {
             self.terms.insert(term, copy);
         }
         self.terms[&root]
+    }
+
+    /// The numbers that belong to the operator, in the other store.
+    fn params(&mut self, from: &Terms, to: &mut Terms, term: Term) -> Vec<u32> {
+        match from.op(term) {
+            Op::Apply => {
+                let function = from.function(term).expect("an application has a function");
+                vec![self.function(from, to, function).index()]
+            }
+            // The name of a variable isn't a function that anybody declared.
+            Op::Var => {
+                let sort = copy_sort(from, to, from.sort(term));
+                let name = to.declare(from.variable_name(term), &[], sort);
+                vec![from.param(term, 0), name.index()]
+            }
+            Op::ConstArray => vec![copy_sort(from, to, from.sort(term)).index()],
+            _ => from.params(term).collect(),
+        }
     }
 
     /// The copy of a function.

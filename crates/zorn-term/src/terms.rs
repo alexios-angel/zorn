@@ -379,7 +379,8 @@ impl Terms {
         }
     }
 
-    /// Replace terms by others of the same sort, wherever they occur.
+    /// Replace terms by others of the same sort, wherever they occur. A quantifier's own
+    /// variables stay as they are inside of it.
     pub fn substitute(&mut self, root: Term, replaced: &FxHashMap<Term, Term>) -> Term {
         self.substitute_all(&[root], replaced)[0]
     }
@@ -394,12 +395,17 @@ impl Terms {
         let mut order = Vec::new();
         let mut seen = FxHashSet::default();
         // The insides of replaced terms don't matter.
-        self.visit(
-            roots,
-            |term| !replaced.contains_key(&term) && seen.insert(term),
-            |term| order.push(term),
-        );
+        let is_new = |term| !replaced.contains_key(&term) && seen.insert(term);
+        let args = |term| if self.hides(term, replaced) { &[] } else { self.args(term) };
+        visit(args, roots, is_new, |term| order.push(term));
         for term in order {
+            if self.hides(term, replaced) {
+                let mut others = replaced.clone();
+                others.retain(|var, _| !self.quantifier(term).0.contains(var));
+                let result = self.substitute(term, &others);
+                results.insert(term, result);
+                continue;
+            }
             let args: Vec<Term> = self.args(term).iter().map(|arg| results[arg]).collect();
             let result = if args == self.args(term) { term } else { self.with_args(term, &args) };
             results.insert(term, result);
@@ -415,34 +421,50 @@ impl Terms {
 
     /// Visit all terms that the roots are made of, arguments before the terms that
     /// use them. `is_new` is asked once for each use of a term, and returns true
-    /// at most once for each term.
-    pub fn visit(
+    /// at most once for each term. What is inside of a quantifier isn't visited.
+    pub fn visit(&self, roots: &[Term], is_new: impl FnMut(Term) -> bool, found: impl FnMut(Term)) {
+        visit(|term| self.open_args(term), roots, is_new, found);
+    }
+
+    /// Like [`Terms::visit`], and inside of quantifiers too, with their variables.
+    pub fn visit_all(
         &self,
         roots: &[Term],
-        mut is_new: impl FnMut(Term) -> bool,
-        mut visit: impl FnMut(Term),
+        is_new: impl FnMut(Term) -> bool,
+        found: impl FnMut(Term),
     ) {
-        // Each entry is a term and how many of its arguments were looked at.
-        let mut open: Vec<(Term, usize)> = Vec::new();
-        for &root in roots {
-            if is_new(root) {
-                open.push((root, 0));
-            }
-            while let Some((term, next)) = open.last_mut() {
-                match self.args(*term).get(*next) {
-                    Some(&arg) => {
-                        *next += 1;
-                        if is_new(arg) {
-                            open.push((arg, 0));
-                        }
-                    }
-                    None => {
-                        visit(*term);
-                        open.pop();
-                    }
-                }
-            }
-        }
+        visit(|term| self.args(term), roots, is_new, found);
+    }
+
+    /// The arguments of a term, and nothing for a quantifier.
+    pub(crate) fn open_args(&self, term: Term) -> &[Term] {
+        if self.is_quantifier(term) { &[] } else { self.args(term) }
+    }
+}
+
+/// Visit terms and their arguments, arguments first.
+fn visit<'a>(
+    args: impl Fn(Term) -> &'a [Term],
+    roots: &[Term],
+    mut is_new: impl FnMut(Term) -> bool,
+    mut found: impl FnMut(Term),
+) {
+    // Each entry is a term and how many of its arguments were looked at.
+    let mut open: Vec<(Term, usize)> = Vec::new();
+    let mut roots = roots.iter();
+    loop {
+        let Some((term, next)) = open.last_mut() else {
+            let Some(&root) = roots.next() else { return };
+            open.extend(is_new(root).then_some((root, 0)));
+            continue;
+        };
+        let Some(&arg) = args(*term).get(*next) else {
+            found(*term);
+            open.pop();
+            continue;
+        };
+        *next += 1;
+        open.extend(is_new(arg).then_some((arg, 0)));
     }
 }
 

@@ -43,7 +43,7 @@ impl<'a> Evaluator<'a> {
             }
             let before = open.len();
             let is_missing = |arg: &Term| !self.values.contains_key(arg);
-            open.extend(self.terms.args(next).iter().copied().filter(is_missing));
+            open.extend(self.terms.open_args(next).iter().copied().filter(is_missing));
             if open.len() == before {
                 let value = self.apply(next);
                 self.values.insert(next, value);
@@ -56,7 +56,8 @@ impl<'a> Evaluator<'a> {
     /// The value of a term whose arguments all have values.
     fn apply(&self, term: Term) -> Value {
         use Op::*;
-        let args: Vec<&Value> = self.terms.args(term).iter().map(|arg| &self.values[arg]).collect();
+        let args = self.terms.open_args(term).iter();
+        let args: Vec<&Value> = args.map(|arg| &self.values[arg]).collect();
         let bools = || args.iter().map(|value| value.as_bool());
         match self.terms.op(term) {
             Apply => {
@@ -87,7 +88,7 @@ impl<'a> Evaluator<'a> {
                 Value::Array(Arc::new(array.canonical(self.terms, self.terms.sort(term))))
             }
             ConstArray => Value::Array(Arc::new(ArrayValue::constant(args[0].clone()))),
-            ArrayDiff => unreachable!("the search decides this place, and sets it"),
+            Forall | Exists | Var | Pattern | ArrayDiff => unreachable!("its value has to be set"),
             op if op.is_about_floats() => self.apply_to_floats(term, &args),
             FromBits => Value::Bits(Bits::from_bits(&bools().collect::<Vec<bool>>())),
             _ => {

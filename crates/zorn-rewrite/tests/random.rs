@@ -86,7 +86,10 @@ impl Pool {
         loop {
             let op = random.pick(Op::ALL);
             // Values and applications are in the pool already.
-            let is_known = matches!(op, Op::Apply | Op::BvValue | Op::NumValue | Op::ConstArray);
+            let is_known = matches!(
+                op,
+                Op::Apply | Op::BvValue | Op::NumValue | Op::ConstArray | Op::Var | Op::Pattern
+            );
             // This one would bring numbers into a pool of bit-vectors.
             if is_known || op.is_for_proofs() || op == Op::FpToReal {
                 continue;
