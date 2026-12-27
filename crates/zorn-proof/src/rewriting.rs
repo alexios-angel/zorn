@@ -64,6 +64,7 @@ impl Textbook {
             Reason::Conjunction => "conjunction",
             Reason::Sum | Reason::Product => "polynomial",
             Reason::Order => "commute",
+            Reason::Number => "number",
         };
         let equation = terms.make(Op::Eq, &[term, next]);
         self.proof.add(Step { clause: vec![equation], rule, premises, args })

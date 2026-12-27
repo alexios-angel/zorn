@@ -144,6 +144,12 @@ impl Rational {
     }
 }
 
+impl Default for Rational {
+    fn default() -> Rational {
+        Rational::ZERO
+    }
+}
+
 impl From<i64> for Rational {
     fn from(number: i64) -> Rational {
         Rational(Small(number, 1))

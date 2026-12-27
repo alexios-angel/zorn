@@ -16,6 +16,7 @@
 mod check;
 mod expand;
 mod facts;
+mod linear;
 mod matching;
 mod pattern;
 mod rewriter;

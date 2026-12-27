@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 use zorn_term::{Evaluator, Model, Op, Term, Terms, Value};
 
+use crate::linear::{divides_by_zero, is_about_numbers, simplify_number};
 use crate::pattern::Rule;
 use crate::rules::RULES;
 use crate::sum::{simplify_equation, simplify_product, simplify_sum};
@@ -42,6 +43,8 @@ pub enum Reason {
     Conjunction,
     /// Both are the same sum, or equations that say the same.
     Sum,
+    /// Both are the same number, or compare the same numbers.
+    Number,
     /// Both are the same product.
     Product,
     /// The two arguments changed places.
@@ -144,6 +147,9 @@ impl Rewriter {
         if let Some(value) = evaluate(terms, term) {
             return Some((Reason::Value, value));
         }
+        if is_about_numbers(terms, term) {
+            return simplify_number(terms, term).map(|result| (Reason::Number, result));
+        }
         if let Some(result) = define(terms, term) {
             return Some((Reason::Definition, result));
         }
@@ -171,13 +177,16 @@ impl Rewriter {
 
 /// The value of a term whose arguments are all values.
 fn evaluate(terms: &mut Terms, term: Term) -> Option<Term> {
-    let is_value = |&arg: &Term| matches!(terms.op(arg), Op::BvValue | Op::True | Op::False);
-    if terms.op(term) == Op::Apply || !terms.args(term).iter().all(is_value) {
+    let is_value =
+        |&arg: &Term| matches!(terms.op(arg), Op::BvValue | Op::NumValue | Op::True | Op::False);
+    let is_open = terms.op(term) == Op::Apply || divides_by_zero(terms, term);
+    if is_open || !terms.args(term).iter().all(is_value) {
         return None;
     }
     match Evaluator::new(terms, &Model::default()).value(term) {
         Value::Bool(value) => Some(terms.bool(value)),
         Value::Bits(bits) => Some(terms.bits(&bits)),
+        Value::Number(number) => Some(terms.number(terms.sort(term), &number)),
         _ => None,
     }
 }

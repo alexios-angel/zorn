@@ -13,6 +13,7 @@
 mod bits;
 mod copies;
 mod eval;
+mod linear;
 mod model;
 mod op;
 mod rational;
@@ -23,6 +24,7 @@ mod typing;
 pub use bits::Bits;
 pub use copies::Copies;
 pub use eval::Evaluator;
+pub use linear::Linear;
 pub use model::{ArrayValue, FunctionValue, Model, Value, default_value, values_equal};
 pub use op::Op;
 pub use rational::Rational;
