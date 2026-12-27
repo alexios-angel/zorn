@@ -23,6 +23,7 @@ mod average;
 mod budget;
 mod clause;
 mod dimacs;
+mod eliminate;
 mod heap;
 mod lit;
 mod proof;

@@ -25,9 +25,12 @@ impl Random {
     }
 }
 
-fn solver_with(num_vars: usize) -> Solver {
+/// Such a solver eliminates variables after one conflict in half of the tests, and before
+/// the first one in others.
+fn solver_with(num_vars: usize, random: &mut Random) -> Solver {
     let mut solver = Solver::new();
     solver.record_proof();
+    solver.eliminate_after([0, 0, 1, 2000][random.below(4)]);
     (0..num_vars).for_each(|_| _ = solver.new_var());
     solver
 }
@@ -83,7 +86,7 @@ fn small_formulas_agree_with_trying_everything() {
     let mut random = Random(1);
     for _ in 0..3000 {
         let num_vars = 1 + random.below(9);
-        let mut solver = solver_with(num_vars);
+        let mut solver = solver_with(num_vars, &mut random);
         let mut clauses = Vec::new();
         for _ in 0..6 {
             for _ in 0..random.below(2 + num_vars) {
@@ -104,7 +107,7 @@ fn hard_random_formulas_have_right_answers() {
     let (mut sat, mut unsat) = (0, 0);
     for _ in 0..30 {
         let num_vars = 100 + random.below(60);
-        let mut solver = solver_with(num_vars);
+        let mut solver = solver_with(num_vars, &mut random);
         let mut clauses = Vec::new();
         for _ in 0..num_vars * 425 / 100 {
             let mut clause: Vec<Lit> = Vec::new();
@@ -130,7 +133,7 @@ fn a_long_session_keeps_its_answers_right() {
     let mut random = Random(3);
     for _ in 0..10 {
         let num_vars = 60;
-        let mut solver = solver_with(num_vars);
+        let mut solver = solver_with(num_vars, &mut random);
         let mut clauses = Vec::new();
         for _ in 0..60 {
             for _ in 0..4 {

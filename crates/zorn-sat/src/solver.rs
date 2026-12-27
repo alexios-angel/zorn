@@ -1,6 +1,7 @@
 //! The solver's state, and how clauses enter it.
 
 use crate::clause::{ClauseRef, Clauses, Watch};
+use crate::eliminate::Eliminated;
 use crate::heap::Heap;
 use crate::lit::{Lit, Var};
 use crate::proof::{Origin, Proof};
@@ -60,6 +61,7 @@ pub struct Statistics {
     pub propagations: u64,
     pub restarts: u64,
     pub reductions: u64,
+    pub eliminated: u64,
 }
 
 /// A CDCL SAT solver.
@@ -86,6 +88,7 @@ pub struct Solver {
 
     /// Variables that the current question depends on. Others keep no value.
     pub(crate) relevant: Vec<bool>,
+    pub(crate) eliminated: Eliminated,
     /// Variables that the theory wants to hear about.
     pub(crate) observed: Vec<bool>,
     /// How much of the trail the theory has seen.
@@ -166,6 +169,7 @@ impl Solver {
             propagated: 0,
             contradictory: false,
             relevant: Vec::new(),
+            eliminated: Eliminated::default(),
             observed: Vec::new(),
             told: 0,
             undone_to: None,
@@ -217,6 +221,12 @@ impl Solver {
         &self.statistics
     }
 
+    /// Eliminate variables for the first time after this many conflicts in a question. The
+    /// usual number suits hard questions, and tests want to see it happen in easy ones.
+    pub fn eliminate_after(&mut self, conflicts: u64) {
+        self.schedule.elimination_interval = conflicts;
+    }
+
     /// How many variables there are.
     pub fn num_vars(&self) -> usize {
         self.assigned.len()
@@ -230,6 +240,7 @@ impl Solver {
         self.values.extend([0, 0]);
         self.assigned.push(Assigned { level: 0, reason: Reason::NONE, position: 0 });
         self.relevant.push(true);
+        self.eliminated.add_variable();
         self.observed.push(false);
         self.marks.push(0);
         self.unit_ids.push(0);
@@ -247,7 +258,7 @@ impl Solver {
     /// If the variable already has its final value, the theory will hear that, and
     /// may hear about others for a second time.
     pub fn observe(&mut self, var: Var) {
-        self.backtrack(0);
+        self.start_over();
         self.observed[var.index()] = true;
         if self.fixed(var.positive()) != 0 {
             self.told = 0;
@@ -260,7 +271,7 @@ impl Solver {
     /// variable can still get a value: for instance the output of a circuit whose
     /// inputs don't occur in the question.
     pub fn set_relevant(&mut self, vars: impl IntoIterator<Item = Var>) {
-        self.backtrack(0);
+        self.start_over();
         self.relevant.fill(false);
         let mut vars: Vec<Var> = vars.into_iter().collect();
         // They keep their order, because it holds what earlier questions learned.
@@ -298,7 +309,7 @@ impl Solver {
     ///
     /// Returns the clause's number in the proof.
     pub fn add_clause(&mut self, lits: &[Lit]) -> u32 {
-        self.backtrack(0);
+        self.start_over();
         let id = self.new_id();
         self.log(id, Origin::Input, lits, &[]);
         self.enter(lits, id);
@@ -318,7 +329,7 @@ impl Solver {
 
     /// Drop repeated and false literals. Returns the rest with the hints that
     /// derive it from the clause `id`, or nothing if the clause is always true.
-    fn simplify(&mut self, lits: &[Lit], id: u32) -> Option<(Vec<Lit>, Vec<u32>)> {
+    pub(crate) fn simplify(&self, lits: &[Lit], id: u32) -> Option<(Vec<Lit>, Vec<u32>)> {
         let mut clause = lits.to_vec();
         clause.sort_unstable();
         clause.dedup();
@@ -417,6 +428,7 @@ impl Solver {
         self.clauses.bytes()
             + watches
             + self.num_vars() * (2 * size_of::<Vec<Watch>>() + 80)
+            + self.eliminated.bytes()
             + self.proof.as_ref().map_or(0, Proof::bytes)
     }
 }

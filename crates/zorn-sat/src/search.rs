@@ -26,7 +26,7 @@ impl Solver {
         theory: &mut impl Theory,
         budget: &mut Budget,
     ) -> Outcome {
-        self.backtrack(0);
+        self.start_over();
         self.assumptions = assumptions.to_vec();
         self.failed.clear();
         self.stable = false;
@@ -38,7 +38,10 @@ impl Solver {
             self.backtrack(0);
         }
         match answer {
-            Ok(true) => Outcome::Sat,
+            Ok(true) => {
+                self.extend_model();
+                Outcome::Sat
+            }
             Ok(false) => Outcome::Unsat,
             Err(stop) => Outcome::Unknown(stop),
         }
@@ -47,7 +50,7 @@ impl Solver {
     /// The literal's value in the model, right after [`Outcome::Sat`]. There is
     /// none if the question doesn't depend on it.
     pub fn value(&self, lit: Lit) -> Option<bool> {
-        match self.raw_value(lit) {
+        match self.raw_value(lit) + self.eliminated.value(lit) {
             0 => None,
             value => Some(value > 0),
         }
@@ -80,6 +83,8 @@ impl Solver {
                 self.restart();
             } else if self.statistics.conflicts > self.schedule.rephase {
                 self.rephase();
+            } else if self.statistics.conflicts >= self.schedule.eliminate {
+                self.eliminate();
             } else if self.statistics.conflicts >= self.schedule.reduce {
                 self.reduce();
             } else if let Some(answer) = self.decide(theory) {
@@ -126,8 +131,8 @@ impl Solver {
     /// The variable to decide next. There is none if all relevant ones have a
     /// value.
     fn next_variable(&mut self) -> Option<Var> {
-        let (values, relevant) = (&self.values, &self.relevant);
-        let is_free = |var: Var| values[var.positive().index()] == 0;
+        let (values, relevant, eliminated) = (&self.values, &self.relevant, &self.eliminated);
+        let is_free = |var: Var| values[var.positive().index()] == 0 && !eliminated.contains(var);
         if self.stable {
             self.heap.highest(|var| relevant[var.index()] && is_free(var))
         } else {

@@ -54,6 +54,7 @@ impl<E: Encoder> Engine<E> {
             ("propagations", search.propagations),
             ("restarts", search.restarts),
             ("reductions", search.reductions),
+            ("eliminated", search.eliminated),
             ("lemmas", self.num_lemmas),
             ("variables", self.sat.num_vars() as u64),
         ]

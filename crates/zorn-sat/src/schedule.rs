@@ -10,6 +10,8 @@ const REPHASE_INTERVAL: u64 = 1000;
 /// How many conflicts the first focused phase takes. Its work then sets the
 /// length of all later phases.
 const FIRST_PHASE: u64 = 1000;
+/// Tests ask small questions, so they meet it early.
+const ELIMINATION_INTERVAL: u64 = if cfg!(debug_assertions) { 1 } else { 2000 };
 const FIRST_REDUCTION: u64 = 300;
 const REDUCTION_INTERVAL: f64 = 25.0;
 /// Restart when recent clauses are this much worse than the average.
@@ -33,6 +35,10 @@ pub(crate) struct Schedule {
     pub(crate) reluctant: Reluctant,
     pub(crate) reduce: u64,
     pub(crate) tiers: [Tiers; 2],
+
+    pub(crate) eliminate: u64,
+    pub(crate) elimination_interval: u64,
+    eliminations: u64,
 
     pub(crate) rephase: u64,
     /// How often the values were reset in each mode, for this question.
@@ -58,6 +64,9 @@ impl Default for Schedule {
             reluctant: Reluctant::default(),
             reduce: FIRST_REDUCTION,
             tiers: [Tiers::default(), Tiers::default()],
+            eliminate: 0,
+            elimination_interval: ELIMINATION_INTERVAL,
+            eliminations: 0,
             rephase: 0,
             rephased: [0, 0],
             phase_start: 0,
@@ -74,6 +83,8 @@ impl Schedule {
         self.restart = conflicts + RESTART_INTERVAL;
         self.rephase = conflicts + REPHASE_INTERVAL;
         self.rephased = [0, 0];
+        self.eliminate = conflicts + self.elimination_interval;
+        self.eliminations = 0;
         self.reluctant = Reluctant::default();
         self.phase_start = self.ticks[0];
         self.first_phase = None;
@@ -132,6 +143,11 @@ impl Schedule {
         }
         self.reduce = conflicts + (delta as u64).max(1);
         self.tiers.iter_mut().for_each(Tiers::update);
+    }
+
+    pub(crate) fn eliminated(&mut self, conflicts: u64) {
+        self.eliminations += 1;
+        self.eliminate = conflicts + self.elimination_interval.max(1) * (self.eliminations + 1);
     }
 
     /// A conflict used a clause with this glue.
