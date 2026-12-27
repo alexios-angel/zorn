@@ -106,7 +106,7 @@ impl Simplifier {
         start: Mark,
     ) -> Result<Vec<Term>, Stop> {
         let mut facts = formulas.to_vec();
-        // Constants whose definition led back to themselves.
+        // Constants with a definition that led back to them. Another one may not.
         let mut circular = FxHashSet::default();
         for round in 0..=MAX_ROUNDS {
             facts = self.simplify_facts(cx, &facts)?;
@@ -132,7 +132,7 @@ impl Simplifier {
         &mut self,
         cx: &mut Context<'_>,
         first: usize,
-        circular: &mut FxHashSet<Term>,
+        circular: &mut FxHashSet<(Term, Term)>,
     ) -> Result<Vec<Term>, Stop> {
         let mut formulas = Vec::new();
         for index in first..self.definitions.len() {
@@ -146,7 +146,7 @@ impl Simplifier {
                 *definition = result;
                 self.definitions[index].1 = result;
             } else {
-                circular.insert(constant);
+                circular.insert((constant, definition));
                 formulas.push(cx.terms.make(Op::Eq, &[constant, definition]));
             }
         }
@@ -191,15 +191,16 @@ impl Simplifier {
         cx: &mut Context<'_>,
         facts: &[Term],
         start: Mark,
-        circular: &FxHashSet<Term>,
+        circular: &FxHashSet<(Term, Term)>,
     ) -> Vec<Term> {
         let mut rest = Vec::new();
         for &fact in facts {
-            let found = possible_definitions(cx.terms, fact).into_iter().find(|(constant, _)| {
+            let found = possible_definitions(cx.terms, fact).into_iter().find(|pair| {
+                let constant = &pair.0;
                 // A constant that was used before has to keep its meaning there.
                 let place = self.places.get(constant.index()).map_or(0, |&place| place as usize);
                 let is_old = place != 0 && place <= start.simplified;
-                !is_old && !circular.contains(constant) && !self.defined.contains_key(constant)
+                !is_old && !circular.contains(pair) && !self.defined.contains_key(constant)
             });
             let Some((constant, definition)) = found else {
                 rest.push(fact);

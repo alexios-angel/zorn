@@ -124,6 +124,27 @@ fn long_chains_of_definitions_keep_their_meaning() {
     assert_eq!(solver.core().assumptions, [0]);
 }
 
+/// `x = f(x)` can't define `x`, but `x = 5` still can, and then there is nothing to search.
+#[test]
+fn a_constant_can_have_a_definition_after_a_circular_one() {
+    let mut solver = Solver::new();
+    let terms = solver.terms_mut();
+    let word = terms.bit_vec_sort(8);
+    let function = terms.declare("f", &[word], word);
+    let x = terms.constant("x", word);
+    let [three, five] = [3, 5].map(|number| terms.bits(&Bits::new(8, number)));
+    let result = terms.apply(function, &[x]).unwrap();
+    for formula in [
+        terms.make(Op::Eq, &[x, result]),
+        terms.make(Op::Eq, &[x, five]),
+        terms.make(Op::BvUlt, &[x, three]),
+    ] {
+        solver.assert(formula);
+    }
+    assert_eq!(solver.check(&[], &Limits::default()), Answer::Unsat);
+    assert!(solver.statistics().contains(&("variables", 0)), "{:?}", solver.statistics());
+}
+
 /// `x` is `y + 1`. That `y` is 3 only shows after this, when `b` is known.
 #[test]
 fn a_definition_can_name_a_constant_that_is_defined_later() {
