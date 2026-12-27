@@ -604,6 +604,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zorn-quant"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
+ "num-integer",
+ "rustc-hash",
+ "zorn-term",
+]
+
+[[package]]
 name = "zorn-rewrite"
 version = "0.1.0"
 dependencies = [
