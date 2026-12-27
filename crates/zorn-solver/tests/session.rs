@@ -1,0 +1,146 @@
+//! Limits, and definitions that random sessions don't reach.
+
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use zorn_solver::{Answer, Limits, Reason, Solver, Stop};
+use zorn_term::{Bits, Op, Sort, Term, Value};
+
+const STOPPED: fn(Stop) -> Answer = |stop| Answer::Unknown(Reason::Stopped(stop));
+
+/// Asks for the factors of a product of two large primes. That takes very long.
+fn hard_question() -> Solver {
+    let mut solver = Solver::new();
+    let terms = solver.terms_mut();
+    let (half, word) = (terms.bit_vec_sort(40), 80);
+    let [x, y] = ["x", "y"].map(|name| terms.constant(name, half));
+    let [wide_x, wide_y] = [x, y].map(|term| terms.make_indexed(Op::ZeroExtend, &[40], &[term]));
+    let product = terms.make(Op::BvMul, &[wide_x, wide_y]);
+    let primes = [655_136_624_683, 821_626_242_989].map(|prime| Bits::new(word, prime));
+    let number = terms.bits(&primes[0].mul(&primes[1]));
+    let one = terms.bits(&Bits::one(40));
+    for formula in [
+        terms.make(Op::Eq, &[product, number]),
+        terms.make(Op::Distinct, &[x, one]),
+        terms.make(Op::Distinct, &[y, one]),
+    ] {
+        solver.assert(formula);
+    }
+    solver
+}
+
+#[test]
+fn every_limit_stops_a_hard_question() {
+    let mut solver = hard_question();
+    let none = Limits::default();
+    let start = Instant::now();
+    let time = Some(Duration::from_millis(100));
+    assert_eq!(solver.check(&[], &Limits { time, ..none }), STOPPED(Stop::Time));
+    assert_eq!(solver.check(&[], &Limits { steps: Some(20_000), ..none }), STOPPED(Stop::Steps));
+    assert_eq!(solver.check(&[], &Limits { bytes: Some(1 << 20), ..none }), STOPPED(Stop::Memory));
+    assert!(start.elapsed() < Duration::from_secs(20), "a limit came late");
+}
+
+#[test]
+fn another_thread_can_cancel_a_question() {
+    let mut solver = hard_question();
+    let flag = solver.cancel_flag();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(Duration::from_millis(100));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let time = Some(Duration::from_secs(20));
+        let answer = solver.check(&[], &Limits { time, ..Limits::default() });
+        assert_eq!(answer, STOPPED(Stop::Cancelled));
+    });
+    // The session goes on once the flag is cleared.
+    flag.store(false, Ordering::Relaxed);
+    solver.clear();
+    assert_eq!(solver.check(&[], &Limits::default()), Answer::Sat);
+}
+
+/// If a product is 12, then functions have to agree on the product and on 12.
+fn question_about_functions() -> Solver {
+    let mut solver = Solver::new();
+    let terms = solver.terms_mut();
+    let (word, element) = (terms.bit_vec_sort(4), terms.uninterpreted_sort("U", &[]));
+    let [x, y] = ["x", "y"].map(|name| terms.constant(name, word));
+    let (product, twelve) = (terms.make(Op::BvMul, &[x, y]), terms.bits(&Bits::new(4, 12)));
+    let (is_twelve, yes) = (terms.make(Op::Eq, &[product, twelve]), terms.bool(true));
+    let mut differences = Vec::new();
+    for (param, result, pair) in [
+        (word, word, [product, twelve]),
+        (word, element, [product, twelve]),
+        (Sort::BOOL, element, [is_twelve, yes]),
+    ] {
+        let function = terms.declare("f", &[param], result);
+        let results = pair.map(|arg| terms.apply(function, &[arg]).unwrap());
+        differences.push(terms.make(Op::Distinct, &results));
+    }
+    let differs = terms.make(Op::Or, &differences);
+    solver.assert(is_twelve);
+    solver.assert(differs);
+    solver
+}
+
+#[test]
+fn a_question_can_be_stopped_anywhere_and_asked_again() {
+    for steps in 0.. {
+        let mut solver = question_about_functions();
+        let limits = Limits { steps: Some(steps), ..Limits::default() };
+        let answer = solver.check(&[], &limits);
+        if answer == Answer::Unsat {
+            assert!(steps > 100, "{steps}");
+            return;
+        }
+        assert_eq!(answer, STOPPED(Stop::Steps));
+        assert_eq!(solver.check(&[], &Limits::default()), Answer::Unsat, "after {steps} steps");
+    }
+}
+
+/// Each definition only shows once the one before it is known. The simplifier gives up
+/// on so many, and the search has to finish the work.
+#[test]
+fn long_chains_of_definitions_keep_their_meaning() {
+    let mut solver = Solver::new();
+    let terms = solver.terms_mut();
+    let mut constants = |name: &str| -> Vec<Term> {
+        (0..40).map(|place| terms.constant(&format!("{name}{place}"), Sort::BOOL)).collect()
+    };
+    let (chain, other) = (constants("p"), constants("q"));
+    solver.assert(chain[0]);
+    for (pair, &other) in chain.windows(2).zip(&other) {
+        let next = solver.terms_mut().make(Op::Ite, &[pair[0], pair[1], other]);
+        solver.assert(next);
+    }
+    assert_eq!(solver.check(&[], &Limits::default()), Answer::Sat);
+    let not_last = solver.terms_mut().make(Op::Not, &[chain[39]]);
+    assert_eq!(solver.check(&[not_last], &Limits::default()), Answer::Unsat);
+    assert_eq!(solver.core().assumptions, [0]);
+}
+
+/// `x` is `y + 1`. That `y` is 3 only shows after this, when `b` is known.
+#[test]
+fn a_definition_can_name_a_constant_that_is_defined_later() {
+    let mut solver = Solver::new();
+    let terms = solver.terms_mut();
+    let word = terms.bit_vec_sort(8);
+    let (x, y) = (terms.constant("x", word), terms.constant("y", word));
+    let b = terms.constant("b", Sort::BOOL);
+    let [one, three] = [1, 3].map(|number| terms.bits(&Bits::new(8, number)));
+    let next = terms.make(Op::BvAdd, &[y, one]);
+    let is_three = terms.make(Op::Eq, &[y, three]);
+    for formula in [
+        terms.make(Op::Eq, &[x, next]),
+        terms.make(Op::Or, &[b, is_three]),
+        terms.make(Op::Not, &[b]),
+    ] {
+        solver.assert(formula);
+    }
+    assert_eq!(solver.check(&[], &Limits::default()), Answer::Sat);
+    let x = solver.terms().function(x).unwrap();
+    let value = solver.model().unwrap().apply(solver.terms(), x, &[]);
+    assert_eq!(value, Value::Bits(Bits::new(8, 4)));
+}

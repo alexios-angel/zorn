@@ -1,0 +1,79 @@
+//! Questions' limits and answers.
+
+use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
+
+use zorn_sat::{Budget, Stop};
+
+/// How much one question may use. Without a value, there is no limit.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Limits {
+    /// Steps are counted, not timed: the same limit always stops at the same place.
+    pub steps: Option<u64>,
+    /// Time on the clock.
+    pub time: Option<Duration>,
+    /// Memory for the solver's tables. That is most of what the process uses.
+    pub bytes: Option<usize>,
+}
+
+impl Limits {
+    pub(crate) fn budget(&self, cancelled: Arc<AtomicBool>) -> Budget {
+        let mut budget = Budget::unlimited().with_cancel_flag(cancelled);
+        if let Some(steps) = self.steps {
+            budget = budget.with_steps(steps);
+        }
+        if let Some(deadline) = self.time.and_then(|time| Instant::now().checked_add(time)) {
+            budget = budget.with_deadline(deadline);
+        }
+        if let Some(bytes) = self.bytes {
+            budget = budget.with_bytes(bytes);
+        }
+        budget
+    }
+}
+
+/// The answer to a question.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Answer {
+    /// There is a model, and it was checked.
+    Sat,
+    /// There is no model.
+    Unsat,
+    /// There is no answer, for this reason.
+    Unknown(Reason),
+}
+
+/// Why a question has no answer.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Reason {
+    /// A limit was reached, or the question was cancelled.
+    Stopped(Stop),
+    /// The formula uses something that isn't supported.
+    Unsupported(String),
+    /// The assertion with this number is false in the model that was found. That is
+    /// a fault in the solver, and this keeps it from giving a wrong answer.
+    WrongModel(usize),
+}
+
+impl From<Stop> for Reason {
+    fn from(stop: Stop) -> Reason {
+        Reason::Stopped(stop)
+    }
+}
+
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Reason::Stopped(Stop::Steps) => write!(f, "the step limit was reached"),
+            Reason::Stopped(Stop::Time) => write!(f, "timeout"),
+            Reason::Stopped(Stop::Memory) => write!(f, "the memory limit was reached"),
+            Reason::Stopped(Stop::Cancelled) => write!(f, "cancelled"),
+            Reason::Unsupported(what) => write!(f, "{what} isn't supported"),
+            Reason::WrongModel(number) => {
+                write!(f, "a fault in Zorn: assertion {number} is false in the model it found")
+            }
+        }
+    }
+}

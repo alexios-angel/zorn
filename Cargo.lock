@@ -111,6 +111,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "zorn-solver"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+ "zorn-array",
+ "zorn-bv",
+ "zorn-euf",
+ "zorn-rewrite",
+ "zorn-sat",
+ "zorn-smtlib",
+ "zorn-term",
+]
+
+[[package]]
 name = "zorn-term"
 version = "0.1.0"
 dependencies = [

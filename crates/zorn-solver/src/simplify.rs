@@ -1,0 +1,257 @@
+//! Simplifying formulas by what others say.
+//!
+//! A formula `x = t` defines `x`, if nothing else is known about `x` yet. Then `t` can
+//! take its place everywhere, and the formula itself isn't needed any more. That often
+//! makes the rest much smaller, and it is how most programs and circuits are written
+//! down. Definitions end with the level that they belong to.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use zorn_sat::Stop;
+use zorn_term::{Op, SortKind, Term, Terms};
+
+use crate::context::Context;
+
+/// New definitions can lead to others. After this many rounds, the rest stays as it is.
+const MAX_ROUNDS: usize = 10;
+
+/// Simplifies the formulas of the open levels.
+#[derive(Default)]
+pub(crate) struct Simplifier {
+    /// Each term that was met, with its simplest form under the open definitions.
+    simplified: Vec<(Term, Term)>,
+    /// For each term, one more than its place in `simplified`, or 0.
+    places: Vec<u32>,
+    /// Constants with what they are equal to. A later constant can occur in the
+    /// definition of an earlier one, but not the other way round.
+    definitions: Vec<(Term, Term)>,
+    defined: FxHashMap<Term, Term>,
+    levels: Vec<Mark>,
+}
+
+/// The state at some moment.
+#[derive(Clone, Copy)]
+pub(crate) struct Mark {
+    simplified: usize,
+    definitions: usize,
+}
+
+impl Simplifier {
+    /// Open a level.
+    pub(crate) fn push(&mut self) {
+        self.levels.push(self.mark());
+    }
+
+    /// Close the last level, and forget what was learned in it.
+    pub(crate) fn pop(&mut self) {
+        let mark = self.levels.pop().expect("a level is open");
+        self.go_back(mark);
+    }
+
+    pub(crate) fn mark(&self) -> Mark {
+        Mark { simplified: self.simplified.len(), definitions: self.definitions.len() }
+    }
+
+    pub(crate) fn go_back(&mut self, mark: Mark) {
+        self.forget(mark.simplified);
+        for (constant, _) in self.definitions.drain(mark.definitions..) {
+            self.defined.remove(&constant);
+        }
+    }
+
+    fn forget(&mut self, from: usize) {
+        for (term, _) in self.simplified.drain(from..) {
+            self.places[term.index()] = 0;
+        }
+    }
+
+    /// Constants that don't occur in the simplified formulas, with their values. Work
+    /// them out from the last to the first.
+    pub(crate) fn definitions(&self) -> &[(Term, Term)] {
+        &self.definitions
+    }
+
+    /// Add formulas that are true on this level, and use what they define. Together
+    /// with the definitions, they mean the same as the facts that are returned.
+    pub(crate) fn add(
+        &mut self,
+        cx: &mut Context<'_>,
+        formulas: &[Term],
+    ) -> Result<Vec<Term>, Stop> {
+        let start = self.mark();
+        let facts = self.find_facts(cx, formulas, start);
+        if facts.is_err() {
+            self.go_back(start);
+        }
+        facts
+    }
+
+    fn find_facts(
+        &mut self,
+        cx: &mut Context<'_>,
+        formulas: &[Term],
+        start: Mark,
+    ) -> Result<Vec<Term>, Stop> {
+        let mut facts = formulas.to_vec();
+        // Constants whose definition led back to themselves.
+        let mut circular = FxHashSet::default();
+        for round in 0..=MAX_ROUNDS {
+            facts = self.simplify_facts(cx, &facts)?;
+            if round == MAX_ROUNDS {
+                break;
+            }
+            let first = self.definitions.len();
+            let rest = self.take_definitions(cx.terms, &facts, start, &circular);
+            if self.definitions.len() == first {
+                break;
+            }
+            // These may contain constants that have a definition now.
+            self.forget(start.simplified);
+            facts = rest;
+            for index in first..self.definitions.len() {
+                let (constant, definition) = self.definitions[index];
+                let result = self.simplify(cx, constant)?;
+                if let Some(definition) = self.defined.get_mut(&constant) {
+                    *definition = result;
+                    self.definitions[index].1 = result;
+                } else {
+                    circular.insert(constant);
+                    facts.push(cx.terms.make(Op::Eq, &[constant, definition]));
+                }
+            }
+            let defined = &self.defined;
+            self.definitions.retain(|(constant, _)| defined.contains_key(constant));
+        }
+        Ok(facts)
+    }
+
+    /// The formulas in their simplest form, one for each part of a conjunction.
+    fn simplify_facts(
+        &mut self,
+        cx: &mut Context<'_>,
+        formulas: &[Term],
+    ) -> Result<Vec<Term>, Stop> {
+        let (mut facts, mut known) = (Vec::new(), FxHashSet::default());
+        for &formula in formulas {
+            let mut open = vec![self.simplify(cx, formula)?];
+            while let Some(part) = open.pop() {
+                match cx.terms.op(part) {
+                    Op::And => open.extend(cx.terms.args(part).iter().rev()),
+                    Op::True => {}
+                    Op::False => return Ok(vec![part]),
+                    _ if known.insert(part) => facts.push(part),
+                    _ => {}
+                }
+            }
+        }
+        Ok(facts)
+    }
+
+    /// Turn facts into definitions where possible, and return the others.
+    fn take_definitions(
+        &mut self,
+        terms: &mut Terms,
+        facts: &[Term],
+        start: Mark,
+        circular: &FxHashSet<Term>,
+    ) -> Vec<Term> {
+        let mut rest = Vec::new();
+        for &fact in facts {
+            let found = possible_definitions(terms, fact).into_iter().find(|(constant, _)| {
+                // A constant that was used before has to keep its meaning there.
+                let place = self.places.get(constant.index()).map_or(0, |&place| place as usize);
+                let is_old = place != 0 && place <= start.simplified;
+                !is_old && !circular.contains(constant) && !self.defined.contains_key(constant)
+            });
+            match found {
+                Some((constant, definition)) => {
+                    self.defined.insert(constant, definition);
+                    self.definitions.push((constant, definition));
+                }
+                None => rest.push(fact),
+            }
+        }
+        rest
+    }
+
+    fn result(&self, term: Term) -> Option<Term> {
+        let place = self.places.get(term.index()).copied().unwrap_or(0);
+        place.checked_sub(1).map(|place| self.simplified[place as usize].1)
+    }
+
+    fn set_result(&mut self, terms: &Terms, term: Term, result: Term) {
+        self.places.resize(terms.len().max(self.places.len()), 0);
+        self.simplified.push((term, result));
+        self.places[term.index()] = self.simplified.len() as u32;
+    }
+
+    /// The simplest form of a term under the open definitions.
+    pub(crate) fn simplify(&mut self, cx: &mut Context<'_>, root: Term) -> Result<Term, Stop> {
+        let mut open = vec![root];
+        // Constants whose definition is being simplified.
+        let mut waiting = FxHashSet::default();
+        while let Some(&term) = open.last() {
+            if self.result(term).is_some() {
+                open.pop();
+                continue;
+            }
+            cx.budget.spend(1, || cx.terms.bytes())?;
+            if let Some(&definition) = self.defined.get(&term) {
+                if let Some(result) = self.result(definition) {
+                    self.set_result(cx.terms, term, result);
+                } else if waiting.insert(term) {
+                    open.push(definition);
+                } else {
+                    // The definition leads back to the constant, so it's none.
+                    self.defined.remove(&term);
+                    self.set_result(cx.terms, term, term);
+                }
+                continue;
+            }
+            let before = open.len();
+            open.extend(cx.terms.args(term).iter().filter(|&&arg| self.result(arg).is_none()));
+            if open.len() == before {
+                let simplest = |arg: &Term| self.result(*arg).expect("it was just found");
+                let args: Vec<Term> = cx.terms.args(term).iter().map(simplest).collect();
+                let same = args == cx.terms.args(term);
+                let with_args = if same { term } else { cx.terms.with_args(term, &args) };
+                let result = cx.rewriter.rewrite(cx.terms, with_args);
+                self.set_result(cx.terms, term, result);
+            }
+        }
+        Ok(self.result(root).expect("it was just found"))
+    }
+}
+
+/// What a fact says about constants: pairs of a constant and what it's equal to.
+fn possible_definitions(terms: &mut Terms, fact: Term) -> Vec<(Term, Term)> {
+    let is_constant =
+        |terms: &Terms, term: Term| terms.op(term) == Op::Apply && terms.args(term).is_empty();
+    if is_constant(terms, fact) {
+        return vec![(fact, terms.bool(true))];
+    }
+    let (equation, is_negated) = match terms.op(fact) {
+        Op::Not => (terms.args(fact)[0], true),
+        _ => (fact, false),
+    };
+    if is_negated && is_constant(terms, equation) {
+        return vec![(equation, terms.bool(false))];
+    }
+    let (Op::Eq, &[a, b]) = (terms.op(equation), terms.args(equation)) else { return vec![] };
+    // If there are two values, the other value is the only one that differs.
+    let negation = match terms.sort_kind(terms.sort(a)) {
+        SortKind::Bool => Some(Op::Not),
+        SortKind::BitVec(1) => Some(Op::BvNot),
+        _ => None,
+    };
+    let mut found = Vec::new();
+    for (constant, other) in [(a, b), (b, a)] {
+        if is_constant(terms, constant) {
+            match negation {
+                _ if !is_negated => found.push((constant, other)),
+                Some(negation) => found.push((constant, terms.make(negation, &[other]))),
+                None => {}
+            }
+        }
+    }
+    found
+}

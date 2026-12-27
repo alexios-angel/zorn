@@ -1,0 +1,301 @@
+//! A session: formulas that come and go, and questions about them.
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use zorn_rewrite::Rewriter;
+use zorn_sat::{Budget, Lit};
+use zorn_term::{Evaluator, Model, Term, Terms};
+
+use crate::answer::{Answer, Limits, Reason};
+use crate::context::Context;
+use crate::engine::Engine;
+use crate::simplify::Simplifier;
+
+/// Formulas that are asserted together, and questions about them.
+///
+/// Levels open and close like brackets, and take the formulas asserted in them along.
+/// What the solver learns stays, so related questions get cheaper.
+#[derive(Default)]
+pub struct Solver {
+    terms: Terms,
+    rewriter: Rewriter,
+    simplifier: Simplifier,
+    engine: Engine,
+    assertions: Vec<Assertion>,
+    /// How many assertions the engine knows.
+    asserted: usize,
+    /// The simplified formulas that the engine got for them.
+    facts: Vec<Term>,
+    levels: Vec<Level>,
+    /// How many levels the simplifier knows.
+    entered: usize,
+    /// Whether the engine has circuits that the open levels don't need.
+    has_leftovers: bool,
+    cancelled: Arc<AtomicBool>,
+    model: Option<Model>,
+    core: Core,
+}
+
+struct Assertion {
+    formula: Term,
+    /// Whether an unsat core should say if this formula is needed.
+    is_tracked: bool,
+    /// The literal that the formula follows from, if it is tracked.
+    lit: Option<Lit>,
+}
+
+/// Where an open level starts.
+struct Level {
+    assertions: usize,
+    facts: usize,
+    /// The literal that the level's formulas follow from.
+    lit: Option<Lit>,
+}
+
+/// What a contradiction needs.
+#[derive(Clone, Default, Debug)]
+pub struct Core {
+    /// The numbers of the tracked assertions, counted among all open assertions.
+    pub assertions: Vec<usize>,
+    /// The places in the list of assumptions.
+    pub assumptions: Vec<usize>,
+}
+
+impl Solver {
+    /// A session without formulas.
+    pub fn new() -> Solver {
+        Solver::default()
+    }
+
+    /// The store of the terms that the formulas are built from.
+    pub fn terms(&self) -> &Terms {
+        &self.terms
+    }
+
+    /// The store of terms, for building new ones.
+    pub fn terms_mut(&mut self) -> &mut Terms {
+        &mut self.terms
+    }
+
+    /// Setting this flag stops a question from any thread. It has to be cleared
+    /// before the next one.
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancelled)
+    }
+
+    /// Assert that a formula is true until its level closes.
+    pub fn assert(&mut self, formula: Term) {
+        self.add_assertion(formula, false);
+    }
+
+    /// Like [`Solver::assert`], but an unsat core will say if the formula is needed.
+    /// Returns its number.
+    pub fn assert_tracked(&mut self, formula: Term) -> usize {
+        self.add_assertion(formula, true);
+        self.assertions.len() - 1
+    }
+
+    fn add_assertion(&mut self, formula: Term, is_tracked: bool) {
+        assert!(self.terms.is_bool(formula), "only formulas can be asserted");
+        self.assertions.push(Assertion { formula, is_tracked, lit: None });
+        self.model = None;
+    }
+
+    /// The formulas that are asserted now.
+    pub fn assertions(&self) -> impl Iterator<Item = Term> {
+        self.assertions.iter().map(|assertion| assertion.formula)
+    }
+
+    /// How many levels are open.
+    pub fn num_levels(&self) -> usize {
+        self.levels.len()
+    }
+
+    /// Open a level.
+    pub fn push(&mut self) {
+        self.levels.push(Level { assertions: self.assertions.len(), facts: 0, lit: None });
+        self.model = None;
+    }
+
+    /// Close this many levels.
+    pub fn pop(&mut self, count: usize) {
+        let first = self.levels.len().checked_sub(count).expect("as many levels are open");
+        let Some(level) = self.levels.get(first) else { return };
+        self.model = None;
+        if first < self.entered {
+            self.facts.truncate(level.facts);
+            self.has_leftovers = true;
+        }
+        let assertions = self.assertions.drain(level.assertions..);
+        let lits: Vec<Lit> = assertions.filter_map(|assertion| assertion.lit).collect();
+        let levels = self.levels.drain(first..).filter_map(|level| level.lit);
+        for lit in lits.into_iter().chain(levels) {
+            self.engine.refute(lit);
+        }
+        while self.entered > first {
+            self.simplifier.pop();
+            self.entered -= 1;
+        }
+        self.asserted = self.asserted.min(self.assertions.len());
+    }
+
+    /// Take back all assertions and levels.
+    pub fn clear(&mut self) {
+        self.assertions.clear();
+        self.levels.clear();
+        self.model = None;
+        self.restart();
+    }
+
+    /// Forget all that was built for the assertions. The next question builds it again.
+    fn restart(&mut self) {
+        self.simplifier = Simplifier::default();
+        self.engine = Engine::default();
+        self.facts.clear();
+        (self.asserted, self.entered, self.has_leftovers) = (0, 0, false);
+        self.assertions.iter_mut().for_each(|assertion| assertion.lit = None);
+        self.levels.iter_mut().for_each(|level| level.lit = None);
+    }
+
+    /// Is there a model in which all asserted formulas and these assumptions are true?
+    pub fn check(&mut self, assumptions: &[Term], limits: &Limits) -> Answer {
+        self.model = None;
+        self.core = Core::default();
+        let budget = &mut limits.budget(Arc::clone(&self.cancelled));
+        match self.find_model(assumptions, budget) {
+            Ok(Some(model)) => {
+                self.model = Some(model);
+                Answer::Sat
+            }
+            Ok(None) => Answer::Unsat,
+            Err(reason) => Answer::Unknown(reason),
+        }
+    }
+
+    /// The model, if the last answer was [`Answer::Sat`] and nothing changed since.
+    pub fn model(&self) -> Option<&Model> {
+        self.model.as_ref()
+    }
+
+    /// What the contradiction needs, after [`Answer::Unsat`].
+    pub fn core(&self) -> &Core {
+        &self.core
+    }
+
+    fn find_model(
+        &mut self,
+        assumptions: &[Term],
+        budget: &mut Budget,
+    ) -> Result<Option<Model>, Reason> {
+        if self.engine.is_unfinished() {
+            self.restart();
+        }
+        for level in self.first_new_level()..=self.levels.len() {
+            self.assert_level(level, budget)?;
+        }
+        let (simple, lits) = self.simplify_assumptions(assumptions, budget)?;
+        if self.has_leftovers {
+            let formulas = [&self.facts[..], &simple].concat();
+            self.engine.set_relevant(&self.terms, &formulas);
+        }
+        // The next question doesn't need the circuits of these assumptions.
+        self.has_leftovers |= !simple.is_empty();
+        let levels = self.levels.iter().filter_map(|level| level.lit);
+        let tracked = self.assertions.iter().filter_map(|assertion| assertion.lit);
+        let all: Vec<Lit> = levels.chain(tracked).chain(lits.iter().copied()).collect();
+        let cx = &mut Context { terms: &mut self.terms, rewriter: &mut self.rewriter, budget };
+        if self.engine.solve(cx, &all)? {
+            return self.checked_model(assumptions).map(Some);
+        }
+        let has_failed = |lit: &Lit| self.engine.failed().contains(lit);
+        let failed = |(place, lit): (usize, Option<Lit>)| {
+            lit.is_some_and(|lit| has_failed(&lit)).then_some(place)
+        };
+        let tracked = self.assertions.iter().map(|assertion| assertion.lit).enumerate();
+        self.core = Core {
+            assertions: tracked.filter_map(failed).collect(),
+            assumptions: lits.into_iter().map(Some).enumerate().filter_map(failed).collect(),
+        };
+        Ok(None)
+    }
+
+    /// The level of the first assertion that the engine doesn't know.
+    fn first_new_level(&self) -> usize {
+        self.levels.iter().take_while(|level| level.assertions <= self.asserted).count()
+    }
+
+    /// Give the new assertions of a level to the engine.
+    fn assert_level(&mut self, level: usize, budget: &mut Budget) -> Result<(), Reason> {
+        while self.entered < level {
+            self.simplifier.push();
+            self.levels[self.entered].facts = self.facts.len();
+            self.entered += 1;
+        }
+        let end = self.levels.get(level).map_or(self.assertions.len(), |next| next.assertions);
+        let new = self.asserted..end;
+        let cx = &mut Context { terms: &mut self.terms, rewriter: &mut self.rewriter, budget };
+        cx.budget.set_bytes_elsewhere(self.engine.bytes());
+        let formulas: Vec<Term> = (self.assertions[new.clone()].iter())
+            .filter(|assertion| !assertion.is_tracked)
+            .map(|assertion| assertion.formula)
+            .collect();
+        let facts = self.simplifier.add(cx, &formulas)?;
+        if let (Some(level), false) = (level.checked_sub(1), facts.is_empty()) {
+            self.levels[level].lit.get_or_insert_with(|| self.engine.new_literal());
+        }
+        let condition = level.checked_sub(1).and_then(|level| self.levels[level].lit);
+        for &fact in &facts {
+            self.engine.assert(cx, fact, condition)?;
+        }
+        self.facts.extend(facts);
+        for assertion in self.assertions[new].iter_mut().filter(|assertion| assertion.is_tracked) {
+            let simple = self.simplifier.simplify(cx, assertion.formula)?;
+            let lit = *assertion.lit.get_or_insert_with(|| self.engine.new_literal());
+            self.engine.assert(cx, simple, Some(lit))?;
+            self.facts.push(simple);
+        }
+        self.asserted = end;
+        Ok(())
+    }
+
+    fn simplify_assumptions(
+        &mut self,
+        assumptions: &[Term],
+        budget: &mut Budget,
+    ) -> Result<(Vec<Term>, Vec<Lit>), Reason> {
+        let cx = &mut Context { terms: &mut self.terms, rewriter: &mut self.rewriter, budget };
+        // Constants that only occur here can still be defined later.
+        let mark = self.simplifier.mark();
+        let simple: Result<Vec<Term>, _> =
+            assumptions.iter().map(|&formula| self.simplifier.simplify(cx, formula)).collect();
+        self.simplifier.go_back(mark);
+        let simple = simple?;
+        let lits = simple.iter().map(|&formula| self.engine.literal(cx, formula));
+        let lits = lits.collect::<Result<Vec<Lit>, Reason>>()?;
+        Ok((simple, lits))
+    }
+
+    /// The model that was found, after working out every formula in it.
+    fn checked_model(&self, assumptions: &[Term]) -> Result<Model, Reason> {
+        let mut model = self.engine.model(&self.terms);
+        let mut values = Evaluator::new(&self.terms, &model);
+        let mut defined = Vec::new();
+        for &(constant, definition) in self.simplifier.definitions().iter().rev() {
+            let value = values.value(definition);
+            values.set(constant, value.clone());
+            defined.push((constant, value));
+        }
+        for (constant, value) in defined {
+            let function = self.terms.function(constant).expect("a constant is a function");
+            model.set(&self.terms, function, Vec::new(), value);
+        }
+        let mut values = Evaluator::new(&self.terms, &model);
+        for (number, formula) in self.assertions().chain(assumptions.iter().copied()).enumerate() {
+            if !values.value(formula).as_bool() {
+                return Err(Reason::WrongModel(number));
+            }
+        }
+        Ok(model)
+    }
+}
