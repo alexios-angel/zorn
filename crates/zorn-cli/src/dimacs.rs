@@ -1,25 +1,28 @@
 //! Solving a formula in the DIMACS format, with the output of the SAT
 //! competition.
 
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::fs::File;
+use std::io::{BufRead, BufWriter, Write};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Instant;
 
-use zorn_sat::{Budget, NoTheory, Outcome, Solver, parse_dimacs};
+use zorn_sat::{Lit, NoTheory, Outcome, Solver, parse_dimacs};
+use zorn_solver::{Limits, Reason};
 
 /// The exit codes that all SAT solvers use.
 const SAT: u8 = 10;
 const UNSAT: u8 = 20;
 
-pub(crate) fn run(args: &[String]) -> Result<ExitCode, String> {
-    let (file, proof) = match args {
-        [file] => (file, None),
-        [file, proof] => (file, Some(proof)),
-        _ => return Err("usage: zorn FILE.cnf [PROOF.lrat]".into()),
-    };
-    let text = fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
-    let cnf = parse_dimacs(&text).map_err(|error| format!("{file}: {error}"))?;
+pub(crate) fn run(
+    name: &str,
+    mut input: impl BufRead,
+    proof: Option<&str>,
+    limits: Limits,
+) -> Result<ExitCode, String> {
+    let mut text = String::new();
+    input.read_to_string(&mut text).map_err(|error| format!("{name}: {error}"))?;
+    let cnf = parse_dimacs(&text).map_err(|error| format!("{name}: {error}"))?;
     drop(text);
     let mut solver = Solver::new();
     if proof.is_some() {
@@ -30,7 +33,7 @@ pub(crate) fn run(args: &[String]) -> Result<ExitCode, String> {
         solver.add_clause(clause);
     }
     let start = Instant::now();
-    let outcome = solver.solve(&[], &mut NoTheory, &mut Budget::unlimited());
+    let outcome = solver.solve(&[], &mut NoTheory, &mut limits.budget(Arc::default()));
     println!("c {:?}", solver.statistics());
     println!("c {:.2} seconds", start.elapsed().as_secs_f64());
     match outcome {
@@ -39,25 +42,29 @@ pub(crate) fn run(args: &[String]) -> Result<ExitCode, String> {
             print!("v");
             for var in vars {
                 let value = solver.value(var.positive()).unwrap_or(false);
-                print!(" {}", zorn_sat::Lit::new(var, value).to_dimacs());
+                print!(" {}", Lit::new(var, value).to_dimacs());
             }
             println!(" 0");
             Ok(SAT.into())
         }
         Outcome::Unsat => {
             println!("s UNSATISFIABLE");
-            if let (Some(path), Some(last)) = (proof, solver.failed_clause()) {
-                let file = File::create(path).map_err(|error| format!("{path}: {error}"))?;
-                let mut out = BufWriter::new(file);
-                let proof = solver.proof().expect("recorded");
-                (proof.write_lrat(last, &mut out).and_then(|()| out.flush()))
-                    .map_err(|error| format!("{path}: {error}"))?;
+            if let Some(path) = proof {
+                write_proof(&solver, path).map_err(|error| format!("{path}: {error}"))?;
             }
             Ok(UNSAT.into())
         }
         Outcome::Unknown(stop) => {
-            println!("c {stop:?}\ns UNKNOWN");
+            println!("c {}\ns UNKNOWN", Reason::Stopped(stop));
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+fn write_proof(solver: &Solver, path: &str) -> std::io::Result<()> {
+    let mut out = BufWriter::new(File::create(path)?);
+    if let (Some(proof), Some(last)) = (solver.proof(), solver.failed_clause()) {
+        proof.write_lrat(last, &mut out)?;
+    }
+    out.flush()
 }

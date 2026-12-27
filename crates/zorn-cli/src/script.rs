@@ -1,0 +1,316 @@
+//! Running the commands of an SMT-LIB script.
+
+use std::collections::BTreeMap;
+use std::io::{self, BufRead, Write};
+use std::time::Duration;
+
+use zorn_smtlib::{Command, Error, Reader, Script, Written, show_model, show_term, show_value};
+use zorn_solver::{Answer, Limits, Solver};
+use zorn_term::{Evaluator, Model, Term, quoted};
+
+/// What a script can set with `set-option`.
+#[derive(Clone)]
+pub(crate) struct Settings {
+    pub(crate) limits: Limits,
+    prints_success: bool,
+    /// Whether assertions with a name can be part of an unsat core. That has a price:
+    /// they can't be used to simplify the others.
+    tracks_names: bool,
+    /// Every option as it was written.
+    written: BTreeMap<String, String>,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        let written = [
+            ("diagnostic-output-channel", "\"stderr\""),
+            ("global-declarations", "false"),
+            ("interactive-mode", "true"),
+            ("print-success", "false"),
+            ("produce-assertions", "true"),
+            ("produce-assignments", "true"),
+            ("produce-models", "true"),
+            ("produce-unsat-assumptions", "true"),
+            ("produce-unsat-cores", "false"),
+            ("regular-output-channel", "\"stdout\""),
+            ("reproducible-resource-limit", "0"),
+            ("rlimit", "0"),
+            ("timeout", "0"),
+        ];
+        Settings {
+            limits: Limits::default(),
+            prints_success: false,
+            tracks_names: false,
+            written: written.map(|(name, value)| (name.into(), value.into())).into(),
+        }
+    }
+}
+
+impl Settings {
+    /// Set an option. The names are those of SMT-LIB, and some of Z3.
+    pub(crate) fn set(&mut self, name: &str, value: &str) -> Result<(), String> {
+        let Some(old) = self.written.get(name) else {
+            return Err(format!("the option {name} isn't supported"));
+        };
+        let is_on = || match value {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => Err(format!("{name} is true or false, not {value}")),
+        };
+        // Z3 writes no limit as the largest number, and SMT-LIB as 0.
+        let limit = || match value.parse::<u64>() {
+            Ok(number) => Ok(Some(number).filter(|number| !matches!(number, 0 | 0xFFFF_FFFF))),
+            Err(_) => Err(format!("{name} is a number, not {value}")),
+        };
+        match name {
+            "print-success" => self.prints_success = is_on()?,
+            "produce-unsat-cores" => self.tracks_names = is_on()?,
+            "reproducible-resource-limit" | "rlimit" => self.limits.steps = limit()?,
+            "timeout" => self.limits.time = limit()?.map(Duration::from_millis),
+            "diagnostic-output-channel" | "regular-output-channel" => {
+                if old != value {
+                    return Err(format!("{name} can only be {old}"));
+                }
+            }
+            // Scripts can always ask for these things, so there is nothing to switch on.
+            _ => _ = is_on()?,
+        }
+        self.written.insert(name.into(), value.into());
+        Ok(())
+    }
+}
+
+/// The last answer, until something changes the question.
+enum Last {
+    None,
+    Sat,
+    Unsat,
+    Unknown(String),
+}
+
+/// Runs one script.
+pub(crate) struct Session<W> {
+    /// The name of the script, for errors.
+    file: String,
+    out: W,
+    script: Script,
+    solver: Solver,
+    /// The settings from the command line. A reset goes back to them.
+    initial: Settings,
+    settings: Settings,
+    last: Last,
+    /// The assumptions of the last question.
+    assumptions: Vec<Written>,
+    /// The names of tracked assertions, with the numbers of these.
+    names: Vec<(usize, String)>,
+}
+
+impl<W: Write> Session<W> {
+    pub(crate) fn new(file: String, settings: Settings, out: W) -> Session<W> {
+        Session {
+            file,
+            out,
+            script: Script::new(),
+            solver: Solver::new(),
+            initial: settings.clone(),
+            settings,
+            last: Last::None,
+            assumptions: Vec::new(),
+            names: Vec::new(),
+        }
+    }
+
+    /// Run all commands. An error doesn't stop the script, but the result tells
+    /// whether there was none.
+    pub(crate) fn run(&mut self, input: impl BufRead) -> io::Result<bool> {
+        let mut reader = Reader::new(input);
+        let mut is_fine = true;
+        while let Some(chunk) = reader.next_chunk()? {
+            let reply = match self.script.command(self.solver.terms_mut(), &chunk) {
+                Ok(Command::Exit) => break,
+                Ok(command) => self.execute(command).map_err(|message| chunk.error(message)),
+                Err(error) => Err(error),
+            };
+            match reply {
+                Ok(Some(reply)) => writeln!(self.out, "{reply}")?,
+                Ok(None) if self.settings.prints_success => writeln!(self.out, "success")?,
+                Ok(None) => {}
+                Err(error) => {
+                    is_fine = false;
+                    writeln!(self.out, "(error {})", string(&self.place(&error)))?;
+                }
+            }
+            if self.script.refused().is_some() && !matches!(self.last, Last::Unknown(_)) {
+                self.last = Last::None;
+            }
+        }
+        Ok(is_fine)
+    }
+
+    fn place(&self, error: &Error) -> String {
+        format!("{}:{error}", self.file)
+    }
+
+    /// Run one command. Returns what it has to say, if anything.
+    fn execute(&mut self, command: Command) -> Result<Option<String>, String> {
+        let reply = match command {
+            Command::Done | Command::Exit | Command::SetLogic(_) => return Ok(None),
+            Command::SetOption { name, value } => {
+                if name == "produce-unsat-cores" && self.solver.assertions().len() > 0 {
+                    return Err(format!("{name} has to be set before the first assertion"));
+                }
+                return self.settings.set(&name, &value).map(|()| None);
+            }
+            Command::Assert { .. }
+            | Command::Push(_)
+            | Command::Pop(_)
+            | Command::Reset
+            | Command::ResetAssertions => {
+                self.change(command);
+                return Ok(None);
+            }
+            Command::CheckSat => self.check(Vec::new()),
+            Command::CheckSatAssuming(assumptions) => self.check(assumptions),
+            Command::Echo(text) => text.replace("\"\"", "\""),
+            Command::Eval(term) => self.show_values(&[term])?.remove(0),
+            Command::GetAssertions => {
+                let terms = self.solver.terms();
+                list("\n ", self.solver.assertions().map(|formula| show_term(terms, formula)))
+            }
+            Command::GetAssignment => {
+                let named = self.script.named().iter();
+                let (names, formulas): (Vec<&String>, Vec<Term>) = named
+                    .filter(|(_, term)| self.solver.terms().is_bool(*term))
+                    .map(|(name, term)| (name, *term))
+                    .unzip();
+                let pairs = names.into_iter().zip(self.show_values(&formulas)?);
+                list(" ", pairs.map(|(name, value)| format!("({} {value})", quoted(name))))
+            }
+            Command::GetInfo(name) => self.info(&name),
+            Command::GetModel => {
+                show_model(self.solver.terms(), self.model()?, self.script.functions())
+            }
+            Command::GetOption(name) => {
+                self.settings.written.get(&name).map_or("unsupported", |value| value).to_string()
+            }
+            Command::GetProof => return Err("proofs aren't supported".into()),
+            Command::GetUnsatAssumptions => {
+                let core = &self.core()?.assumptions;
+                list(" ", core.iter().map(|&place| self.assumptions[place].text.clone()))
+            }
+            Command::GetUnsatCore => {
+                if !self.settings.tracks_names {
+                    return Err("produce-unsat-cores has to be true for this".into());
+                }
+                let core = &self.core()?.assertions;
+                let needed = self.names.iter().filter(|(number, _)| core.contains(number));
+                list(" ", needed.map(|(_, name)| quoted(name).to_string()))
+            }
+            Command::GetValue(asked) => {
+                let terms: Vec<Term> = asked.iter().map(|written| written.term).collect();
+                let pairs = asked.iter().zip(self.show_values(&terms)?);
+                list("\n ", pairs.map(|(written, value)| format!("({} {value})", written.text)))
+            }
+            Command::Simplify(term) => {
+                let simple = self.solver.simplify(term);
+                show_term(self.solver.terms(), simple)
+            }
+        };
+        Ok(Some(reply))
+    }
+
+    /// Run a command that changes what the next question is about.
+    fn change(&mut self, command: Command) {
+        self.last = Last::None;
+        match command {
+            Command::Assert { formula, name: Some(name) } if self.settings.tracks_names => {
+                let number = self.solver.assert_tracked(formula);
+                self.names.push((number, name));
+            }
+            Command::Assert { formula, .. } => self.solver.assert(formula),
+            Command::Push(levels) => (0..levels).for_each(|_| self.solver.push()),
+            Command::Pop(levels) => {
+                self.solver.pop(levels);
+                let left = self.solver.assertions().len();
+                self.names.retain(|&(number, _)| number < left);
+            }
+            Command::Reset => {
+                self.solver = Solver::new();
+                self.settings = self.initial.clone();
+                self.names.clear();
+            }
+            Command::ResetAssertions => {
+                self.solver.clear();
+                self.names.clear();
+            }
+            _ => unreachable!("the caller knows these commands"),
+        }
+    }
+
+    fn check(&mut self, assumptions: Vec<Written>) -> String {
+        let terms: Vec<Term> = assumptions.iter().map(|written| written.term).collect();
+        self.assumptions = assumptions;
+        // Without a command that was refused, any answer could be wrong.
+        let (last, reply) = if let Some(error) = self.script.refused() {
+            (Last::Unknown(self.place(error)), "unknown")
+        } else {
+            match self.solver.check(&terms, &self.settings.limits) {
+                Answer::Sat => (Last::Sat, "sat"),
+                Answer::Unsat => (Last::Unsat, "unsat"),
+                Answer::Unknown(reason) => (Last::Unknown(reason.to_string()), "unknown"),
+            }
+        };
+        self.last = last;
+        reply.to_string()
+    }
+
+    fn model(&self) -> Result<&Model, String> {
+        match (&self.last, self.solver.model()) {
+            (Last::Sat, Some(model)) => Ok(model),
+            _ => Err("there is no model, because the last answer isn't sat".into()),
+        }
+    }
+
+    fn core(&self) -> Result<&zorn_solver::Core, String> {
+        match self.last {
+            Last::Unsat => Ok(self.solver.core()),
+            _ => Err("there is no core, because the last answer isn't unsat".into()),
+        }
+    }
+
+    /// The values of some terms in the model.
+    fn show_values(&self, asked: &[Term]) -> Result<Vec<String>, String> {
+        let terms = self.solver.terms();
+        let mut values = Evaluator::new(terms, self.model()?);
+        let mut show = |&term| show_value(terms, terms.sort(term), &values.value(term));
+        Ok(asked.iter().map(&mut show).collect())
+    }
+
+    fn info(&self, name: &str) -> String {
+        let value = match (name, &self.last) {
+            ("all-statistics", _) => return self.statistics(),
+            ("assertion-stack-levels", _) => self.solver.num_levels().to_string(),
+            ("authors", _) => string(env!("CARGO_PKG_AUTHORS")),
+            ("error-behavior", _) => "continued-execution".into(),
+            ("name", _) => string("Zorn"),
+            ("reason-unknown", Last::Unknown(reason)) => string(reason),
+            ("version", _) => string(env!("CARGO_PKG_VERSION")),
+            _ => return "unsupported".into(),
+        };
+        format!("(:{name} {value})")
+    }
+
+    pub(crate) fn statistics(&self) -> String {
+        let numbers = self.solver.statistics();
+        list("\n ", numbers.into_iter().map(|(name, number)| format!(":{name} {number}")))
+    }
+}
+
+/// Text as a string of SMT-LIB, which writes a quotation mark twice.
+fn string(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+fn list(separator: &str, items: impl Iterator<Item = String>) -> String {
+    format!("({})", items.collect::<Vec<_>>().join(separator))
+}

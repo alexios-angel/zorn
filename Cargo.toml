@@ -19,6 +19,7 @@ zorn-euf.path = "crates/zorn-euf"
 zorn-rewrite.path = "crates/zorn-rewrite"
 zorn-sat.path = "crates/zorn-sat"
 zorn-smtlib.path = "crates/zorn-smtlib"
+zorn-solver.path = "crates/zorn-solver"
 zorn-term.path = "crates/zorn-term"
 hashbrown = { version = "0.16", default-features = false }
 num-bigint = "0.4"

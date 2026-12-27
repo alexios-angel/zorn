@@ -17,3 +17,9 @@ workspace = true
 
 [dependencies]
 zorn-sat.workspace = true
+zorn-smtlib.workspace = true
+zorn-solver.workspace = true
+zorn-term.workspace = true
+
+[dev-dependencies]
+zorn-check.workspace = true

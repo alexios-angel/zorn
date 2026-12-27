@@ -1,0 +1,176 @@
+//! Runs the program as a person would.
+
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+const PROGRAM: &str = env!("CARGO_BIN_EXE_zorn");
+
+/// What the program prints for this input, and its exit code.
+fn run(args: &[&str], input: &str) -> (String, i32) {
+    let mut program = Command::new(PROGRAM)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    program.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let output = program.wait_with_output().unwrap();
+    (String::from_utf8(output.stdout).unwrap(), output.status.code().unwrap())
+}
+
+/// Two large primes, multiplied. To find them takes very long.
+const HARD: &str = "
+    (declare-const x (_ BitVec 40)) (declare-const y (_ BitVec 40))
+    (assert (= (bvmul ((_ zero_extend 40) x) ((_ zero_extend 40) y))
+               (bvmul (_ bv655136624683 80) (_ bv821626242989 80))))
+    (assert (distinct x #x0000000001)) (assert (distinct y #x0000000001))
+    (check-sat)";
+
+#[test]
+fn every_command_has_its_reply() {
+    let script = r#"
+        (set-option :print-success true)
+        (set-option :produce-unsat-cores true)
+        (set-option :print-success false)
+        (set-logic QF_UFBV)
+        (declare-const x (_ BitVec 8))
+        (declare-fun f ((_ BitVec 8)) Bool)
+        (define-fun next ((y (_ BitVec 8))) (_ BitVec 8) (bvadd y #x01))
+        (assert (! (f (next x)) :named |the first|))
+        (assert (= x #x0f))
+        (check-sat)
+        (get-value (x (next x) (f #x10)))
+        (get-assignment)
+        (eval (bvmul x #x02))
+        (get-model)
+        (push)
+        (assert (! (not (f #x10)) :named second))
+        (assert (! (bvult x #x20) :named third))
+        (check-sat)
+        (get-unsat-core)
+        (get-info :assertion-stack-levels)
+        (pop)
+        (check-sat-assuming ((f #x10) (not (f #x10)) (f x)))
+        (get-unsat-assumptions)
+        (simplify (next (next x)))
+        (get-assertions)
+        (echo "say ""yes""")
+        (reset-assertions)
+        (check-sat)
+        (reset)
+        (get-option :produce-unsat-cores)
+        (exit)
+        (check-sat)
+    "#;
+    let expected = r#"success
+success
+sat
+((x #x0f)
+ ((next x) #x10)
+ ((f #x10) true))
+((|the first| true))
+#x1e
+(
+  (define-fun x () (_ BitVec 8)
+    #x0f)
+  (define-fun f ((x!0 (_ BitVec 8))) Bool
+    (ite (= x!0 #x10) true
+    false))
+)
+unsat
+(|the first| second)
+(:assertion-stack-levels 1)
+unsat
+((not (f #x10)))
+(bvadd x #x02)
+((f (bvadd x #x01))
+ (= x #x0f))
+say "yes"
+sat
+false
+"#;
+    assert_eq!(run(&["-in"], script), (expected.into(), 0));
+}
+
+#[test]
+fn a_refused_command_makes_the_answer_unknown() {
+    let script = "
+        (declare-const x (_ BitVec 8))
+        (push)
+        (assert (= x y))
+        (check-sat)
+        (get-info :reason-unknown)
+        (get-model)
+        (pop)
+        (check-sat)";
+    let expected = r#"(error "stdin:4:22: unknown or unsupported function y")
+unknown
+(:reason-unknown "stdin:4:22: unknown or unsupported function y")
+(error "stdin:7:9: there is no model, because the last answer isn't sat")
+sat
+"#;
+    assert_eq!(run(&["-in"], script), (expected.into(), 1));
+}
+
+#[test]
+fn a_limit_gives_its_reason() {
+    let script = format!("{HARD} (get-info :reason-unknown)");
+    for (option, reason) in [
+        ("-t:100", "timeout"),
+        ("rlimit=5000", "the step limit was reached"),
+        ("-memory:1", "the memory limit was reached"),
+    ] {
+        let expected = format!("unknown\n(:reason-unknown \"{reason}\")\n");
+        assert_eq!(run(&["-in", option], &script), (expected, 0), "{option}");
+    }
+    assert_eq!(run(&["-in", "-T:0.1"], &script), ("timeout\n".into(), 0));
+}
+
+#[test]
+fn wrong_arguments_are_refused() {
+    for args in [&["-foo"][..], &["foo=1"], &["timeout=soon"], &["-T:-1"], &["a", "b"], &[]] {
+        assert_eq!(run(args, ""), (String::new(), 1), "{args:?}");
+    }
+}
+
+#[test]
+fn a_dimacs_formula_gets_a_model_or_a_proof() {
+    let (reply, code) = run(&["-in", "-dimacs"], "p cnf 2 2\n1 2 0\n-1 0\n");
+    assert!(reply.ends_with("s SATISFIABLE\nv -1 2 0\n"), "{reply}");
+    assert_eq!(code, 10);
+
+    let proof = Path::new(env!("CARGO_TARGET_TMPDIR")).join("proof.lrat");
+    let option = format!("-proof:{}", proof.display());
+    let (reply, code) =
+        run(&["-in", "-dimacs", &option], "p cnf 2 4\n1 2 0\n-1 2 0\n1 -2 0\n-1 -2 0\n");
+    assert!(reply.ends_with("s UNSATISFIABLE\n"), "{reply}");
+    assert_eq!(code, 20);
+    let clauses = [[1, 2], [-1, 2], [1, -2], [-1, -2]].map(Vec::from);
+    let proof = fs::read_to_string(proof).unwrap();
+    assert_eq!(zorn_check::lrat::check_lrat(&clauses, &proof), Ok(vec![]));
+}
+
+/// The answers to these scripts come from other solvers. Those about sorts that aren't
+/// supported have to be refused, and none may be wrong.
+#[test]
+fn scripts_from_oxiz_are_never_answered_wrongly() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/oxiz");
+    let list = fs::read_to_string(folder.join("expected.txt")).unwrap();
+    let (mut right, mut refused) = (0, 0);
+    for line in list.lines().filter(|line| !line.starts_with('#')) {
+        let (script, expected) = line.split_once(' ').unwrap();
+        let path = folder.join(script);
+        let (reply, _) = run(&["-T:20", path.to_str().unwrap()], "");
+        let is_answer = |line: &&str| ["sat", "unsat", "unknown", "timeout"].contains(line);
+        let answers: Vec<&str> = reply.lines().filter(is_answer).collect();
+        if answers.join(" ") == expected {
+            right += 1;
+        } else {
+            assert!(answers.iter().all(|answer| *answer == "unknown"), "{script}: {answers:?}");
+            refused += 1;
+        }
+    }
+    assert_eq!((right, refused), (29, 188), "right answers, and refused questions");
+}
