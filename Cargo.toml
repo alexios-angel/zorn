@@ -30,6 +30,7 @@ missing_docs = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+too_many_lines = "warn"
 
 # Many tests search or try all inputs.
 [profile.dev]
