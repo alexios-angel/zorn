@@ -76,3 +76,54 @@ fn fixed_clauses(op: Op) -> &'static [(&'static str, &'static [i32])] {
         op => unreachable!("{} isn't a connective", op.name()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a connective says about its arguments.
+    fn value(op: Op, args: &[bool]) -> bool {
+        match (op, args) {
+            (Op::And, _) => args.iter().all(|&arg| arg),
+            (Op::Or, _) => args.iter().any(|&arg| arg),
+            (Op::Xor, [a, b]) => a != b,
+            (Op::Eq, [a, b]) => a == b,
+            (Op::Ite, [condition, then, other]) => *(if *condition { then } else { other }),
+            _ => op == Op::True,
+        }
+    }
+
+    fn clauses_of(op: Op, count: usize) -> Vec<Gate> {
+        let mut terms = Terms::new();
+        let names = (0..count).map(|place| format!("p{place}"));
+        let args: Vec<Term> =
+            names.map(|name| terms.constant(&name, zorn_term::Sort::BOOL)).collect();
+        let formula = terms.make(op, &args);
+        gates(&terms, formula)
+    }
+
+    /// All clauses are true just when the connective has the value of its arguments.
+    #[test]
+    fn clauses_say_what_a_connective_means() {
+        let ops = [
+            (Op::True, 0),
+            (Op::False, 0),
+            (Op::And, 2),
+            (Op::And, 3),
+            (Op::Or, 2),
+            (Op::Or, 3),
+            (Op::Xor, 2),
+            (Op::Eq, 2),
+            (Op::Ite, 3),
+        ];
+        for (op, count) in ops {
+            let clauses = clauses_of(op, count);
+            for case in 0..1 << (count + 1) {
+                let values: Vec<bool> = (0..=count).map(|place| case >> place & 1 == 1).collect();
+                let is_true = |&sign: &i32| values[sign.unsigned_abs() as usize - 1] == (sign > 0);
+                let all = clauses.iter().all(|clause| clause.signs.iter().any(is_true));
+                assert_eq!(all, values[0] == value(op, &values[1..]), "{op:?} {values:?}");
+            }
+        }
+    }
+}

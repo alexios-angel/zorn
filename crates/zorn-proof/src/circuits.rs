@@ -256,4 +256,27 @@ mod tests {
             }
         }
     }
+    /// The bits of a number, as `true` and `false`.
+    fn known_bits(terms: &mut Terms, width: u32, number: u64) -> Term {
+        let bits: Vec<Term> =
+            (0..width).map(|place| terms.bool(number >> place & 1 == 1)).collect();
+        terms.make(Op::FromBits, &bits)
+    }
+
+    /// Division is shorter if the first number has zeros at its end that everybody can see.
+    #[test]
+    fn known_bits_can_be_divided() {
+        let (width, nothing) = (3, Model::default());
+        let mut terms = Terms::new();
+        for case in 0..1 << (2 * width) {
+            let x = known_bits(&mut terms, width, case);
+            let y = known_bits(&mut terms, width, case >> width);
+            for op in [Op::BvUdiv, Op::BvUrem] {
+                let term = terms.make(op, &[x, y]);
+                let result = circuit(&mut terms, term).unwrap().1;
+                let mut values = Evaluator::new(&terms, &nothing);
+                assert_eq!(values.value(result), values.value(term), "{op:?} {case}");
+            }
+        }
+    }
 }
