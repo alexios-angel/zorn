@@ -8,7 +8,7 @@ use crate::bounds::Side;
 
 /// `number + step * e`, where `e` is positive and smaller than all that matters. So `x < 5`
 /// becomes `x <= 5 - e`, and strict bounds need no rules of their own.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(crate) struct Point {
     pub(crate) number: Rational,
     pub(crate) step: Rational,

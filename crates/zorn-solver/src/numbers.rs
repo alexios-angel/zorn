@@ -43,6 +43,13 @@ impl NumberTerms {
         self.unknowns.get(&term).map(|&unknown| numbers.value(unknown, step))
     }
 
+    /// Give unknowns that are only equal by accident other values.
+    pub(crate) fn spread(&self, numbers: &mut Numbers, terms: impl Iterator<Item = Term>) {
+        let unknowns: Vec<Unknown> =
+            terms.filter_map(|term| self.unknowns.get(&term)).copied().collect();
+        numbers.spread(&unknowns);
+    }
+
     /// A formula that the values can't decide, if a relevant unknown has to be whole and isn't.
     /// They make neither the formula true nor its negation.
     pub(crate) fn branch(

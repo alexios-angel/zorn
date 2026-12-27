@@ -357,7 +357,12 @@ impl<E: Encoder> Engine<E> {
             self.literal(cx, formula)?;
             return Ok(Some(vec![formula]));
         }
-        let lemmas = self.broken_lemmas(cx.terms)?;
+        let mut lemmas = self.broken_lemmas(cx.terms)?;
+        if !lemmas.is_empty() || !self.quantifiers.is_empty() {
+            let unknowns = self.only_relevant(&self.unknowns);
+            self.numbers.spread(&mut self.theories.numbers, unknowns.into_iter());
+            lemmas = self.broken_lemmas(cx.terms)?;
+        }
         self.num_lemmas += lemmas.len() as u64;
         for lemma in &lemmas {
             self.add_lemma(cx, lemma, true)?;

@@ -5,6 +5,7 @@
 //! else breaks. Z3 calls this patching (de Moura and Bjørner, "Model-based Theory
 //! Combination", SMT 2007, move numbers in the same way to make fewer of them equal).
 
+use rustc_hash::FxHashMap;
 use zorn_term::Rational;
 
 use crate::bounds::{Entry, Numbers, Side, Unknown};
@@ -30,6 +31,42 @@ impl Numbers {
                 self.move_to(helper, &target);
             }
         }
+    }
+
+    /// Move some of these unknowns so that fewer of them are equal by accident. Terms that look
+    /// equal need lemmas, and nothing says that these are.
+    pub fn spread(&mut self, unknowns: &[Unknown]) {
+        let mut counts = FxHashMap::<Point, usize>::default();
+        for &unknown in unknowns {
+            *counts.entry(self.entry(unknown).point.clone()).or_default() += 1;
+        }
+        let mut distance = 0;
+        for &unknown in unknowns {
+            if counts.get(&self.entry(unknown).point).is_none_or(|&count| count < 2) {
+                continue;
+            }
+            // No two of them go equally far.
+            distance += 1;
+            if let Some((helper, target)) = self.way_apart(unknown, distance) {
+                *counts.get_mut(&self.entry(unknown).point).expect("it was counted") -= 1;
+                self.move_to(helper, &target);
+            }
+        }
+    }
+
+    /// A number to move, and where to, that gives this unknown another value.
+    fn way_apart(&self, unknown: Unknown, distance: i64) -> Option<(Unknown, Point)> {
+        let helpers: Vec<Unknown> = match self.entry(unknown).row {
+            None => vec![unknown],
+            Some(row) => {
+                let parts = self.table.rows[row as usize].iter();
+                parts.map(|part| Unknown(part.column)).filter(|&part| part != unknown).collect()
+            }
+        };
+        let ways = [distance, -distance, 1, -1].map(|by| Point::new(by.into(), 0));
+        let mut all = helpers.iter().flat_map(|&helper| ways.iter().map(move |way| (helper, way)));
+        let (helper, way) = all.find(|(helper, way)| self.can_move(*helper, way))?;
+        Some((helper, self.moved(helper, &Rational::ONE, way)))
     }
 
     /// A number to move, and where to, that makes this unknown whole.
