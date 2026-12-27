@@ -3,22 +3,15 @@
 use num_bigint::{BigInt, Sign};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyFloat;
 use zorn_term::{Bits, Op, Rational, Sort, SortKind, Term, Terms};
 
 /// The exact number that an `int` or a `Fraction` is.
-pub(crate) fn read(object: Borrowed<'_, '_, PyAny>) -> PyResult<Option<Rational>> {
-    if let Ok(float) = object.cast::<PyFloat>() {
-        let float = float.value();
-        return Err(PyTypeError::new_err(format!(
-            "a float such as {float} isn't exact. Write Fraction(\"{float}\") for a real number"
-        )));
-    }
+pub(crate) fn read(object: Borrowed<'_, '_, PyAny>) -> Option<Rational> {
     let part = |name| object.getattr(name).and_then(|part| part.extract::<BigInt>());
-    Ok(match (part("numerator"), part("denominator")) {
+    match (part("numerator"), part("denominator")) {
         (Ok(numer), Ok(denom)) => Some(Rational::new(numer, denom)),
         _ => None,
-    })
+    }
 }
 
 /// A number as Python has it: an `int` if the sort says that it's whole, or else a `Fraction`.

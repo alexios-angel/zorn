@@ -24,5 +24,6 @@ mod reader;
 mod term;
 
 pub use command::{Command, Error, Script, Written};
+pub use floats::show_rounding;
 pub use print::{show_model, show_term, show_value, write_term};
 pub use reader::{Chunk, Reader};

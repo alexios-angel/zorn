@@ -6,6 +6,7 @@
 
 mod answer;
 mod build;
+mod float;
 mod number;
 mod solver;
 mod store;
@@ -25,6 +26,8 @@ mod _native {
         int_sort, int_value, ite, not, or, parse, real, real_sort, real_value, simplify,
         substitute, xor,
     };
+    #[pymodule_export]
+    use crate::float::{float, float_sort, float_value, rounding_sort};
     #[pymodule_export]
     use crate::solver::{PyScope, PySolver};
     #[pymodule_export]

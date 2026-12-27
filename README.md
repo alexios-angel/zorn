@@ -43,7 +43,22 @@ later.
 Operators build terms. For bit-vectors `<`, `>>`, `/` and `%` are refused, because they don't say
 whether numbers have a sign: `x.ult(y)` compares without one, and `x.slt(y)` with one. `Int("n")` and
 `Real("r")` have no such doubt, so `n < r / 3` is fine. In a model they are an `int` and a `Fraction`.
-A `float` is refused, because it isn't exact.
+Beside those a Python `float` is refused, because it isn't exact.
+
+`Float("x", 64)` is a floating-point number. `+`, `-`, `*`, `/` and `<` work as they do in Python, and
+in a model it is a `float`:
+
+```python
+from zorn import Float, Solver
+
+x = Float("x", 64)
+solver = Solver()
+solver.add(x + 0.1 == 0.3, x != 0.2)
+print(solver.check().model[x])  # 0.19999999999999998
+```
+
+`==` asks for the same value, so NaN equals itself and 0 isn't -0; `x.same_number(y)` compares as
+Python does. A number that the format can't hold is refused, and `FloatVal(0.1, 32)` rounds it.
 
 `with solver.scope():` takes back what was added inside. Ctrl-C stops a question, and so does
 `solver.cancel()` in another thread.

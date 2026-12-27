@@ -26,6 +26,9 @@ from zorn._native import (
     ConstArray,
     DeclareSort,
     Distinct,
+    Float,
+    FloatSort,
+    FloatVal,
     Function,
     If,
     Implies,
@@ -38,6 +41,7 @@ from zorn._native import (
     Real,
     RealSort,
     RealVal,
+    RoundingSort,
     Scope,
     Solver,
     Sort,
@@ -50,7 +54,20 @@ from zorn._native import (
 )
 from zorn.table import Table
 
+# The ways to round: to the nearest number, where half of the way goes to the even one or away
+# from zero, or always up, down, or towards zero.
+RNE = apply("roundNearestTiesToEven")
+RNA = apply("roundNearestTiesToAway")
+RTP = apply("roundTowardPositive")
+RTN = apply("roundTowardNegative")
+RTZ = apply("roundTowardZero")
+
 __all__ = [
+    "RNA",
+    "RNE",
+    "RTN",
+    "RTP",
+    "RTZ",
     "And",
     "Answer",
     "Array",
@@ -66,6 +83,9 @@ __all__ = [
     "ConstArray",
     "DeclareSort",
     "Distinct",
+    "Float",
+    "FloatSort",
+    "FloatVal",
     "Function",
     "If",
     "Implies",
@@ -78,6 +98,7 @@ __all__ = [
     "Real",
     "RealSort",
     "RealVal",
+    "RoundingSort",
     "Scope",
     "Solver",
     "Sort",

@@ -5,8 +5,9 @@ use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyTuple};
 use zorn_smtlib::show_term;
-use zorn_term::{Function, Op, Rational, Sort, SortKind, Term, Terms};
+use zorn_term::{Function, Op, Rational, Rounding, Sort, SortKind, Term, Terms};
 
+use crate::float::{self, FormatArg};
 use crate::number;
 use crate::store::with_store;
 
@@ -102,6 +103,7 @@ pub(crate) enum Arg {
     Term(Term),
     Bool(bool),
     Number(Rational),
+    Float(f64),
 }
 
 impl FromPyObject<'_, '_> for Arg {
@@ -112,8 +114,8 @@ impl FromPyObject<'_, '_> for Arg {
             Ok(Arg::Term(term.get().0))
         } else if let Ok(value) = object.cast::<PyBool>() {
             Ok(Arg::Bool(value.is_true()))
-        } else if let Some(number) = number::read(object)? {
-            Ok(Arg::Number(number))
+        } else if let Some(number) = float::read(object) {
+            Ok(number)
         } else {
             let name = object.get_type().name()?;
             let message = format!("expected a term, a number or a truth value, not {name}");
@@ -128,9 +130,21 @@ pub(crate) fn fit(terms: &mut Terms, args: &[Arg], sorts: &[Option<Sort>]) -> Py
     let fitting = args.iter().zip(sorts).map(|(arg, sort)| match arg {
         Arg::Term(term) => Ok(*term),
         Arg::Bool(value) => Ok(terms.bool(*value)),
-        Arg::Number(number) => number::term(terms, number, sort),
+        Arg::Number(_) | Arg::Float(_) => number_term(terms, arg, sort),
     });
     fitting.collect()
+}
+
+/// The term that a number stands for.
+fn number_term(terms: &mut Terms, number: &Arg, sort: Option<Sort>) -> PyResult<Term> {
+    if let Some(&SortKind::Float(format)) = sort.map(|sort| terms.sort_kind(sort)) {
+        return float::exact_term(terms, number, format);
+    }
+    match number {
+        Arg::Float(value) => Err(float::not_exact(*value)),
+        Arg::Number(number) => number::term(terms, number, sort),
+        _ => unreachable!("only numbers get here"),
+    }
 }
 
 /// Build a term. A number gets the sort that fits the other arguments, and a whole number
@@ -146,8 +160,9 @@ pub(crate) fn build(py: Python<'_>, op: Op, params: &[u32], args: &[Arg]) -> PyR
         // other arguments.
         let mut sorts = args.iter().skip(usize::from(op == Op::Ite)).filter_map(sort);
         let shared = match op {
-            Op::Div => Some(Sort::REAL),
+            Op::Div | Op::ToFp => Some(Sort::REAL),
             Op::Concat => None,
+            _ if op.is_about_floats() => float::shared_format(terms, sorts),
             _ => sorts.clone().find(|&sort| sort == Sort::REAL).or_else(|| sorts.next()),
         };
         let mut args = fit(terms, args, &vec![shared; args.len()])?;
@@ -161,9 +176,13 @@ pub(crate) fn build(py: Python<'_>, op: Op, params: &[u32], args: &[Arg]) -> PyR
 
 /// A formula, a number or an element whose value isn't known yet.
 ///
-/// The operators `+ - * & | ^ ~ << == !=` build new terms, and for integers and real numbers
-/// also `/ < <= > >=`. An operator that would have to guess whether bits have a sign is
-/// refused, and the error says what to use instead.
+/// The operators `+ - * & | ^ ~ << == !=` build new terms, and for all numbers that aren't
+/// bit-vectors also `/ < <= > >=`. An operator that would have to guess whether bits have a
+/// sign is refused, and the error says what to use instead.
+///
+/// Floating-point numbers are rounded to the nearest one, as in Python. `==` asks if two
+/// terms have the same value: it is true for NaN and itself, and false for the two zeros. For
+/// the `==` of a machine there is `same_number`.
 #[pyclass(frozen, name = "Term", module = "zorn")]
 #[derive(Clone, Copy)]
 pub(crate) struct PyTerm(pub(crate) Term);
@@ -174,11 +193,11 @@ impl PyTerm {
     }
 
     fn before(self, py: Python<'_>, op: Op, other: Arg) -> PyResult<PyTerm> {
-        build(py, op, &[], &[Arg::Term(self.0), other])
+        rounded(py, op, None, vec![Arg::Term(self.0), other])
     }
 
     fn after(self, py: Python<'_>, op: Op, other: Arg) -> PyResult<PyTerm> {
-        build(py, op, &[], &[other, Arg::Term(self.0)])
+        rounded(py, op, None, vec![other, Arg::Term(self.0)])
     }
 
     fn indexed(self, py: Python<'_>, op: Op, params: &[u32]) -> PyResult<PyTerm> {
@@ -189,21 +208,47 @@ impl PyTerm {
         with_store(py, |store| matches!(store.terms.sort(self.0), Sort::INT | Sort::REAL))
     }
 
-    /// One operator for bits, and another one for integers and real numbers.
-    fn choose(self, py: Python<'_>, bits: Op, number: Op) -> Op {
-        if self.is_number(py) { number } else { bits }
+    fn is_float(self, py: Python<'_>) -> bool {
+        with_store(py, |store| {
+            matches!(store.terms.sort_kind(store.terms.sort(self.0)), SortKind::Float(_))
+        })
+    }
+
+    /// The operator for bits, the one for integers and real numbers, or the one for
+    /// floating-point numbers.
+    fn choose(self, py: Python<'_>, [bits, number, float]: [Op; 3]) -> Op {
+        if self.is_float(py) {
+            float
+        } else if self.is_number(py) {
+            number
+        } else {
+            bits
+        }
     }
 
     /// A comparison of numbers. Bits would need to say whether they have a sign.
-    fn compare(self, py: Python<'_>, op: Op, other: Arg, instead: &str) -> PyResult<PyTerm> {
-        match self.is_number(py) {
-            true => self.before(py, op, other),
-            false => unclear(op.name(), instead),
+    fn compare(
+        self,
+        py: Python<'_>,
+        [number, float]: [Op; 2],
+        other: Arg,
+        instead: &str,
+    ) -> PyResult<PyTerm> {
+        match self.choose(py, [Op::BvUlt, number, float]) {
+            Op::BvUlt => unclear(number.name(), instead),
+            op => self.before(py, op, other),
         }
     }
 
     /// `//` or `%`, where Python and SMT-LIB agree.
     fn divide(self, py: Python<'_>, op: Op, sign: &str, other: Arg) -> PyResult<PyTerm> {
+        if self.is_float(py) {
+            let message = format!(
+                "{sign} isn't defined here. apply(\"fp.rem\", x, y) is what is left \
+                of x after taking away the nearest multiple of y"
+            );
+            return Err(PyTypeError::new_err(message));
+        }
         if !self.is_number(py) {
             return unclear(sign, "x.udiv(y), x.sdiv(y), x.urem(y), x.srem(y) or x.smod(y)");
         }
@@ -217,10 +262,48 @@ impl PyTerm {
         }
     }
 
+    fn converted(
+        self,
+        py: Python<'_>,
+        op: Op,
+        format: FormatArg,
+        rounding: Option<PyRef<'_, PyTerm>>,
+    ) -> PyResult<PyTerm> {
+        let format = float::format(py, &format)?;
+        let mut args = with_rounding(py, rounding, vec![Arg::Term(self.0)]);
+        if with_store(py, |store| store.terms.sort(self.0)) == Sort::INT {
+            args[1] = Arg::Term(self.indexed(py, Op::ToReal, &[])?.0);
+        }
+        build(py, op, &[format.exponent, format.digits], &args)
+    }
+
     /// One operator for truth values, and another one for the bits of a number.
     fn bitwise(self, py: Python<'_>, formula: Op, number: Op, other: Arg) -> PyResult<PyTerm> {
         self.before(py, if self.is_bool(py) { formula } else { number }, other)
     }
+}
+
+/// Build a term. Operators that round get the given way to do it, or the nearest number.
+fn rounded(
+    py: Python<'_>,
+    op: Op,
+    rounding: Option<PyRef<'_, PyTerm>>,
+    mut args: Vec<Arg>,
+) -> PyResult<PyTerm> {
+    if float::is_rounded(op) {
+        args = with_rounding(py, rounding, args);
+    }
+    build(py, op, &[], &args)
+}
+
+fn with_rounding(
+    py: Python<'_>,
+    rounding: Option<PyRef<'_, PyTerm>>,
+    mut args: Vec<Arg>,
+) -> Vec<Arg> {
+    let nearest = || with_store(py, |store| store.terms.rounding(Rounding::NearestEven));
+    args.insert(0, Arg::Term(rounding.map_or_else(nearest, |term| term.0)));
+    args
 }
 
 /// An error about an operator that doesn't say enough.
@@ -261,6 +344,7 @@ impl PyTerm {
     fn op(&self, py: Python<'_>) -> &'static str {
         match with_store(py, |store| store.terms.op(self.0)) {
             Op::BvValue | Op::NumValue => "value",
+            Op::Fp if with_store(py, |store| store.terms.float_of(self.0)).is_some() => "value",
             Op::Apply => "apply",
             op => op.name(),
         }
@@ -294,6 +378,9 @@ impl PyTerm {
     #[getter]
     fn value<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         let term = self.0;
+        if let Some(float) = with_store(py, |store| store.terms.float_of(term)) {
+            return float::write(py, &float).map(Some);
+        }
         let (op, bits, number) = with_store(py, |store| {
             (store.terms.op(term), store.terms.bits_of(term), store.terms.number_of(term))
         });
@@ -351,39 +438,47 @@ impl PyTerm {
                 let equal = self.before(py, Op::Eq, other.extract()?)?;
                 build(py, Op::Not, &[], &[Arg::Term(equal.0)])
             }
-            CompareOp::Lt => self.compare(py, Op::Lt, other.extract()?, "x.ult(y) or x.slt(y)"),
-            CompareOp::Le => self.compare(py, Op::Le, other.extract()?, "x.ule(y) or x.sle(y)"),
-            CompareOp::Gt => self.compare(py, Op::Gt, other.extract()?, "x.ugt(y) or x.sgt(y)"),
-            CompareOp::Ge => self.compare(py, Op::Ge, other.extract()?, "x.uge(y) or x.sge(y)"),
+            CompareOp::Lt => {
+                self.compare(py, [Op::Lt, Op::FpLt], other.extract()?, "x.ult(y) or x.slt(y)")
+            }
+            CompareOp::Le => {
+                self.compare(py, [Op::Le, Op::FpLe], other.extract()?, "x.ule(y) or x.sle(y)")
+            }
+            CompareOp::Gt => {
+                self.compare(py, [Op::Gt, Op::FpGt], other.extract()?, "x.ugt(y) or x.sgt(y)")
+            }
+            CompareOp::Ge => {
+                self.compare(py, [Op::Ge, Op::FpGe], other.extract()?, "x.uge(y) or x.sge(y)")
+            }
         }
     }
 
     fn __add__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        self.before(py, self.choose(py, Op::BvAdd, Op::Add), other)
+        self.before(py, self.choose(py, [Op::BvAdd, Op::Add, Op::FpAdd]), other)
     }
 
     fn __radd__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        self.after(py, self.choose(py, Op::BvAdd, Op::Add), other)
+        self.after(py, self.choose(py, [Op::BvAdd, Op::Add, Op::FpAdd]), other)
     }
 
     fn __sub__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        self.before(py, self.choose(py, Op::BvSub, Op::Sub), other)
+        self.before(py, self.choose(py, [Op::BvSub, Op::Sub, Op::FpSub]), other)
     }
 
     fn __rsub__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        self.after(py, self.choose(py, Op::BvSub, Op::Sub), other)
+        self.after(py, self.choose(py, [Op::BvSub, Op::Sub, Op::FpSub]), other)
     }
 
     fn __mul__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        self.before(py, self.choose(py, Op::BvMul, Op::Mul), other)
+        self.before(py, self.choose(py, [Op::BvMul, Op::Mul, Op::FpMul]), other)
     }
 
     fn __rmul__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        self.after(py, self.choose(py, Op::BvMul, Op::Mul), other)
+        self.after(py, self.choose(py, [Op::BvMul, Op::Mul, Op::FpMul]), other)
     }
 
     fn __neg__(&self, py: Python<'_>) -> PyResult<PyTerm> {
-        self.indexed(py, self.choose(py, Op::BvNeg, Op::Sub), &[])
+        self.indexed(py, self.choose(py, [Op::BvNeg, Op::Sub, Op::FpNeg]), &[])
     }
 
     fn __invert__(&self, py: Python<'_>) -> PyResult<PyTerm> {
@@ -427,13 +522,13 @@ impl PyTerm {
     }
 
     fn __truediv__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        self.compare(py, Op::Div, other, "x.udiv(y) or x.sdiv(y)")
+        self.compare(py, [Op::Div, Op::FpDiv], other, "x.udiv(y) or x.sdiv(y)")
     }
 
     fn __rtruediv__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        match self.is_number(py) {
-            true => self.after(py, Op::Div, other),
-            false => unclear("/", "x.udiv(y) or x.sdiv(y)"),
+        match self.choose(py, [Op::BvUdiv, Op::Div, Op::FpDiv]) {
+            Op::BvUdiv => unclear("/", "x.udiv(y) or x.sdiv(y)"),
+            op => self.after(py, op, other),
         }
     }
 
@@ -457,7 +552,10 @@ impl PyTerm {
     }
 
     fn __abs__(&self, py: Python<'_>) -> PyResult<PyTerm> {
-        let is_negative = self.compare(py, Op::Lt, Arg::Number(Rational::ZERO), "x.slt(0)")?;
+        if self.is_float(py) {
+            return self.indexed(py, Op::FpAbs, &[]);
+        }
+        let is_negative = self.compare(py, [Op::Lt, Op::FpLt], float::ZERO, "x.slt(0)")?;
         let opposite = self.__neg__(py)?;
         build(py, Op::Ite, &[], &[is_negative, opposite, *self].map(|term| Arg::Term(term.0)))
     }
@@ -476,6 +574,78 @@ impl PyTerm {
     /// Whether this real number is an integer.
     fn is_int(&self, py: Python<'_>) -> PyResult<PyTerm> {
         self.indexed(py, Op::IsInt, &[])
+    }
+
+    /// Whether this floating-point number is NaN.
+    fn is_nan(&self, py: Python<'_>) -> PyResult<PyTerm> {
+        self.indexed(py, Op::FpIsNan, &[])
+    }
+
+    /// Whether this floating-point number is one of the two infinite ones.
+    fn is_infinite(&self, py: Python<'_>) -> PyResult<PyTerm> {
+        self.indexed(py, Op::FpIsInfinite, &[])
+    }
+
+    /// `x == y` as a machine compares floating-point numbers: both zeros are the same, and NaN
+    /// isn't equal to anything.
+    fn same_number(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
+        self.before(py, Op::FpEq, other)
+    }
+
+    /// The square root of a floating-point number.
+    #[pyo3(signature = (rounding = None))]
+    fn sqrt(&self, py: Python<'_>, rounding: Option<PyRef<'_, PyTerm>>) -> PyResult<PyTerm> {
+        rounded(py, Op::FpSqrt, rounding, vec![Arg::Term(self.0)])
+    }
+
+    /// The whole number next to a floating-point one, in the same format.
+    #[pyo3(signature = (rounding = None))]
+    fn round(&self, py: Python<'_>, rounding: Option<PyRef<'_, PyTerm>>) -> PyResult<PyTerm> {
+        rounded(py, Op::FpRound, rounding, vec![Arg::Term(self.0)])
+    }
+
+    /// The floating-point number next to this number. A bit-vector needs `signed`.
+    #[pyo3(name = "to_float", signature = (format, rounding = None, *, signed = None))]
+    fn nearest_float(
+        &self,
+        py: Python<'_>,
+        format: FormatArg,
+        rounding: Option<PyRef<'_, PyTerm>>,
+        signed: Option<bool>,
+    ) -> PyResult<PyTerm> {
+        let is_known = signed.is_some() || self.is_number(py) || self.is_float(py);
+        let op = if signed == Some(false) { Op::ToFpUnsigned } else { Op::ToFp };
+        if !is_known {
+            return unclear("to_float", "signed=True or signed=False");
+        }
+        self.converted(py, op, format, rounding)
+    }
+
+    /// The floating-point number that is stored as these bits.
+    fn bits_to_float(&self, py: Python<'_>, format: FormatArg) -> PyResult<PyTerm> {
+        let format = float::format(py, &format)?;
+        self.indexed(py, Op::ToFp, &[format.exponent, format.digits])
+    }
+
+    /// The bits that a floating-point number is stored as. All NaNs have the same ones here.
+    #[pyo3(name = "to_bits")]
+    fn float_bits(&self, py: Python<'_>) -> PyResult<PyTerm> {
+        self.indexed(py, Op::FpToBits, &[])
+    }
+
+    /// The whole number next to a floating-point one as a bit-vector. It can be anything if
+    /// the number doesn't fit.
+    #[pyo3(name = "to_bit_vec", signature = (width, rounding = None, *, signed))]
+    fn nearest_bits(
+        &self,
+        py: Python<'_>,
+        width: u32,
+        rounding: Option<PyRef<'_, PyTerm>>,
+        signed: bool,
+    ) -> PyResult<PyTerm> {
+        let op = if signed { Op::FpToSbv } else { Op::FpToUbv };
+        let args = with_rounding(py, rounding, vec![Arg::Term(self.0)]);
+        build(py, op, &[width], &args)
     }
 
     /// The element of an array at an index.

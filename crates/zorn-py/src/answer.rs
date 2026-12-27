@@ -7,15 +7,16 @@ use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyString, PyTuple};
 use rustc_hash::FxHashSet;
-use zorn_smtlib::show_model;
+use zorn_smtlib::{show_model, show_rounding};
 use zorn_term::{
-    Evaluator, Function, FunctionValue, Model, Rational, Sort, SortKind, Term, Terms, Value,
+    ArrayValue, Evaluator, Float, Function, FunctionValue, Model, Rational, Sort, SortKind, Term,
+    Terms, Value,
 };
 
-use crate::number;
 use crate::solver::PySolver;
 use crate::store::with_store;
 use crate::term::{PyFunction, PyTerm};
+use crate::{float, number};
 
 /// What a question led to.
 pub(crate) enum Outcome {
@@ -225,6 +226,9 @@ enum Plain {
     Bool(bool),
     /// The sort says which kind of number Python gets.
     Number(Rational, Sort),
+    Float(Float),
+    /// The name of a way to round.
+    Rounding(&'static str),
     /// An element of a sort of which nothing is known. Different names are different ones.
     Element(String),
     /// Arguments with their results, and the result for all others.
@@ -237,18 +241,24 @@ impl Plain {
             (Value::Bool(value), _) => Plain::Bool(*value),
             (Value::Bits(bits), _) => Plain::Number(BigInt::from(bits.to_biguint()).into(), sort),
             (Value::Number(number), _) => Plain::Number(number.clone(), sort),
+            (Value::Float(float), _) => Plain::Float(float.clone()),
+            (Value::Rounding(rounding), _) => Plain::Rounding(show_rounding(*rounding)),
             (Value::Element(number), SortKind::Uninterpreted { name, .. }) => {
                 Plain::Element(format!("@{name}_{number}"))
             }
             (Value::Array(array), &SortKind::Array { index, element }) => {
-                let entry = |(place, held): (&Value, &Value)| {
-                    (vec![Plain::new(terms, index, place)], Plain::new(terms, element, held))
-                };
-                let default = Plain::new(terms, element, &array.default);
-                Plain::Table(array.entries.iter().map(entry).collect(), Box::new(default))
+                Plain::array(terms, index, element, array)
             }
             (value, kind) => unreachable!("{value:?} isn't a value of {kind:?}"),
         }
+    }
+
+    fn array(terms: &Terms, index: Sort, element: Sort, array: &ArrayValue) -> Plain {
+        let entry = |(place, held): (&Value, &Value)| {
+            (vec![Plain::new(terms, index, place)], Plain::new(terms, element, held))
+        };
+        let default = Plain::new(terms, element, &array.default);
+        Plain::Table(array.entries.iter().map(entry).collect(), Box::new(default))
     }
 
     fn table(terms: &Terms, params: &[Sort], result: Sort, value: &FunctionValue) -> Plain {
@@ -264,6 +274,8 @@ impl Plain {
         match self {
             Plain::Bool(value) => Ok(PyBool::new(py, value).to_owned().into_any()),
             Plain::Number(value, sort) => number::write(py, sort, &value),
+            Plain::Float(float) => float::write(py, &float),
+            Plain::Rounding(name) => Ok(PyString::new(py, name).into_any()),
             Plain::Element(name) => Ok(PyString::new(py, &name).into_any()),
             Plain::Table(entries, default) => {
                 let known = PyDict::new(py);

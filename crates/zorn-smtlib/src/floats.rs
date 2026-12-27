@@ -138,7 +138,7 @@ fn binary(bits: &Bits) -> String {
 }
 
 /// A way to round as SMT-LIB writes it.
-pub(crate) fn show_rounding(rounding: Rounding) -> &'static str {
+pub fn show_rounding(rounding: Rounding) -> &'static str {
     let place = Rounding::ALL.iter().position(|&other| other == rounding);
     SHORT_NAMES[place.expect("it is one of them")].1.name()
 }
