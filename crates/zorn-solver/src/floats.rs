@@ -82,8 +82,9 @@ fn explain(
     // The steps for a term, or for its arguments if it has none itself.
     let mut steps: FxHashMap<Term, Vec<StepId>> = FxHashMap::default();
     for term in parts {
-        let mut premises: Vec<StepId> =
-            terms.args(term).iter().flat_map(|arg| &steps[arg]).copied().collect();
+        // A quantifier has no floating-point numbers in it, or it would have been refused.
+        let args = if terms.is_quantifier(term) { &[] } else { terms.args(term) };
+        let mut premises: Vec<StepId> = args.iter().flat_map(|arg| &steps[arg]).copied().collect();
         premises.sort_unstable();
         premises.dedup();
         if let Some(bits) = bits_of(terms, floats, term) {

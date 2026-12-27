@@ -1,0 +1,8 @@
+(declare-sort V 0)
+(declare-fun a () V)
+(declare-fun n () Int)
+(declare-fun m () RoundingMode)
+(declare-fun x () (_ FloatingPoint 3 2))
+(assert (<= (ite (fp.isNaN (fp.add m x x)) 2 n) (ite (exists ((q V)) (distinct q a)) 1 0)))
+(assert (fp.isNaN x))
+(check-sat)
