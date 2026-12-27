@@ -95,7 +95,7 @@ def test_what_needs_a_sign_is_refused(name):
         getattr(operator, name)(X, Y)
 
 
-@pytest.mark.parametrize("other", ["7", None, 1.5, [X]])
+@pytest.mark.parametrize("other", ["7", None, [X]])
 def test_what_is_no_term_is_refused(other):
     for compare in [operator.eq, operator.ne]:
         with pytest.raises(TypeError, match="expected a term"):

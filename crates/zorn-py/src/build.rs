@@ -1,11 +1,10 @@
 //! The functions that build sorts and terms.
 
-use num_bigint::BigInt;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use rustc_hash::FxHashMap;
 use zorn_smtlib::{Command, Reader, Script};
-use zorn_term::{Op, Sort, SortKind, Term, Terms};
+use zorn_term::{Op, Rational, Sort, SortKind, Term, Terms};
 
 use crate::store::{Store, with_store, with_store_detached};
 use crate::term::{Arg, PySort, PyTerm, build, fit};
@@ -14,6 +13,18 @@ use crate::term::{Arg, PySort, PyTerm, build, fit};
 #[pyfunction(name = "BoolSort")]
 pub(crate) fn bool_sort() -> PySort {
     PySort(Sort::BOOL)
+}
+
+/// The sort of integers of any size.
+#[pyfunction(name = "IntSort")]
+pub(crate) fn int_sort() -> PySort {
+    PySort(Sort::INT)
+}
+
+/// The sort of real numbers.
+#[pyfunction(name = "RealSort")]
+pub(crate) fn real_sort() -> PySort {
+    PySort(Sort::REAL)
 }
 
 /// The sort of numbers with this many bits.
@@ -48,6 +59,18 @@ pub(crate) fn constant(py: Python<'_>, name: &str, sort: &PySort) -> PyTerm {
 #[pyfunction(name = "Bool")]
 pub(crate) fn bool_constant(py: Python<'_>, name: &str) -> PyTerm {
     constant(py, name, &bool_sort())
+}
+
+/// An integer of any size.
+#[pyfunction(name = "Int")]
+pub(crate) fn int(py: Python<'_>, name: &str) -> PyTerm {
+    constant(py, name, &int_sort())
+}
+
+/// A real number.
+#[pyfunction(name = "Real")]
+pub(crate) fn real(py: Python<'_>, name: &str) -> PyTerm {
+    constant(py, name, &real_sort())
 }
 
 /// A constant with this many bits.
@@ -86,10 +109,30 @@ pub(crate) fn bool_value(py: Python<'_>, value: bool) -> PyTerm {
 
 /// A number as a term with this many bits.
 #[pyfunction(name = "BitVecVal")]
-pub(crate) fn bit_vec_value(py: Python<'_>, value: BigInt, width: u32) -> PyResult<PyTerm> {
-    let sort = bit_vec_sort(py, width)?.0;
-    let fitted =
-        with_store(py, |store| fit(&mut store.terms, &[Arg::Number(value)], &[Some(sort)]))?;
+pub(crate) fn bit_vec_value(py: Python<'_>, value: Arg, width: u32) -> PyResult<PyTerm> {
+    number(py, value, bit_vec_sort(py, width)?)
+}
+
+/// An integer as a term.
+#[pyfunction(name = "IntVal")]
+pub(crate) fn int_value(py: Python<'_>, value: Arg) -> PyResult<PyTerm> {
+    number(py, value, int_sort())
+}
+
+/// An `int` or a `Fraction` as a real number.
+#[pyfunction(name = "RealVal")]
+pub(crate) fn real_value(py: Python<'_>, value: Arg) -> PyResult<PyTerm> {
+    number(py, value, real_sort())
+}
+
+fn number(py: Python<'_>, value: Arg, sort: PySort) -> PyResult<PyTerm> {
+    let value = match value {
+        // Python takes truth values for numbers.
+        Arg::Bool(value) => Arg::Number(Rational::from(i64::from(value))),
+        Arg::Term(_) => return Err(PyTypeError::new_err("this is a term already")),
+        value => value,
+    };
+    let fitted = with_store(py, |store| fit(&mut store.terms, &[value], &[Some(sort.0)]))?;
     Ok(PyTerm(fitted[0]))
 }
 

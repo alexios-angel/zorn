@@ -1,13 +1,13 @@
 //! Terms, sorts and functions, as handles.
 
-use num_bigint::{BigInt, BigUint, Sign};
 use pyo3::basic::CompareOp;
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyTuple};
 use zorn_smtlib::show_term;
-use zorn_term::{Bits, Function, Op, Sort, SortKind, Term, Terms};
+use zorn_term::{Function, Op, Rational, Sort, SortKind, Term, Terms};
 
+use crate::number;
 use crate::store::with_store;
 
 /// The sort of a term, such as `BitVecSort(32)`.
@@ -101,7 +101,7 @@ impl PyFunction {
 pub(crate) enum Arg {
     Term(Term),
     Bool(bool),
-    Number(BigInt),
+    Number(Rational),
 }
 
 impl FromPyObject<'_, '_> for Arg {
@@ -112,11 +112,11 @@ impl FromPyObject<'_, '_> for Arg {
             Ok(Arg::Term(term.get().0))
         } else if let Ok(value) = object.cast::<PyBool>() {
             Ok(Arg::Bool(value.is_true()))
-        } else if let Ok(number) = object.extract() {
+        } else if let Some(number) = number::read(object)? {
             Ok(Arg::Number(number))
         } else {
             let name = object.get_type().name()?;
-            let message = format!("expected a term, a whole number or a truth value, not {name}");
+            let message = format!("expected a term, a number or a truth value, not {name}");
             Err(PyTypeError::new_err(message))
         }
     }
@@ -128,38 +128,13 @@ pub(crate) fn fit(terms: &mut Terms, args: &[Arg], sorts: &[Option<Sort>]) -> Py
     let fitting = args.iter().zip(sorts).map(|(arg, sort)| match arg {
         Arg::Term(term) => Ok(*term),
         Arg::Bool(value) => Ok(terms.bool(*value)),
-        Arg::Number(number) => number_term(terms, number, sort),
+        Arg::Number(number) => number::term(terms, number, sort),
     });
     fitting.collect()
 }
 
-fn number_term(terms: &mut Terms, number: &BigInt, sort: Option<Sort>) -> PyResult<Term> {
-    let Some(sort) = sort else {
-        let message = format!("how wide is {number} here? Write BitVecVal({number}, width)");
-        return Err(PyTypeError::new_err(message));
-    };
-    let SortKind::BitVec(width) = *terms.sort_kind(sort) else {
-        let sort = terms.show_sort(sort);
-        return Err(PyTypeError::new_err(format!(
-            "{number} can't stand for a term of sort {sort}"
-        )));
-    };
-    // The lowest number is -2^(width - 1).
-    let fits = match number.sign() {
-        Sign::Minus => (-number - 1u32).bits() < u64::from(width),
-        _ => number.bits() <= u64::from(width),
-    };
-    if !fits {
-        let message = format!(
-            "{number} doesn't fit into {width} bits. If you want its lowest bits, write \
-             {number} % 2**{width}"
-        );
-        return Err(PyValueError::new_err(message));
-    }
-    Ok(terms.bits(&Bits::from_bigint(width, number)))
-}
-
-/// Build a term. A number gets the sort that fits the other arguments.
+/// Build a term. A number gets the sort that fits the other arguments, and a whole number
+/// becomes a real one beside others.
 pub(crate) fn build(py: Python<'_>, op: Op, params: &[u32], args: &[Arg]) -> PyResult<PyTerm> {
     with_store(py, |store| {
         let terms = &mut store.terms;
@@ -169,20 +144,26 @@ pub(crate) fn build(py: Python<'_>, op: Op, params: &[u32], args: &[Arg]) -> PyR
         };
         // The condition of a choice and the parts of a longer number say nothing about the
         // other arguments.
+        let mut sorts = args.iter().skip(usize::from(op == Op::Ite)).filter_map(sort);
         let shared = match op {
-            Op::Ite => args.iter().skip(1).find_map(sort),
+            Op::Div => Some(Sort::REAL),
             Op::Concat => None,
-            _ => args.iter().find_map(sort),
+            _ => sorts.clone().find(|&sort| sort == Sort::REAL).or_else(|| sorts.next()),
         };
-        let args = fit(terms, args, &vec![shared; args.len()])?;
+        let mut args = fit(terms, args, &vec![shared; args.len()])?;
+        // Arrays can have a place of one sort and an element of the other.
+        if shared == Some(Sort::REAL) && !matches!(op, Op::Select | Op::Store) {
+            number::make_real(terms, &mut args);
+        }
         terms.add(op, params, &args).map(PyTerm).map_err(PyTypeError::new_err)
     })
 }
 
 /// A formula, a number or an element whose value isn't known yet.
 ///
-/// The operators `+ - * & | ^ ~ << == !=` build new terms. An operator that would have to
-/// guess whether numbers have a sign is refused, and the error says what to use instead.
+/// The operators `+ - * & | ^ ~ << == !=` build new terms, and for integers and real numbers
+/// also `/ < <= > >=`. An operator that would have to guess whether bits have a sign is
+/// refused, and the error says what to use instead.
 #[pyclass(frozen, name = "Term", module = "zorn")]
 #[derive(Clone, Copy)]
 pub(crate) struct PyTerm(pub(crate) Term);
@@ -204,6 +185,38 @@ impl PyTerm {
         build(py, op, params, &[Arg::Term(self.0)])
     }
 
+    fn is_number(self, py: Python<'_>) -> bool {
+        with_store(py, |store| matches!(store.terms.sort(self.0), Sort::INT | Sort::REAL))
+    }
+
+    /// One operator for bits, and another one for integers and real numbers.
+    fn choose(self, py: Python<'_>, bits: Op, number: Op) -> Op {
+        if self.is_number(py) { number } else { bits }
+    }
+
+    /// A comparison of numbers. Bits would need to say whether they have a sign.
+    fn compare(self, py: Python<'_>, op: Op, other: Arg, instead: &str) -> PyResult<PyTerm> {
+        match self.is_number(py) {
+            true => self.before(py, op, other),
+            false => unclear(op.name(), instead),
+        }
+    }
+
+    /// `//` or `%`, where Python and SMT-LIB agree.
+    fn divide(self, py: Python<'_>, op: Op, sign: &str, other: Arg) -> PyResult<PyTerm> {
+        if !self.is_number(py) {
+            return unclear(sign, "x.udiv(y), x.sdiv(y), x.urem(y), x.srem(y) or x.smod(y)");
+        }
+        match &other {
+            Arg::Number(number) if number.is_positive() => self.before(py, op, other),
+            _ => Err(PyTypeError::new_err(format!(
+                "{sign} is only clear for a positive number on the right, because Python rounds \
+                 down and SMT-LIB lets no remainder be negative. Use x.div(y) or x.mod(y) for the \
+                 rules of SMT-LIB"
+            ))),
+        }
+    }
+
     /// One operator for truth values, and another one for the bits of a number.
     fn bitwise(self, py: Python<'_>, formula: Op, number: Op, other: Arg) -> PyResult<PyTerm> {
         self.before(py, if self.is_bool(py) { formula } else { number }, other)
@@ -219,7 +232,8 @@ fn unclear<T>(op: &str, instead: &str) -> PyResult<T> {
 /// A formula's truth value, if one look is enough: whether a term is equal to itself, or
 /// one value to another. That makes terms usable in sets and as keys.
 fn obvious_value(terms: &Terms, formula: Term) -> Option<bool> {
-    let is_value = |&term: &Term| matches!(terms.op(term), Op::True | Op::False | Op::BvValue);
+    let is_value =
+        |&term: &Term| matches!(terms.op(term), Op::True | Op::False | Op::BvValue | Op::NumValue);
     match (terms.op(formula), terms.args(formula)) {
         (Op::True, _) => Some(true),
         (Op::False, _) => Some(false),
@@ -246,7 +260,7 @@ impl PyTerm {
     #[getter]
     fn op(&self, py: Python<'_>) -> &'static str {
         match with_store(py, |store| store.terms.op(self.0)) {
-            Op::BvValue => "value",
+            Op::BvValue | Op::NumValue => "value",
             Op::Apply => "apply",
             op => op.name(),
         }
@@ -263,7 +277,7 @@ impl PyTerm {
     #[getter]
     fn params<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let params: Vec<u32> = with_store(py, |store| match store.terms.op(self.0) {
-            Op::BvValue | Op::Apply => Vec::new(),
+            Op::BvValue | Op::NumValue | Op::Apply => Vec::new(),
             _ => store.terms.params(self.0).collect(),
         });
         PyTuple::new(py, params)
@@ -279,14 +293,17 @@ impl PyTerm {
     /// The number or truth value, if the term is one.
     #[getter]
     fn value<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
-        let (op, bits) =
-            with_store(py, |store| (store.terms.op(self.0), store.terms.bits_of(self.0)));
-        Ok(match op {
-            Op::True | Op::False => Some(PyBool::new(py, op == Op::True).to_owned().into_any()),
-            _ => match bits {
-                Some(bits) => Some(number(py, &bits.to_biguint())?),
-                None => None,
-            },
+        let term = self.0;
+        let (op, bits, number) = with_store(py, |store| {
+            (store.terms.op(term), store.terms.bits_of(term), store.terms.number_of(term))
+        });
+        Ok(match (op, bits, number) {
+            (Op::True | Op::False, ..) => {
+                Some(PyBool::new(py, op == Op::True).to_owned().into_any())
+            }
+            (_, Some(bits), _) => Some(bits.to_biguint().into_pyobject(py)?.into_any()),
+            (_, _, Some(number)) => Some(number::write(py, self.sort(py).0, &number)?),
+            _ => None,
         })
     }
 
@@ -334,39 +351,39 @@ impl PyTerm {
                 let equal = self.before(py, Op::Eq, other.extract()?)?;
                 build(py, Op::Not, &[], &[Arg::Term(equal.0)])
             }
-            CompareOp::Lt => unclear("<", "x.ult(y) or x.slt(y)"),
-            CompareOp::Le => unclear("<=", "x.ule(y) or x.sle(y)"),
-            CompareOp::Gt => unclear(">", "x.ugt(y) or x.sgt(y)"),
-            CompareOp::Ge => unclear(">=", "x.uge(y) or x.sge(y)"),
+            CompareOp::Lt => self.compare(py, Op::Lt, other.extract()?, "x.ult(y) or x.slt(y)"),
+            CompareOp::Le => self.compare(py, Op::Le, other.extract()?, "x.ule(y) or x.sle(y)"),
+            CompareOp::Gt => self.compare(py, Op::Gt, other.extract()?, "x.ugt(y) or x.sgt(y)"),
+            CompareOp::Ge => self.compare(py, Op::Ge, other.extract()?, "x.uge(y) or x.sge(y)"),
         }
     }
 
     fn __add__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        self.before(py, Op::BvAdd, other)
+        self.before(py, self.choose(py, Op::BvAdd, Op::Add), other)
     }
 
     fn __radd__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        self.after(py, Op::BvAdd, other)
+        self.after(py, self.choose(py, Op::BvAdd, Op::Add), other)
     }
 
     fn __sub__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        self.before(py, Op::BvSub, other)
+        self.before(py, self.choose(py, Op::BvSub, Op::Sub), other)
     }
 
     fn __rsub__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        self.after(py, Op::BvSub, other)
+        self.after(py, self.choose(py, Op::BvSub, Op::Sub), other)
     }
 
     fn __mul__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        self.before(py, Op::BvMul, other)
+        self.before(py, self.choose(py, Op::BvMul, Op::Mul), other)
     }
 
     fn __rmul__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
-        self.after(py, Op::BvMul, other)
+        self.after(py, self.choose(py, Op::BvMul, Op::Mul), other)
     }
 
     fn __neg__(&self, py: Python<'_>) -> PyResult<PyTerm> {
-        self.indexed(py, Op::BvNeg, &[])
+        self.indexed(py, self.choose(py, Op::BvNeg, Op::Sub), &[])
     }
 
     fn __invert__(&self, py: Python<'_>) -> PyResult<PyTerm> {
@@ -409,16 +426,56 @@ impl PyTerm {
         unclear(">>", "x.lshr(n) or x.ashr(n)")
     }
 
-    fn __truediv__(&self, _other: Arg) -> PyResult<PyTerm> {
-        unclear("/", "x.udiv(y) or x.sdiv(y)")
+    fn __truediv__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
+        self.compare(py, Op::Div, other, "x.udiv(y) or x.sdiv(y)")
     }
 
-    fn __floordiv__(&self, _other: Arg) -> PyResult<PyTerm> {
-        unclear("//", "x.udiv(y) or x.sdiv(y)")
+    fn __rtruediv__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
+        match self.is_number(py) {
+            true => self.after(py, Op::Div, other),
+            false => unclear("/", "x.udiv(y) or x.sdiv(y)"),
+        }
     }
 
-    fn __mod__(&self, _other: Arg) -> PyResult<PyTerm> {
-        unclear("%", "x.urem(y), x.srem(y) or x.smod(y)")
+    fn __floordiv__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
+        self.divide(py, Op::IntDiv, "//", other)
+    }
+
+    fn __mod__(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
+        self.divide(py, Op::Mod, "%", other)
+    }
+
+    /// The quotient of integers for which the remainder isn't negative.
+    fn div(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
+        self.before(py, Op::IntDiv, other)
+    }
+
+    /// The remainder of integers, which is never negative.
+    #[pyo3(name = "mod")]
+    fn modulo(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
+        self.before(py, Op::Mod, other)
+    }
+
+    fn __abs__(&self, py: Python<'_>) -> PyResult<PyTerm> {
+        let is_negative = self.compare(py, Op::Lt, Arg::Number(Rational::ZERO), "x.slt(0)")?;
+        let opposite = self.__neg__(py)?;
+        build(py, Op::Ite, &[], &[is_negative, opposite, *self].map(|term| Arg::Term(term.0)))
+    }
+
+    /// An integer as a real number.
+    #[pyo3(name = "to_real")]
+    fn real(&self, py: Python<'_>) -> PyResult<PyTerm> {
+        self.indexed(py, Op::ToReal, &[])
+    }
+
+    /// The largest integer that isn't greater than this real number.
+    fn floor(&self, py: Python<'_>) -> PyResult<PyTerm> {
+        self.indexed(py, Op::ToInt, &[])
+    }
+
+    /// Whether this real number is an integer.
+    fn is_int(&self, py: Python<'_>) -> PyResult<PyTerm> {
+        self.indexed(py, Op::IsInt, &[])
     }
 
     /// The element of an array at an index.
@@ -555,9 +612,4 @@ impl PyTerm {
     fn rotate_right(&self, py: Python<'_>, count: u32) -> PyResult<PyTerm> {
         self.indexed(py, Op::RotateRight, &[count])
     }
-}
-
-/// A number as Python has it.
-pub(crate) fn number<'py>(py: Python<'py>, number: &BigUint) -> PyResult<Bound<'py, PyAny>> {
-    Ok(number.into_pyobject(py)?.into_any())
 }

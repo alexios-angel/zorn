@@ -2,17 +2,20 @@
 
 use std::sync::Arc;
 
-use num_bigint::BigUint;
+use num_bigint::BigInt;
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyString, PyTuple};
 use rustc_hash::FxHashSet;
 use zorn_smtlib::show_model;
-use zorn_term::{Evaluator, Function, FunctionValue, Model, Sort, SortKind, Term, Terms, Value};
+use zorn_term::{
+    Evaluator, Function, FunctionValue, Model, Rational, Sort, SortKind, Term, Terms, Value,
+};
 
+use crate::number;
 use crate::solver::PySolver;
 use crate::store::with_store;
-use crate::term::{PyFunction, PyTerm, number};
+use crate::term::{PyFunction, PyTerm};
 
 /// What a question led to.
 pub(crate) enum Outcome {
@@ -220,7 +223,8 @@ impl PyModel {
 /// A value that knows all that Python shows of it, so that it doesn't need the store.
 enum Plain {
     Bool(bool),
-    Number(BigUint),
+    /// The sort says which kind of number Python gets.
+    Number(Rational, Sort),
     /// An element of a sort of which nothing is known. Different names are different ones.
     Element(String),
     /// Arguments with their results, and the result for all others.
@@ -231,7 +235,8 @@ impl Plain {
     fn new(terms: &Terms, sort: Sort, value: &Value) -> Plain {
         match (value, terms.sort_kind(sort)) {
             (Value::Bool(value), _) => Plain::Bool(*value),
-            (Value::Bits(bits), _) => Plain::Number(bits.to_biguint()),
+            (Value::Bits(bits), _) => Plain::Number(BigInt::from(bits.to_biguint()).into(), sort),
+            (Value::Number(number), _) => Plain::Number(number.clone(), sort),
             (Value::Element(number), SortKind::Uninterpreted { name, .. }) => {
                 Plain::Element(format!("@{name}_{number}"))
             }
@@ -258,22 +263,26 @@ impl Plain {
     fn into_python(self, py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
         match self {
             Plain::Bool(value) => Ok(PyBool::new(py, value).to_owned().into_any()),
-            Plain::Number(value) => number(py, &value),
+            Plain::Number(value, sort) => number::write(py, sort, &value),
             Plain::Element(name) => Ok(PyString::new(py, &name).into_any()),
             Plain::Table(entries, default) => {
                 let known = PyDict::new(py);
                 for (args, result) in entries {
-                    let args: Vec<_> =
-                        args.into_iter().map(|arg| arg.into_python(py)).collect::<PyResult<_>>()?;
-                    let key = match &args[..] {
-                        [arg] => arg.clone(),
-                        _ => PyTuple::new(py, args)?.into_any(),
-                    };
-                    known.set_item(key, result.into_python(py)?)?;
+                    known.set_item(Plain::key(py, args)?, result.into_python(py)?)?;
                 }
                 let class = py.import("zorn")?.getattr("Table")?;
                 class.call1((known, default.into_python(py)?))
             }
+        }
+    }
+
+    /// A single argument stands for itself, and several ones are a tuple.
+    fn key(py: Python<'_>, args: Vec<Plain>) -> PyResult<Bound<'_, PyAny>> {
+        let args = args.into_iter().map(|arg| arg.into_python(py));
+        let args = args.collect::<PyResult<Vec<_>>>()?;
+        match &args[..] {
+            [arg] => Ok(arg.clone()),
+            _ => Ok(PyTuple::new(py, args)?.into_any()),
         }
     }
 }

@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, TypeAlias
 
-# What a model says about a term: an `int`, a `bool`, a `Table` for an array, or the name of an
-# element if nothing is known about the sort.
+# What a model says about a term: an `int`, a `Fraction` for a real number, a `bool`, a `Table` for
+# an array, or the name of an element if nothing is known about the sort.
 Value: TypeAlias = Any
 
 
@@ -15,7 +15,7 @@ class Table:
     """The results of a function: `known` for some arguments, and `default` for all others.
 
     `table[1]` is the result for 1, and `table[1, 2]` the one for two arguments. For an array,
-    it's the element at that index. Numbers are without a sign.
+    it's the element at that index. Bit-vectors are without a sign.
     """
 
     known: dict[Value, Value]

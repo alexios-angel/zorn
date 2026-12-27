@@ -40,9 +40,13 @@ if answer.sat:
 `uv run python square.py` runs this here, and `uv build --wheel` makes a package for Python 3.11 and
 later.
 
-Operators build terms. `<`, `>>`, `/` and `%` are refused, because they don't say whether numbers have
-a sign: `x.ult(y)` compares without one, and `x.slt(y)` with one. `with solver.scope():` takes back
-what was added inside. Ctrl-C stops a question, and so does `solver.cancel()` in another thread.
+Operators build terms. For bit-vectors `<`, `>>`, `/` and `%` are refused, because they don't say
+whether numbers have a sign: `x.ult(y)` compares without one, and `x.slt(y)` with one. `Int("n")` and
+`Real("r")` have no such doubt, so `n < r / 3` is fine. In a model they are an `int` and a `Fraction`.
+A `float` is refused, because it isn't exact.
+
+`with solver.scope():` takes back what was added inside. Ctrl-C stops a question, and so does
+`solver.cancel()` in another thread.
 `memory[i]` reads from an array and `memory.store(i, x)` writes to it. `parse(text)` reads formulas
 from SMT-LIB. `help(zorn)` explains the rest.
 
@@ -66,8 +70,7 @@ Zorn can't do yet, such as integers, quantifiers and tactics, isn't there or rai
 Formulas about truth values, fixed-width integers (bit-vectors), integers, reals, arrays and unknown
 functions, with `push`, `pop`, assumptions, models, unsat cores, proofs, and limits on steps, time
 and memory. An array can hold other arrays, but they can't be its indices yet. Unknown integers and
-reals can't be multiplied or divided by each other, there are no proofs about them, and the Python
-package doesn't have them.
+reals can't be multiplied or divided by each other, and there are no proofs about them.
 
 Anything else is refused by name, with the file and the line, and the answer is `unknown`. The same
 goes for limits: `(get-info :reason-unknown)` tells which one it was. Every model is checked against
