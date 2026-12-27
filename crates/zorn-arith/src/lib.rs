@@ -6,6 +6,7 @@
 //! Solver for DPLL(T)", CAV 2006.
 
 mod bounds;
+mod grow;
 mod imply;
 mod patch;
 mod point;
@@ -15,4 +16,5 @@ mod split;
 mod table;
 
 pub use bounds::{Limit, Numbers, Unknown};
+pub use grow::{Growth, Path};
 pub use proof::{comparison, farkas_factors};

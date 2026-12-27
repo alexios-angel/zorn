@@ -1,6 +1,6 @@
 //! Random searches, compared with the oldest way to solve inequalities.
 
-use zorn_arith::{Limit, Numbers, Unknown};
+use zorn_arith::{Growth, Limit, Numbers, Path, Unknown};
 use zorn_sat::{Budget, Halt, Lit, Theory, Var};
 use zorn_term::Rational;
 
@@ -201,6 +201,55 @@ impl Search {
         }
     }
 
+    /// Make a random sum as large as possible, and compare the result with elimination.
+    fn make_larger(&mut self, random: &mut Random) -> usize {
+        let factors: Vec<Rational> = (0..NUM_UNKNOWNS).map(|_| random.factor()).collect();
+        let parts = self.unknowns.iter().copied().zip(factors.iter().cloned());
+        let parts: Vec<_> = parts.filter(|(_, factor)| !factor.is_zero()).collect();
+        if parts.is_empty() {
+            return 0;
+        }
+        let sum = self.numbers.sum(parts);
+        let growth = self.numbers.grow(sum, false, &mut Budget::unlimited()).unwrap();
+        let can_be = |number, is_strict| self.can_be(&factors, number, is_strict);
+        match growth {
+            Growth::UpTo(most) => {
+                assert!(can_be(most.clone(), false) && !can_be(most, true));
+                0
+            }
+            Growth::Below(most, path) => {
+                let nearly = &most - &(&Rational::ONE / &Rational::from(1000));
+                assert!(can_be(nearly, true) && !can_be(most, false));
+                self.check_path(&path, &self.numbers.step());
+                1
+            }
+            Growth::Endless(path) => {
+                assert!(path.part(sum).1.is_positive());
+                [0, 1, 1000].iter().for_each(|&t| self.check_path(&path, &t.into()));
+                2
+            }
+        }
+    }
+
+    /// Whether a sum can be larger than a number, or at least that.
+    fn can_be(&self, factors: &[Rational], number: Rational, is_strict: bool) -> bool {
+        let limit = Limit { number, is_strict: !is_strict };
+        let more = Inequality { factors: factors.to_vec(), limit }.negated();
+        let known = self.meanings(self.trail.iter().map(|&(lit, _)| lit));
+        have_solution(known.into_iter().chain([more]).collect())
+    }
+
+    fn check_path(&self, path: &Path, t: &Rational) {
+        let value = |&unknown: &Unknown| {
+            let (start, way) = path.part(unknown);
+            start + &(way * t)
+        };
+        let values: Vec<Rational> = self.unknowns.iter().map(value).collect();
+        for inequality in self.meanings(self.trail.iter().map(|&(lit, _)| lit)) {
+            assert!(inequality.holds(&values), "{inequality:?} {values:?}");
+        }
+    }
+
     fn backtrack(&mut self, level: u32) {
         self.numbers.backtrack(level);
         self.trail.retain(|&(_, on)| on <= level);
@@ -233,6 +282,60 @@ fn search(random: &mut Random) -> (usize, usize) {
         search.check_values();
     }
     (conflicts, models)
+}
+
+#[test]
+fn sums_grow_as_far_as_elimination_says() {
+    let mut counts = [0; 3];
+    (1..1500).for_each(|seed| count_ends(&mut Random(seed * 0x9e37_79b9), &mut counts));
+    assert!(counts.iter().all(|&count| count > 100), "{counts:?}");
+}
+
+/// Make sums larger until there is a conflict, and count how each of them ends.
+fn count_ends(random: &mut Random, counts: &mut [usize; 3]) {
+    let mut search = Search::new(random);
+    for level in 1..8 {
+        (0..3).for_each(|_| search.decide(random, level));
+        if !search.propagate(level) {
+            return;
+        }
+        counts[search.make_larger(random)] += 1;
+        search.check_values();
+    }
+}
+
+/// Two numbers `x` and `y` with `x + y <= 4` and `x - y <= 3`, where `y` is whole.
+fn two_numbers() -> (Numbers, Unknown, Unknown) {
+    let mut numbers = Numbers::default();
+    let (x, y) = (numbers.add(false), numbers.add(true));
+    let mut add = |place: usize, factors: [i64; 2], most: i64| {
+        let sum = numbers.sum([x, y].into_iter().zip(factors.map(Rational::from)).collect());
+        let lit = Var::new(place).positive();
+        numbers.bind(lit, sum, &Limit { number: most.into(), is_strict: false });
+        numbers.assign(lit, 1);
+    };
+    add(0, [1, 1], 4);
+    add(1, [1, -1], 3);
+    (numbers, x, y)
+}
+
+/// The most of `x` is 7/2, where `y` is 1/2. If `y` has to stay at a whole number, it's less.
+#[test]
+fn whole_numbers_can_stay() {
+    let (mut numbers, x, y) = two_numbers();
+    let budget = &mut Budget::unlimited();
+    assert_eq!(numbers.propagate(&mut Vec::new(), budget), Ok(()));
+    let here = numbers.here();
+    for (keeps_whole, most) in [(true, Rational::from(3)), (false, &Rational::from(7) / &2.into())]
+    {
+        numbers.go_to(&here, &Rational::ZERO);
+        let growth = numbers.grow(x, keeps_whole, budget).unwrap();
+        assert!(matches!(growth, Growth::UpTo(number) if number == most));
+    }
+    // Both can go down without an end, but `y` only by whole steps.
+    let sum = numbers.sum(vec![(x, Rational::from(-3)), (y, Rational::from(-1))]);
+    let Ok(Growth::Endless(path)) = numbers.grow(sum, false, budget) else { panic!("no end") };
+    assert!(path.part(y).1.is_integer() && path.part(sum).1.is_positive());
 }
 
 #[test]

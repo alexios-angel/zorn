@@ -57,7 +57,7 @@ impl Numbers {
 
     /// Give the tiny step its number. A number like `7/2 - e/2` is only whole for some steps, and
     /// each move can change how large the step may be.
-    fn fix_step(&mut self) {
+    pub(crate) fn fix_step(&mut self) {
         let step = self.step();
         for entry in self.entries.iter_mut().filter(|entry| !entry.point.step.is_zero()) {
             let point = &entry.point;

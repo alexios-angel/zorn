@@ -113,7 +113,7 @@ impl Numbers {
 
     /// Move the number of a row to a target with the help of another one, which gets the row.
     /// Returns the number of steps that this took.
-    fn exchange(&mut self, row: Place, helper: Unknown, target: &Point) -> usize {
+    pub(crate) fn exchange(&mut self, row: Place, helper: Unknown, target: &Point) -> usize {
         let owner = self.owners[row as usize];
         let inverse = &Rational::ONE / self.table.factor(row, helper.0);
         let way = target.minus(&self.entry(owner).point).times(&inverse);
