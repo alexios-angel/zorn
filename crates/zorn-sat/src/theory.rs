@@ -6,7 +6,7 @@
 //! [`Solver::observe`](crate::Solver::observe).
 
 use crate::budget::{Budget, Stop};
-use crate::lit::Lit;
+use crate::lit::{Lit, Var};
 
 /// Why a theory doesn't know all that follows.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -34,6 +34,11 @@ pub trait Theory {
     /// Why `lit` was implied: a clause of `lit` and of literals that were false
     /// before `lit` became true. The search only asks when it needs to know.
     fn explain(&mut self, lit: Lit) -> Vec<Lit>;
+
+    /// The value for which this theory has the least to do, if it cares.
+    fn guess(&self, _: Var) -> Option<bool> {
+        None
+    }
 }
 
 /// For formulas that need no theory.

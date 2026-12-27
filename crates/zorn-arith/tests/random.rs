@@ -175,11 +175,29 @@ impl Search {
 
     /// The numbers that were found keep to everything that is true.
     fn check_values(&self) {
+        self.check_guesses();
         let step = self.numbers.step();
         let values: Vec<Rational> =
             self.unknowns.iter().map(|&unknown| self.numbers.value(unknown, &step)).collect();
         for inequality in self.meanings(self.trail.iter().map(|&(lit, _)| lit)) {
             assert!(inequality.holds(&values), "{inequality:?} {values:?}");
+        }
+    }
+
+    /// What is guessed for a comparison is true for the numbers that were found.
+    fn check_guesses(&self) {
+        let value = |&unknown: &Unknown| self.numbers.value(unknown, &Rational::ZERO);
+        let values: Vec<Rational> = self.unknowns.iter().map(value).collect();
+        for (index, inequality) in self.inequalities.iter().enumerate() {
+            let mut limit = inequality.clone();
+            let holds = [true, false].map(|is_strict| {
+                limit.limit.is_strict = is_strict;
+                limit.holds(&values)
+            });
+            // A sum right at its limit depends on tiny steps.
+            if holds[0] == holds[1] {
+                assert_eq!(self.numbers.guess(Var::new(index)), Some(holds[0]), "{inequality:?}");
+            }
         }
     }
 

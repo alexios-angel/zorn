@@ -2,7 +2,7 @@
 
 use zorn_arith::Numbers;
 use zorn_euf::Congruence;
-use zorn_sat::{Budget, Halt, Lit, Theory};
+use zorn_sat::{Budget, Halt, Lit, Theory, Var};
 
 /// Equality and arithmetic. Neither knows about the other: they only share literals.
 #[derive(Default)]
@@ -57,5 +57,9 @@ impl Theory for Theories {
         } else {
             self.classes.explain(lit)
         }
+    }
+
+    fn guess(&self, var: Var) -> Option<bool> {
+        self.numbers.guess(var)
     }
 }

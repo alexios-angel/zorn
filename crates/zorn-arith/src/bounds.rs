@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use rustc_hash::FxHashMap;
-use zorn_sat::{Budget, Halt, Lit, Theory};
+use zorn_sat::{Budget, Halt, Lit, Theory, Var};
 use zorn_term::Rational;
 
 use crate::point::Point;
@@ -344,5 +344,12 @@ impl Theory for Numbers {
         let (start, end) = cause.expect("bounds implied it");
         let reasons = self.reasons[start..end].iter().map(|&reason| !reason);
         [lit].into_iter().chain(reasons).collect()
+    }
+
+    /// The numbers that were found last already agree with this value.
+    fn guess(&self, var: Var) -> Option<bool> {
+        let &(unknown, atom) = self.variables.get(var.index())?.atoms.first()?;
+        let atom = &self.entry(unknown).atoms[atom];
+        Some((self.entry(unknown).point <= atom.upper) == atom.lit.is_positive())
     }
 }

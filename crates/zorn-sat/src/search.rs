@@ -118,7 +118,8 @@ impl Solver {
         }
         let Some(var) = self.next_variable() else { return Some(true) };
         self.statistics.decisions += 1;
-        self.choose(Lit::new(var, self.phase(var) > 0));
+        let value = theory.guess(var).unwrap_or_else(|| self.phase(var) > 0);
+        self.choose(Lit::new(var, value));
         None
     }
 
@@ -269,7 +270,7 @@ enum NewPhases {
 mod tests {
     use super::*;
     use crate::random::Random;
-    use crate::theory::NoTheory;
+    use crate::theory::{Halt, NoTheory};
 
     impl Solver {
         /// A clause that should have implied a literal, or that has only false ones.
@@ -319,6 +320,33 @@ mod tests {
                     break;
                 }
             }
+        }
+    }
+
+    /// A theory that only wants all variables to have one value.
+    struct Wish(bool);
+
+    impl Theory for Wish {
+        fn assign(&mut self, _: Lit, _: u32) {}
+        fn backtrack(&mut self, _: u32) {}
+        fn propagate(&mut self, _: &mut Vec<Lit>, _: &mut Budget) -> Result<(), Halt> {
+            Ok(())
+        }
+        fn explain(&mut self, _: Lit) -> Vec<Lit> {
+            unreachable!("nothing was implied")
+        }
+        fn guess(&self, _: Var) -> Option<bool> {
+            Some(self.0)
+        }
+    }
+
+    #[test]
+    fn a_theory_guesses_values() {
+        for wish in [false, true] {
+            let mut solver = Solver::new();
+            let var = solver.new_var();
+            assert_eq!(solver.decide(&mut Wish(wish)), None);
+            assert_eq!(solver.raw_value(var.positive()) > 0, wish);
         }
     }
 }
