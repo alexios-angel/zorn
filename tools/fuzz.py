@@ -18,7 +18,7 @@ from pathlib import Path
 
 from formulas import THEORIES, Writer
 from shrink import shrink
-from solvers import JUDGES, RELEASE, ZORN, Node, Reply, ask, found_judges, parse, show
+from solvers import JUDGES, RELEASE, ZORN, Node, Reply, ask, found_judges, parse, show, split
 
 SECONDS = 5
 # Zorn has no limit here other than the time, so "unknown" is a fault too.
@@ -68,12 +68,12 @@ def core_script(script: list[Node], cores: list[list[Node]]) -> str:
     return "\n".join(lines)
 
 
-def cores_are_right(script: list[Node], replies: list[list[Node]]) -> bool:
+def cores_are_right(script: list[Node], replies: list[list[str]]) -> bool:
     """Ask a judge whether the assumptions and assertions in each core are enough."""
     cores = []
     for answer, _, _, assumptions, *names in replies:
-        named = [f"with-{name}" for name in names[0]] if names else []
-        cores.append([*assumptions, *named] if answer == "unsat" else [])
+        named = [f"with-{name}" for name in parse(names[0])[0]] if names else []
+        cores.append([*parse(assumptions)[0], *named] if answer == "unsat" else [])
     judge = ask(JUDGES[found_judges()[0]], core_script(script, cores), SECONDS)
     pairs = zip(replies, judge.answers, strict=False)
     return all(judged != "sat" for (answer, *_), judged in pairs if answer == "unsat")
@@ -102,7 +102,7 @@ def examine(names: list[str], script: list[Node]) -> Counter[str]:
     if not judges:
         return Counter(["scripts", "not judged"])
     counts = compare(judges, mine) + Counter(["scripts"])
-    size, items = 1 + num_requests, parse(mine.text)
+    size, items = 1 + num_requests, split(mine.text)
     replies = [items[start : start + size] for start in range(0, len(items), size)]
     # One line more or less than expected is an error message.
     if len(items) != size * sum(str(command[0]).startswith("check-sat") for command in script):

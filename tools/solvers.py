@@ -63,6 +63,21 @@ def parse(text: str) -> list[Node]:
     return open_lists[0]
 
 
+def split(text: str) -> list[str]:
+    """Cut a reply into its outermost lists and words. A long proof stays one piece of text."""
+    items, depth, start = [], 0, 0
+    for token in TOKEN.finditer(text):
+        word = token[0]
+        if word.startswith(";"):
+            continue
+        if depth == 0:
+            start = token.start()
+        depth += (word == "(") - (word == ")")
+        if depth == 0:
+            items.append(text[start : token.end()])
+    return items
+
+
 def show(node: Node) -> str:
     """Write a list or a word."""
     return node if isinstance(node, str) else f"({' '.join(map(show, node))})"
