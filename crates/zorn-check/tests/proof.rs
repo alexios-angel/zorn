@@ -291,6 +291,22 @@ fn a_conjunction_can_contradict_an_inner_one() {
     assert!(!is_false("(and p (and r (not (and p q))))"));
 }
 
+/// The first step gives `c` or `(not (not c))`, and the second one `(not c)`, for the same `c`.
+#[test]
+fn a_premise_can_say_what_the_clause_denies() {
+    let follows = |clause: &str| {
+        is_right(&format!(
+            "(step s0 (cl (ite p q (not p)) p (not (not p))) :rule ite_neg1)
+             (step s1 (cl (ite p q (not p)) (not p) (not q)) :rule ite_neg2)
+             (step s2 (cl {clause}) :rule resolution :premises (s0 s1))"
+        ))
+    };
+    assert!(follows("(ite p q (not p)) (not q) (not (not p))"));
+    assert!(follows("(ite p q (not p)) (not q)"));
+    assert!(!follows("(ite p q (not p)) q"));
+    assert!(!follows("(ite p q (not p)) r"));
+}
+
 #[test]
 fn rewriting_follows_the_table() {
     let is_rewrite = |args: &str, equation: &str| {

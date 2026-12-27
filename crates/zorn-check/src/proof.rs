@@ -168,8 +168,8 @@ impl<'p> Checker<'_, 'p> {
         (self.terms.op(equation) == Op::Eq).then_some(args)
     }
 
-    /// Whether the clause can't be false if the premises are true. Each premise, from the
-    /// last one on, has to give one more fact, until one has nothing left.
+    /// Whether the clause can't be false if the premises are true. The premises, from the
+    /// last one on, give one more fact each, until one has nothing left.
     fn is_resolution(&self, clause: &[Term], premises: &[Vec<Term>]) -> bool {
         let Some(mut values) = self.refute(clause) else { return true };
         for premise in premises.iter().rev() {
@@ -185,11 +185,9 @@ impl<'p> Checker<'_, 'p> {
             match open.into_iter().collect::<Vec<_>>()[..] {
                 [] if !is_true_already => return true,
                 [(atom, is_true)] if !is_true_already => _ = values.insert(atom, is_true),
-                // What `not_not` gives is always true, as two negations make no difference
-                // here.
-                _ if self.refute(premise).is_none() => {}
-                // Nothing new follows from this premise.
-                _ => return false,
+                // Nothing new follows from this premise. As two negations make no difference
+                // here, that can happen in a right step: what `not_not` gives is always true.
+                _ => {}
             }
         }
         false
