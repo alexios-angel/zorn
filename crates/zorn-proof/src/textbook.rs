@@ -38,6 +38,11 @@ pub struct Textbook {
     /// For each term, the step that says that it's equal to its simplest form, unless it
     /// has that form already.
     pub(crate) rewritten: FxHashMap<Term, Option<StepId>>,
+    /// The step that says that a formula is true, for all that is known without search.
+    pub(crate) facts: FxHashMap<Term, StepId>,
+    /// What each term becomes with the definitions of the simplifier, and the step that
+    /// says that both are equal, if there is a difference.
+    pub(crate) replaced: FxHashMap<Term, (Term, Option<StepId>)>,
     new_leaves: Vec<Term>,
 }
 
@@ -116,7 +121,7 @@ impl Textbook {
     }
 
     /// Give the clause of a step to the SAT solver. Its formulas have literals already.
-    fn add_clause(&mut self, terms: &Terms, sat: &mut Solver, step: StepId) {
+    pub(crate) fn add_clause(&mut self, terms: &Terms, sat: &mut Solver, step: StepId) {
         let clause = &self.proof.steps()[step as usize].clause;
         let lits: Vec<Lit> = clause
             .iter()

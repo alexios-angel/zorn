@@ -41,7 +41,13 @@ impl Textbook {
     }
 
     /// One step of the rewriter.
-    fn rewriting(&mut self, terms: &mut Terms, term: Term, reason: Reason, next: Term) -> StepId {
+    pub(crate) fn rewriting(
+        &mut self,
+        terms: &mut Terms,
+        term: Term,
+        reason: Reason,
+        next: Term,
+    ) -> StepId {
         let (mut premises, mut args) = (Vec::new(), Vec::new());
         let rule = match reason {
             Reason::Arguments => {

@@ -19,6 +19,7 @@
 
 mod circuits;
 mod equality;
+mod facts;
 mod gates;
 mod proof;
 mod rewriting;
