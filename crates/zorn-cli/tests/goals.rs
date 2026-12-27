@@ -1,7 +1,6 @@
 //! Scripts with goals. The expected replies are those of Z3 5.3.3, unless a comment says why not.
 
-use std::io::Write;
-use std::process::{Command, Stdio};
+mod program;
 
 const DECLARATIONS: &str = "
     (declare-const x Int) (declare-const y Int) (declare-const r Real)
@@ -12,16 +11,7 @@ const DECLARATIONS: &str = "
 
 /// What the program prints for a script about the unknowns above, on one line.
 fn ask(script: &str) -> String {
-    let mut program = Command::new(env!("CARGO_BIN_EXE_zorn"))
-        .args(["-in", "-T:20"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let input = [DECLARATIONS, script].concat();
-    program.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-    let output = program.wait_with_output().unwrap();
-    let text = String::from_utf8(output.stdout).unwrap();
+    let (text, _) = program::run(&["-in", "-T:20"], &[DECLARATIONS, script].concat());
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

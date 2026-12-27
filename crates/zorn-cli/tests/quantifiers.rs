@@ -1,20 +1,12 @@
 //! Questions with quantifiers whose answers are known.
 
-use std::io::Write;
-use std::process::{Command, Stdio};
+mod program;
 
 use zorn_check::replay::check_replies;
 
 /// The replies to a script.
 fn run(script: &str) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_zorn"))
-        .args(["-in", "-T:20"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
-    String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+    program::run(&["-in", "-T:20"], script).0
 }
 
 /// Ask a question after each part of a script, and check the models too.

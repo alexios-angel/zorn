@@ -1,25 +1,12 @@
 //! Runs the program as a person would.
 
+mod program;
+
 use std::fs;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::thread;
 
-const PROGRAM: &str = env!("CARGO_BIN_EXE_zorn");
-
-/// What the program prints for this input, and its exit code.
-fn run(args: &[&str], input: &str) -> (String, i32) {
-    let mut program = Command::new(PROGRAM)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    program.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-    let output = program.wait_with_output().unwrap();
-    (String::from_utf8(output.stdout).unwrap(), output.status.code().unwrap())
-}
+use program::run;
 
 /// Two large primes, multiplied. To find them takes very long.
 const HARD: &str = "
