@@ -89,6 +89,9 @@ impl Textbook {
     fn simplified(&mut self, cx: &mut Context<'_>, step: StepId) -> StepId {
         let mut premises = vec![step];
         let mut clause = self.proof.steps()[step as usize].clause.clone();
+        // A lemma can name a condition twice, and one reason for it is enough.
+        clause.sort_unstable();
+        clause.dedup();
         for formula in &mut clause {
             let simple = cx.rewriter.rewrite(cx.terms, *formula);
             // Two negations make no difference for a literal.
