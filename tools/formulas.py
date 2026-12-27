@@ -296,6 +296,8 @@ THEORIES = {
     "fp": Theory(float_sorts, floats),
     # Its functions are declared while the script is written.
     "uf": Theory(declared_sorts, lambda _rng, _sorts: iter(())),
+    # Any sort can be that of a variable. See Writer.quantified.
+    "quant": Theory(lambda _rng, _sorts: [], lambda _rng, _sorts: iter(())),
     # This comes last, because its places and elements have the other sorts.
     "arrays": Theory(array_sorts, arrays),
 }
@@ -326,6 +328,7 @@ class Writer:
         rng = self.rng
         names = [name for name in theories if rng.random() < 0.8]
         self.has_functions = "uf" in names
+        self.has_quantifiers = "quant" in names
         self.has_names = rng.random() < 0.5
         self.depth = rng.randint(1, 5)
         self.num_names = 0
@@ -352,6 +355,8 @@ class Writer:
         """Write a term. It is remembered, so that later terms can contain it."""
         if depth > 1 and self.rng.random() < 0.05:
             return self.let(sort, depth)
+        if sort == BOOL and self.has_quantifiers and depth > 0 and self.rng.random() < 0.2:
+            return self.quantified(depth)
         if depth == 0 or self.rng.random() < 0.15:
             return self.leaf(sort)
         fitting = [scope.inner[sort] for scope in self.scopes if scope.inner[sort]]
@@ -378,6 +383,15 @@ class Writer:
         values = [f"({name.head} {self.term(name.result, depth - 1)})" for name in bound]
         body = self.inside(bound, sort, depth - 1)
         return f"(let ({' '.join(values)}) {body})"
+
+    def quantified(self, depth: int) -> str:
+        """Write a formula about all values, or about one that exists."""
+        sorts = self.rng.choices(self.sorts, k=self.rng.choice([1, 1, 2]))
+        bound = [Operation(self.name("q"), (), sort) for sort in sorts]
+        # More copies of a name make it more likely, or most formulas wouldn't contain it.
+        body = self.inside(bound * 4, BOOL, max(depth - 1, 1))
+        listed = " ".join(f"({name.head} {name.result})" for name in bound)
+        return f"({self.rng.choice(['forall', 'exists'])} ({listed}) {body})"
 
     def inside(self, names: list[Operation], sort: str, depth: int) -> str:
         """Write a term that can use some more names."""
