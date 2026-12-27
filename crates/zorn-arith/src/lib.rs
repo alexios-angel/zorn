@@ -6,6 +6,7 @@
 //! Solver for DPLL(T)", CAV 2006.
 
 mod bounds;
+mod imply;
 mod patch;
 mod point;
 mod simplex;

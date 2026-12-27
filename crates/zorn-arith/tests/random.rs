@@ -219,7 +219,7 @@ fn search(random: &mut Random) -> (usize, usize) {
 
 #[test]
 fn searches_agree_with_elimination() {
-    let counts = (1..400).map(|seed| search(&mut Random(seed * 0x9e37_79b9)));
+    let counts = (1..1000).map(|seed| search(&mut Random(seed * 0x9e37_79b9)));
     let (conflicts, models) = counts.fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
     assert!(conflicts > 1000 && models > 1000, "{conflicts} {models}");
 }
@@ -319,4 +319,34 @@ fn a_real_number_helps_a_whole_one() {
     let step = numbers.step();
     let [n, m, x, sum] = [n, m, x, sum].map(|unknown| numbers.value(unknown, &step));
     assert!(n.is_integer() && m.is_integer() && sum.is_positive(), "{n} {m} {x} {sum}");
+}
+
+/// Whether `3x + y <= sum` and `x >= least` imply `y <= most`.
+fn row_implies(is_whole: bool, sum: Rational, least: Rational, most: Rational) -> bool {
+    let mut numbers = Numbers::default();
+    let (x, y) = (numbers.add(false), numbers.add(is_whole));
+    let both = numbers.sum(vec![(x, 3.into()), (y, 1.into())]);
+    let lits = [0, 1, 2].map(|index| Var::new(index).positive());
+    numbers.bind(lits[0], both, &Limit { number: sum, is_strict: false });
+    numbers.bind(lits[1], x, &Limit { number: least, is_strict: true });
+    numbers.bind(lits[2], y, &Limit { number: most, is_strict: false });
+    numbers.assign(lits[0], 1);
+    numbers.assign(!lits[1], 1);
+    let mut implied = Vec::new();
+    assert_eq!(numbers.propagate(&mut implied, &mut Budget::unlimited()), Ok(()));
+    if implied.contains(&lits[2]) {
+        assert_eq!(numbers.explain(lits[2]), [lits[2], !lits[0], lits[1]]);
+        return true;
+    }
+    false
+}
+
+#[test]
+fn a_row_decides_comparisons() {
+    let half = |number: i64| &Rational::from(number) / &Rational::from(2);
+    assert!(row_implies(false, 7.into(), 2.into(), 1.into()));
+    assert!(!row_implies(false, 7.into(), 2.into(), 0.into()));
+    // At most 1/2 is at most 0 for a whole number, and only for that.
+    assert!(row_implies(true, half(13), 2.into(), 0.into()));
+    assert!(!row_implies(false, half(13), 2.into(), 0.into()));
 }

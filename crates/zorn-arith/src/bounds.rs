@@ -54,33 +54,21 @@ pub(crate) struct Entry {
     /// The row that tells the number of this one, if it isn't one that others depend on.
     pub(crate) row: Option<Place>,
     pub(crate) point: Point,
-    bounds: [Option<Bound>; 2],
+    pub(crate) bounds: [Option<Bound>; 2],
     pub(crate) is_whole: bool,
     /// The comparisons of this number.
-    atoms: Vec<Atom>,
+    pub(crate) atoms: Vec<Atom>,
     /// Whether this waits in [`Numbers::open`].
     pub(crate) is_open: bool,
     /// Whether this waits in [`Numbers::changed`].
-    is_changed: bool,
+    pub(crate) is_changed: bool,
 }
 
 /// A literal that is true if a number is at most `upper`, and false if it is at least `lower`.
-#[derive(Clone)]
-struct Atom {
-    lit: Lit,
-    upper: Point,
-    lower: Point,
-}
-
-impl Atom {
-    /// The literal that has to be true with these bounds, and the one that is the reason.
-    fn decided_by(&self, [lower, upper]: &[Option<Bound>; 2]) -> Option<(Lit, Lit)> {
-        match (upper, lower) {
-            (Some(bound), _) if bound.point <= self.upper => Some((self.lit, bound.reason)),
-            (_, Some(bound)) if bound.point >= self.lower => Some((!self.lit, bound.reason)),
-            _ => None,
-        }
-    }
+pub(crate) struct Atom {
+    pub(crate) lit: Lit,
+    pub(crate) upper: Point,
+    pub(crate) lower: Point,
 }
 
 /// What has to be undone when a decision is taken back.
@@ -88,16 +76,18 @@ enum Undo {
     Bound(Unknown, Side, Option<Bound>),
     /// The literal of this variable had no value before.
     Value(usize),
+    /// Nothing implied the literal of this variable before.
+    Cause(usize),
 }
 
 /// What is known about the variable of a comparison.
 #[derive(Clone, Default)]
-struct Variable {
+pub(crate) struct Variable {
     /// The numbers that are compared, with the places of the comparisons.
     atoms: Vec<(Unknown, usize)>,
-    has_value: bool,
-    /// The literal that implied its value, if this theory did that.
-    cause: Option<Lit>,
+    pub(crate) has_value: bool,
+    /// The part of [`Numbers::reasons`] that implied its value, if this theory did that.
+    pub(crate) cause: Option<(usize, usize)>,
 }
 
 /// Unknown numbers, sums of them, and bounds for both.
@@ -111,16 +101,21 @@ pub struct Numbers {
     sums: FxHashMap<Vec<(Unknown, Rational)>, Unknown>,
     /// What each sum is made of.
     pub(crate) definitions: FxHashMap<Unknown, Vec<(Unknown, Rational)>>,
-    variables: Vec<Variable>,
+    pub(crate) variables: Vec<Variable>,
+    /// Literals that implied others.
+    pub(crate) reasons: Vec<Lit>,
     /// Unknowns that may be outside of their bounds. The lowest one comes first.
     pub(crate) open: BinaryHeap<Reverse<Unknown>>,
     /// Unknowns with new bounds, which can decide comparisons.
-    changed: Vec<Unknown>,
+    pub(crate) changed: Vec<Unknown>,
+    /// Rows with such unknowns, and for each row whether it is one of them.
+    pub(crate) changed_rows: Vec<Place>,
+    pub(crate) is_row_changed: Vec<bool>,
     /// Literals that became true and weren't looked at yet.
     pending: Vec<Lit>,
     undo: Vec<Undo>,
-    /// Where each decision level starts in `undo`.
-    levels: Vec<usize>,
+    /// Where each decision level starts in `undo` and in `reasons`.
+    levels: Vec<(usize, usize)>,
 }
 
 impl Numbers {
@@ -165,6 +160,7 @@ impl Numbers {
         let sum = self.add(parts.iter().all(is_whole));
         let row = self.table.add_row();
         self.owners.push(sum);
+        self.is_row_changed.push(false);
         self.entry_mut(sum).row = Some(row);
         self.table.push(row, sum.0, Rational::from(-1));
         let mut point = Point::ZERO;
@@ -236,7 +232,8 @@ impl Numbers {
 
     /// Use the literals that became true since the last time.
     fn take_pending(&mut self) -> Result<(), Halt> {
-        for lit in std::mem::take(&mut self.pending) {
+        for index in 0..self.pending.len() {
+            let lit = self.pending[index];
             for place in 0..self.variables[lit.var().index()].atoms.len() {
                 let (unknown, atom) = self.variables[lit.var().index()].atoms[place];
                 let atom = &self.entry(unknown).atoms[atom];
@@ -247,6 +244,7 @@ impl Numbers {
                 self.tighten(unknown, side, Bound { point, reason: lit })?;
             }
         }
+        self.pending.clear();
         Ok(())
     }
 
@@ -272,20 +270,11 @@ impl Numbers {
         Ok(())
     }
 
-    /// Say which comparisons of a number are decided by its bounds.
-    fn decide_atoms(&mut self, unknown: Unknown, implied: &mut Vec<Lit>) {
-        self.entry_mut(unknown).is_changed = false;
-        let entry = &self.entries[unknown.0 as usize];
-        for atom in &entry.atoms {
-            let variable = &mut self.variables[atom.lit.var().index()];
-            // It may have been implied for another number already.
-            if variable.has_value || variable.cause.is_some() {
-                continue;
-            }
-            let Some((lit, reason)) = atom.decided_by(&entry.bounds) else { continue };
-            variable.cause = Some(reason);
-            implied.push(lit);
-        }
+    /// Remember why a literal is implied.
+    pub(crate) fn imply(&mut self, lit: Lit, cause: (usize, usize)) {
+        let var = lit.var().index();
+        self.variables[var].cause = Some(cause);
+        self.note_undo(Undo::Cause(var));
     }
 
     /// How large the tiny step can be without breaking any bound.
@@ -313,7 +302,7 @@ impl Numbers {
 impl Theory for Numbers {
     fn assign(&mut self, lit: Lit, level: u32) {
         while self.levels.len() < level as usize {
-            self.levels.push(self.undo.len());
+            self.levels.push((self.undo.len(), self.reasons.len()));
         }
         let var = lit.var().index();
         let Some(variable) = self.variables.get_mut(var) else { return };
@@ -328,17 +317,16 @@ impl Theory for Numbers {
     }
 
     fn backtrack(&mut self, level: u32) {
-        let Some(&start) = self.levels.get(level as usize) else { return };
+        let Some(&(start, num_reasons)) = self.levels.get(level as usize) else { return };
         self.levels.truncate(level as usize);
+        self.reasons.truncate(num_reasons);
         for undo in self.undo.drain(start..).rev() {
             match undo {
                 Undo::Bound(unknown, side, old) => {
                     self.entries[unknown.0 as usize].bounds[side as usize] = old;
                 }
-                Undo::Value(var) => {
-                    self.variables[var].has_value = false;
-                    self.variables[var].cause = None;
-                }
+                Undo::Value(var) => self.variables[var].has_value = false,
+                Undo::Cause(var) => self.variables[var].cause = None,
             }
         }
         self.pending.clear();
@@ -347,14 +335,14 @@ impl Theory for Numbers {
     fn propagate(&mut self, implied: &mut Vec<Lit>, budget: &mut Budget) -> Result<(), Halt> {
         self.take_pending()?;
         self.repair(budget)?;
-        for unknown in std::mem::take(&mut self.changed) {
-            self.decide_atoms(unknown, implied);
-        }
+        self.decide(implied);
         Ok(())
     }
 
     fn explain(&mut self, lit: Lit) -> Vec<Lit> {
-        let cause = self.variables[lit.var().index()].cause.expect("a bound implied it");
-        vec![lit, !cause]
+        let cause = self.variables[lit.var().index()].cause;
+        let (start, end) = cause.expect("bounds implied it");
+        let reasons = self.reasons[start..end].iter().map(|&reason| !reason);
+        [lit].into_iter().chain(reasons).collect()
     }
 }

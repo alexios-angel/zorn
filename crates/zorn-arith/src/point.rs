@@ -4,6 +4,8 @@ use std::cmp::Ordering;
 
 use zorn_term::Rational;
 
+use crate::bounds::Side;
+
 /// `number + step * e`, where `e` is positive and smaller than all that matters. So `x < 5`
 /// becomes `x <= 5 - e`, and strict bounds need no rules of their own.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -25,6 +27,21 @@ impl Point {
 
     pub(crate) fn times(&self, factor: &Rational) -> Point {
         Point { number: &self.number * factor, step: self.step_times(factor) }
+    }
+
+    pub(crate) fn divided_by(&self, factor: &Rational) -> Point {
+        self.times(&(&Rational::ONE / factor))
+    }
+
+    /// The last whole number within this bound.
+    pub(crate) fn rounded(&self, side: Side) -> Point {
+        let number = match side {
+            Side::Lower if self.step.is_positive() => &self.number.floor() + &Rational::ONE,
+            Side::Lower => self.number.ceil(),
+            Side::Upper if self.step.is_negative() => &self.number.ceil() - &Rational::ONE,
+            Side::Upper => self.number.floor(),
+        };
+        Point::new(number, 0)
     }
 
     /// Add a multiple of another point.
