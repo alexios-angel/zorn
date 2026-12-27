@@ -63,7 +63,7 @@ solve(x + y == 2, x > 0, y > 0)  # [x = 1, y = 1]
 
 Here `<`, `/` and `%` read numbers with a sign, as they do in Z3. Names and printed terms are Z3's
 as well. The values in a model, its order and the form of a simplified term can be different. What
-Zorn can't do yet, such as integers, quantifiers and tactics, isn't there or raises a `Z3Exception`.
+Zorn can't do yet, such as powers, quantifiers and tactics, isn't there or raises a `Z3Exception`.
 
 ## What it can do
 

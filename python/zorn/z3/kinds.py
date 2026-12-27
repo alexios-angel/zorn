@@ -11,6 +11,21 @@ Z3_OP_IFF = 263
 Z3_OP_XOR = 264
 Z3_OP_NOT = 265
 Z3_OP_IMPLIES = 266
+Z3_OP_ANUM = 512
+Z3_OP_LE = 514
+Z3_OP_GE = 515
+Z3_OP_LT = 516
+Z3_OP_GT = 517
+Z3_OP_ADD = 518
+Z3_OP_SUB = 519
+Z3_OP_UMINUS = 520
+Z3_OP_MUL = 521
+Z3_OP_DIV = 522
+Z3_OP_IDIV = 523
+Z3_OP_MOD = 525
+Z3_OP_TO_REAL = 526
+Z3_OP_TO_INT = 527
+Z3_OP_IS_INT = 528
 Z3_OP_STORE = 768
 Z3_OP_SELECT = 769
 Z3_OP_CONST_ARRAY = 770
@@ -54,6 +69,8 @@ Z3_OP_UNINTERPRETED = 49167
 
 Z3_UNINTERPRETED_SORT = 0
 Z3_BOOL_SORT = 1
+Z3_INT_SORT = 2
+Z3_REAL_SORT = 3
 Z3_BV_SORT = 4
 Z3_ARRAY_SORT = 5
 
@@ -68,6 +85,19 @@ KINDS = {
     "xor": Z3_OP_XOR,
     "not": Z3_OP_NOT,
     "=>": Z3_OP_IMPLIES,
+    "<=": Z3_OP_LE,
+    ">=": Z3_OP_GE,
+    "<": Z3_OP_LT,
+    ">": Z3_OP_GT,
+    "+": Z3_OP_ADD,
+    "-": Z3_OP_SUB,
+    "*": Z3_OP_MUL,
+    "/": Z3_OP_DIV,
+    "div": Z3_OP_IDIV,
+    "mod": Z3_OP_MOD,
+    "to_real": Z3_OP_TO_REAL,
+    "to_int": Z3_OP_TO_INT,
+    "is_int": Z3_OP_IS_INT,
     "store": Z3_OP_STORE,
     "select": Z3_OP_SELECT,
     "const": Z3_OP_CONST_ARRAY,

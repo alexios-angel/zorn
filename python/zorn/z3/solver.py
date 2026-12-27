@@ -8,7 +8,7 @@ from typing import Any
 
 import zorn
 from zorn.z3.build import Bool, Const, Implies, K, Not, Or, Update, is_const, simplify
-from zorn.z3.show import Layout, Shown, TermPrinter, brackets, options, row, shorten, text
+from zorn.z3.show import Layout, Shown, TermPrinter, brackets, options, render, row, shorten, text
 from zorn.z3.terms import (
     ArraySortRef,
     BoolSortRef,
@@ -544,6 +544,24 @@ def prove(claim: Any, show: bool = False, **keywords: Any) -> None:
     else:
         print("counterexample")
         print(solver.model())
+
+
+def _laid_out(value: Any) -> Layout:
+    if isinstance(value, (list, tuple)):
+        return brackets(shorten(map(_laid_out, value)))
+    return value.layout() if isinstance(value, Shown) else text(str(value))
+
+
+def pp(a: Any) -> None:
+    """Print a term, or lists of terms, in lines that are short enough."""
+    print(render(_laid_out(a)))
+
+
+def print_matrix(m: Any) -> None:
+    """Print a list of lists."""
+    if not isinstance(m, (list, tuple)):
+        refuse(f"a list of rows is expected here, not {m!r}")
+    pp(m)
 
 
 def set_option(*args: Any, **kws: Any) -> None:

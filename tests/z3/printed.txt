@@ -645,3 +645,103 @@ Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(And(x == 10000, y == 10000, z == 100
                                             y == 10000,
                                             z == 10000)))))))))))) ==
     Not(p)
+i + j, i - j, i * j, i / j, i % j, -i
+    (i + j, i - j, i*j, i/j, i%j, -i)
+i + 1, 1 + i, 2 * i, i * 2, 10 - i, 7 / i, 7 % i, i / 2
+    (i + 1, 1 + i, 2*i, i*2, 10 - i, 7/i, 7%i, i/2)
+i + -3, i - (-3), i * -3, IntVal(-3) + i, -3 * i
+    (i + -3, i - -3, i*-3, -3 + i, -3*i)
+i < j, i <= 3, i > j + 1, i >= 0, 3 < i, 0 >= i, 1 <= i
+    (i < j, i <= 3, i > j + 1, i >= 0, i > 3, i <= 0, i >= 1)
+i + j + k, i + (j + k), i - j - k, i - (j - k), i - (j + k), i + (j - k), (i - j) + k
+    (i + j + k, i + j + k, i - j - k, i - (j - k), i - (j + k), i + j - k, i - j + k)
+i * j * k, i * (j * k), i * (j + k), (i + j) * k, i / (j * k), i * (j / k), i / j / k
+    (i*j*k, i*j*k, i*(j + k), (i + j)*k, i/(j*k), i*(j/k), (i/j)/k)
+-(i + j), -i + j, i - -j, -(-i), -(i * j), (-i) * j, i * -j
+    (-(i + j), -i + j, i - -j, --i, -(i*j), -i*j, i*-j)
+i == j, i != j, i == 1, i == 2 * j + 1, Distinct(i, j, k), i == True, i == p
+    (i == j, i != j, i == 1, i == 2*j + 1, Distinct(i, j, k), i == 1, i == If(p, 1, 0))
+c + d, c / d, c / 3, c / 3 + 1, 3 / c, c * 0.5, c + 1.5, c == 0.1, -c
+    (c + d, c/d, c/3, c/3 + 1, 3/c, c*1/2, c + 3/2, c == 1/10, -c)
+c < d, c <= 1, c >= 1.25, c > d / 2
+    (c < d, c <= 1, c >= 5/4, c > d/2)
+RealVal(1.5), RealVal("1/3"), RealVal(2), RealVal("0.25"), RealVal(-0.75), RealVal(1), RealVal("6/4")
+    (3/2, 1/3, 2, 1/4, -3/4, 1, 3/2)
+Q(1, 3), Q(6, 4), RatVal(3, 5), Q(4, 2), Q(-1, 3)
+    (1/3, 3/2, 3/5, 2, -1/3)
+c + Q(1, 3), Q(1, 3) * c, c * Q(-1, 3), -RealVal(3), RealVal(3) / 5
+    (c + 1/3, 1/3*c, c*-1/3, -3, 3/5)
+IntVal(5), IntVal("12"), IntVal(-3), IntVal(True), IntVal(2.9), -IntVal(3)
+    (5, 12, -3, 1, 2, -3)
+i + c, c + i, i < c, c == i, i + 1.5, 0.5 + i, c * i, i + 1 + (c + j)
+    (ToReal(i) + c, c + ToReal(i), ToReal(i) < c, c == ToReal(i), ToReal(i) + 3/2, 1/2 + ToReal(i), c*ToReal(i), ToReal(i + 1) + c + ToReal(j))
+ToReal(i), ToReal(i) + c, ToInt(c), ToInt(c) + i, IsInt(c), IsInt(c + 0.5), ToReal(p)
+    (ToReal(i), ToReal(i) + c, ToInt(c), ToInt(c) + i, IsInt(c), IsInt(c + 1/2), If(p, 1, 0))
+i + j * k - 3 * i == i / 2 + i % 3
+    i + j*k - 3*i == i/2 + i%3
+If(p, i, j), If(p, 1, 0), If(p, 1, c), If(p, 1.5, 2), If(i > j, i, 0), If(p, i, 1.5)
+    (If(p, i, j), If(p, 1, 0), If(p, 1, c), If(p, 3/2, ToReal(2)), If(i > j, i, 0), If(p, ToReal(i), 3/2))
+Abs(i), abs(c), Abs(i + j)
+    (If(i > 0, i, -i), If(c > 0, c, -c), If(i + j > 0, i + j, -(i + j)))
+p + q, p + 1, 1 + p, p * i, i * p, p * 3, p * 1, p * 0, p + i, i + p, p + c, p * q
+    (If(p, 1, 0) + If(q, 1, 0), If(p, 1, 0) + 1, If(p, 1, 0) + 1, If(p, i, 0), If(p, i, 0), If(p, 3, 0), If(p, 1, 0), 0, If(p, 1, 0) + i, i + If(p, 1, 0), ToReal(If(p, 1, 0)) + c, If(p, If(q, 1, 0), 0))
+Sum(i, j, k), Sum([i, j]), Sum(i, 1), Sum(1, i), Sum([1, 2, 3]), Sum(i, c), Sum(i), Sum()
+    (i + j + k, i + j, i + 1, 1 + i, 6, ToReal(i) + c, i, 0)
+Sum(p, q), Sum([p, q, r]), Sum(If(p, 1, 0), If(q, 1, 0))
+    (If(p, 1, 0) + If(q, 1, 0), If(p, 1, 0) + If(q, 1, 0) + If(r, 1, 0), If(p, 1, 0) + If(q, 1, 0))
+Product(i, j, k), Product(i, 2), Product([2, 3]), Product()
+    (i*j*k, i*2, 6, 1)
+And(i > 0, j < 10, i + 2 * j == 7), Or(c < 5, c > 10)
+    (And(i > 0, j < 10, i + 2*j == 7), Or(c < 5, c > 10))
+h(i), h(1), h(i + 1) == h(j), h(h(i)), w(i, c), w(1, 2), w(i, j)
+    (h(i), h(1), h(i + 1) == h(j), h(h(i)), w(i, c), w(1, 2), w(i, ToReal(j)))
+n[i], n[0], n[i] + n[j], Store(n, i, j), Store(n, 0, 1)[i], K(IntSort(), 1), K(IntSort(), 1.5), K(RealSort(), c)
+    (n[i], n[0], n[i] + n[j], Store(n, i, j), Store(n, 0, 1)[i], K(Int, 1), K(Int, 3/2), K(Real, c))
+IntSort(), RealSort(), IntSort().name(), ArraySort(IntSort(), RealSort()), n.sort(), i.sort(), (i > 1).sort(), (i + c).sort()
+    (Int, Real, 'Int', Array(Int, Real), Array(Int, Int), Int, Bool, Real)
+IntSort().kind(), RealSort().kind(), i.is_int(), c.is_int(), c.is_real(), IntSort().is_int(), RealSort().is_real(), IntSort().is_bool()
+    (2, 3, True, False, True, True, True, False)
+IntSort().subsort(RealSort()), RealSort().subsort(IntSort()), IntSort().subsort(IntSort()), BoolSort().subsort(IntSort()), IntSort() == RealSort()
+    (True, False, False, True, False)
+IntSort().cast(10), RealSort().cast(10), RealSort().cast(i), IntSort().cast(p), RealSort().cast(p), RealSort().cast("1/2")
+    (10, 10, ToReal(i), If(p, 1, 0), If(p, 1, 0), 1/2)
+[t.decl().kind() for t in (i + j, i - j, -i, i * j, i / j, i % j, c / d, IntVal(3), IntVal(-3), RealVal(0.5), ToReal(i), ToInt(c), IsInt(c))]
+    [518, 519, 520, 521, 523, 525, 522, 512, 512, 512, 526, 527, 528]
+[t.decl().kind() for t in (i < j, i <= j, i > j, i >= j)], (i - j).decl(), (-i).decl(), (i / j).decl(), (c / d).decl(), (i % j).decl()
+    ([516, 514, 517, 515], -, -, /, /, %)
+(i + j).decl().name(), (i - j).decl().name(), (-i).decl().name(), (i * j).decl().name(), (i / j).decl().name(), (c / d).decl().name(), (i % j).decl().name(), ToReal(i).decl().name(), ToInt(c).decl().name(), IsInt(c).decl().name()
+    ('+', '-', '-', '*', 'div', '/', 'mod', 'to_real', 'to_int', 'is_int')
+(i + 1).num_args(), (i + 1).arg(1), (i + j).children(), (i + 1).arg(1).decl().arity()
+    (2, 1, [i, j], 0)
+is_int(i), is_int(c), is_real(c), is_real(i), is_arith(i), is_arith(p), is_int_value(IntVal(1)), is_int_value(i), is_rational_value(RealVal(1)), is_rational_value(IntVal(1)), is_int(1)
+    (True, False, True, False, True, False, True, False, True, False, False)
+is_add(i + j), is_sub(i - j), is_mul(i * j), is_idiv(i / j), is_div(c / d), is_div(i / j), is_mod(i % j), is_sub(-i), is_arith_sort(IntSort()), is_arith_sort(BoolSort())
+    (True, True, True, True, True, False, True, False, True, False)
+is_le(i <= j), is_lt(i < j), is_ge(i >= j), is_gt(i > j), is_le(i < j), is_to_real(ToReal(i)), is_to_int(ToInt(c)), is_is_int(IsInt(c))
+    (True, True, True, True, False, True, True, True)
+IntVal(10).as_long(), IntVal(-10).as_string(), IntVal(10).as_binary_string(), IntVal(10).py_value(), type(IntVal(10).as_long())
+    (10, '-10', '1010', 10, <class 'int'>)
+Q(6, 4).numerator(), Q(6, 4).denominator(), Q(6, 4).numerator_as_long(), Q(6, 4).denominator_as_long(), Q(6, 4).as_fraction(), Q(6, 4).as_string(), Q(6, 4).py_value()
+    (3, 2, 3, 2, Fraction(3, 2), '3/2', 1.5)
+RealVal("1/3").as_decimal(3), RealVal("1/5").as_decimal(3), RealVal("-1/3").as_decimal(5), RealVal(2).as_decimal(5), RealVal("1/8").as_decimal(2), RealVal("1/1000").as_decimal(2), RealVal(12.5).as_decimal(10)
+    ('0.333?', '0.2', '-0.33333?', '2', '0.12?', '0.00?', '12.5')
+RealVal(3).is_int_value(), RealVal(3).as_long(), RealVal(0.5).is_int_value(), RealVal(3).is_int(), RealVal(3).sort()
+    (True, 3, False, False, Real)
+Int("a").eq(Int("a")), eq(Int("a"), Real("a")), eq(i + j, i + j), eq(i + j, j + i)
+    (True, False, True, False)
+IntVector("v", 3), RealVector("v", 2), Ints("a b"), Reals("a b"), Sum(IntVector("v", 4))
+    ([v__0, v__1, v__2], [v__0, v__1], [a, b], [a, b], v__0 + v__1 + v__2 + v__3)
+substitute(i + j * k, (i, k), (k, IntVal(3)))
+    k + j*3
+i > j if False else (i + 100000 + j + 100000 + k + 100000 + i + 100000 + j + 100000 >= k * 100000 - 100000)
+    i +
+    100000 +
+    j +
+    100000 +
+    k +
+    100000 +
+    i +
+    100000 +
+    j +
+    100000 >=
+    k*100000 - 100000

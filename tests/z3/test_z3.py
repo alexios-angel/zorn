@@ -1,8 +1,8 @@
 """The module that stands in for Z3's: what it prints, how it answers, and Z3's own examples."""
 
-import contextlib
-import io
 import itertools
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -55,10 +55,24 @@ def run_example(name):
 
 @pytest.mark.parametrize("name", sorted(path.stem for path in (HERE / "guide").glob("*.out")))
 def test_example_of_the_guide(name):
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        run_example(name)
-    assert out.getvalue() == (HERE / "guide" / f"{name}.out").read_text()
+    """Each runs alone, because a model lists constants in the order of their first use."""
+    code = (
+        (HERE / "guide" / f"{name}.example")
+        .read_text()
+        .replace("from z3 import", "from zorn.z3 import")
+    )
+    code = "from zorn.z3 import *\n" + code
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert done.stderr == ""
+    assert done.stdout == (HERE / "guide" / f"{name}.out").read_text()
+
+
+def test_examples_of_the_guide_that_print_statistics_and_hashes(capsys):
+    """Those numbers may change with each version, so only the rest is compared."""
+    run_example("01-introduction-16")
+    assert "x - y < 2)\nsat\n" in capsys.readouterr().out
+    run_example("02-advanced-03")
+    assert len(capsys.readouterr().out.split()) == 3
 
 
 def test_clauses_of_the_guide_mean_the_same():
@@ -259,7 +273,15 @@ REFUSED = {
     "an option for printing": (lambda _: z3.set_option(html_mode=True), "html_mode"),
     "an option to simplify": (lambda x: z3.simplify(x, som=True), "som"),
     "an array with two indices": (lambda _: z3.Array("m", BYTE, BYTE, BYTE), "one index"),
-    "no term at all": (lambda _: z3.Distinct(1, 2), "term"),
+    "no term at all": (lambda _: z3.Distinct("a", 2), "term"),
+    "a bit-vector in a sum of integers": (lambda x: x + z3.Int("i"), "sort"),
+    "a real number as an integer": (lambda _: z3.IntSort().cast(z3.Real("c")), "sort"),
+    "a rest of real numbers": (lambda _: z3.Real("c") % 2, "mod"),
+    "a power": (lambda _: z3.Int("i") ** 2, "powers"),
+    "digits that aren't any": (lambda _: z3.IntVal("one"), "one"),
+    "a fraction without a value": (lambda _: z3.RealVal("1/0"), "1, 0"),
+    "a fraction as an integer": (lambda _: z3.RealVal(0.5).as_long(), "1/2"),
+    "a list that isn't one": (lambda _: z3.print_matrix(1), "rows"),
     "an argument of another sort": (lambda x: z3.Function("f", WORD, BYTE)(x), "sort"),
     "too few arguments": (lambda x: z3.Function("f", BYTE, BYTE, BYTE)(x), "2 arguments"),
     "too many levels": (lambda _: z3.Solver().pop(), "level"),
@@ -271,6 +293,39 @@ def test_refused(case):
     work, message = REFUSED[case]
     with pytest.raises(z3.Z3Exception, match=message):
         work(z3.BitVec("x", 8))
+
+
+def test_values_of_numbers():
+    i, c, p = z3.Int("i"), z3.Real("c"), z3.Bool("p")
+    solver = z3.Solver()
+    solver.add(3 * c == 1, i > c, i < 2, p + 1 == 2 * i)
+    assert solver.check() == z3.sat
+    model = solver.model()
+    assert (model[i].as_long(), str(model[c]), str(model[p])) == (1, "1/3", "True")
+    assert str(model.eval(i + c)) == "4/3"
+    solver.add(z3.Not(p))
+    assert solver.check() == z3.unsat
+
+
+def test_division_rounds_as_in_smt_lib():
+    i = z3.Int("i")
+    for number, by in itertools.product(range(-7, 8), (-3, -1, 1, 3)):
+        quotient, rest = (
+            z3.simplify(z3.substitute(t, (i, z3.IntVal(number)))).as_long()
+            for t in (i / by, i % by)
+        )
+        assert quotient * by + rest == number
+        assert 0 <= rest < abs(by)
+
+
+def test_decimals():
+    z3.set_option(rational_to_decimal=True, precision=3)
+    try:
+        assert (
+            str([z3.Q(1, 3), z3.Q(-1, 8), z3.Q(1, 16), z3.Q(4, 2)]) == "[0.333?, -0.125, 0.062?, 2]"
+        )
+    finally:
+        z3.set_option(rational_to_decimal=False, precision=10)
 
 
 def test_option_for_printing():

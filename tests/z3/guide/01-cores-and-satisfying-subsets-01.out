@@ -1,0 +1,6 @@
+MUS [x > 2, x < 0]
+MSS [x < 1, x < 0, Or(x + y > 0, y < 0), Or(y >= 0, x >= 0), Or(y < 0, x < 0), Or(y > 0, x < 0)]
+MUS [x > 2, Or(y < 0, x < 0), Or(y > 0, x < 0)]
+MUS [x > 2, x < 1]
+MSS [x > 2, Or(x + y > 0, y < 0), Or(y >= 0, x >= 0), Or(y > 0, x < 0)]
+MSS [x > 2, Or(x + y > 0, y < 0), Or(y >= 0, x >= 0), Or(y < 0, x < 0)]

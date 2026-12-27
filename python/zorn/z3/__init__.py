@@ -1,8 +1,8 @@
 """Z3's Python module on top of Zorn: `from zorn.z3 import *` instead of `from z3 import *`.
 
-It has formulas, bit-vectors, arrays and functions. Names and behaviour are Z3's, but not the
-order of a model or the form of a simplified term. What isn't supported raises a `Z3Exception`
-or isn't there.
+It has formulas, integers, real numbers, bit-vectors, arrays and functions. Names and behaviour
+are Z3's, but not the order of a model or the form of a simplified term. What isn't supported
+raises a `Z3Exception` or isn't there.
 """
 
 from zorn.z3 import build, kinds, solver, terms

@@ -15,6 +15,11 @@ u, v = Consts("u v", A)
 f = Function("f", A, A)
 g = Function("g", BitVecSort(16), BoolSort(), BitVecSort(16))
 m = Array("m", BitVecSort(16), BitVecSort(8))
+i, j, k = Ints("i j k")
+c, d = Reals("c d")
+h = Function("h", IntSort(), IntSort())
+w = Function("w", IntSort(), RealSort(), BoolSort())
+n = Array("n", IntSort(), IntSort())
 """
 
 if __name__ == "__main__":

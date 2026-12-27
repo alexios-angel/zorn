@@ -10,6 +10,8 @@ from typing import Any
 import zorn
 from zorn.z3 import kinds
 from zorn.z3.terms import (
+    ArithRef,
+    ArithSortRef,
     ArrayRef,
     ArraySortRef,
     AstRef,
@@ -20,6 +22,8 @@ from zorn.z3.terms import (
     BoolSortRef,
     ExprRef,
     FuncDeclRef,
+    IntNumRef,
+    RatNumRef,
     SortRef,
     apply,
     coerce,
@@ -47,6 +51,16 @@ def _formula(value: Any) -> ExprRef:
 def BoolSort() -> BoolSortRef:
     """Return the sort of formulas."""
     return BoolSortRef(zorn.BoolSort())
+
+
+def IntSort() -> ArithSortRef:
+    """Return the sort of integers."""
+    return ArithSortRef(zorn.IntSort())
+
+
+def RealSort() -> ArithSortRef:
+    """Return the sort of real numbers."""
+    return ArithSortRef(zorn.RealSort())
 
 
 def BitVecSort(sz: int) -> BitVecSortRef:
@@ -108,6 +122,64 @@ def FreshBool(prefix: str = "b") -> Any:
 def BoolVal(val: bool) -> Any:
     """Return `True` or `False` as a formula."""
     return BoolRef(zorn.BoolVal(bool(val)))
+
+
+def Int(name: str) -> Any:
+    """Return an integer."""
+    return Const(name, IntSort())
+
+
+def Ints(names: str | list[str]) -> list[Any]:
+    """Return an integer for each name."""
+    return Consts(names, IntSort())
+
+
+def IntVector(prefix: str, sz: int) -> list[Any]:
+    """Return integers with numbered names."""
+    return [Int(f"{prefix}__{place}") for place in range(sz)]
+
+
+def FreshInt(prefix: str = "x") -> Any:
+    """Return an integer with a new name."""
+    return FreshConst(IntSort(), prefix)
+
+
+def IntVal(val: Any) -> Any:
+    """Return a known integer, from a number or its digits."""
+    return IntSort().cast(val)
+
+
+def Real(name: str) -> Any:
+    """Return a real number."""
+    return Const(name, RealSort())
+
+
+def Reals(names: str | list[str]) -> list[Any]:
+    """Return a real number for each name."""
+    return Consts(names, RealSort())
+
+
+def RealVector(prefix: str, sz: int) -> list[Any]:
+    """Return real numbers with numbered names."""
+    return [Real(f"{prefix}__{place}") for place in range(sz)]
+
+
+def FreshReal(prefix: str = "b") -> Any:
+    """Return a real number with a new name."""
+    return FreshConst(RealSort(), prefix)
+
+
+def RealVal(val: Any) -> Any:
+    """Return a known real number, from a number or from text such as "1/3" or "0.25"."""
+    return RealSort().cast(val)
+
+
+def RatVal(a: int | str, b: int | str) -> Any:
+    """Return the fraction `a/b`."""
+    return simplify(RealVal(a) / RealVal(b))
+
+
+Q = RatVal
 
 
 def _width(bv: int | BitVecSortRef) -> BitVecSortRef:
@@ -352,14 +424,45 @@ def BVSNegNoOverflow(a: Any) -> Any:
     return Not(apply("bvnego", a))
 
 
+def ToReal(a: Any) -> Any:
+    """Return an integer as a real number."""
+    return RealSort().cast(a)
+
+
+def ToInt(a: Any) -> Any:
+    """Return the largest integer that isn't greater."""
+    return apply("to_int", a)
+
+
+def IsInt(a: Any) -> Any:
+    """Return whether nothing is behind the point."""
+    return apply("is_int", a)
+
+
+def Abs(arg: Any) -> Any:
+    """Return the number without its sign."""
+    return abs(arg)
+
+
+def _all(op: str, meaning: Any, start: int, args: tuple[Any, ...]) -> Any:
+    """Join numbers in one term. Bit-vectors go two at a time and after `start`, as in Z3."""
+    args = get_args(args)
+    if not any(isinstance(arg, (ArithRef, BoolRef)) for arg in args):
+        return reduce(meaning, args, start)
+    terms = coerce(*args)
+    if is_bool(terms[0]):
+        terms = [IntSort().cast(term) for term in terms]
+    return apply(op, *terms) if len(terms) > 1 else terms[0]
+
+
 def Sum(*args: Any) -> Any:
-    """Return the sum of all, which starts with zero as it does in Z3."""
-    return reduce(add, get_args(args), 0)
+    """Return the sum of all."""
+    return _all("+", add, 0, args)
 
 
 def Product(*args: Any) -> Any:
-    """Return the product of all, which starts with one as it does in Z3."""
-    return reduce(mul, get_args(args), 1)
+    """Return the product of all."""
+    return _all("*", mul, 1, args)
 
 
 # Arrays.
@@ -437,7 +540,7 @@ def is_const(a: Any) -> bool:
 
 def is_app_of(a: Any, k: int) -> bool:
     """Return whether it is a term with this operator."""
-    return isinstance(a, ExprRef) and kinds.KINDS.get(a.op()) == k
+    return isinstance(a, ExprRef) and a.op() in kinds.KINDS and a.kind() == k
 
 
 def is_sort(s: Any) -> bool:
@@ -493,6 +596,101 @@ def is_eq(a: Any) -> bool:
 def is_distinct(a: Any) -> bool:
     """Return whether it is a `Distinct`."""
     return is_app_of(a, kinds.Z3_OP_DISTINCT)
+
+
+def is_add(a: Any) -> bool:
+    """Return whether it is a sum."""
+    return is_app_of(a, kinds.Z3_OP_ADD)
+
+
+def is_mul(a: Any) -> bool:
+    """Return whether it is a product."""
+    return is_app_of(a, kinds.Z3_OP_MUL)
+
+
+def is_sub(a: Any) -> bool:
+    """Return whether it is a difference."""
+    return is_app_of(a, kinds.Z3_OP_SUB)
+
+
+def is_div(a: Any) -> bool:
+    """Return whether it is a quotient of real numbers."""
+    return is_app_of(a, kinds.Z3_OP_DIV)
+
+
+def is_idiv(a: Any) -> bool:
+    """Return whether it is a rounded quotient of integers."""
+    return is_app_of(a, kinds.Z3_OP_IDIV)
+
+
+def is_mod(a: Any) -> bool:
+    """Return whether it is the rest of a division."""
+    return is_app_of(a, kinds.Z3_OP_MOD)
+
+
+def is_le(a: Any) -> bool:
+    """Return whether it is a `<=` of integers or real numbers."""
+    return is_app_of(a, kinds.Z3_OP_LE)
+
+
+def is_lt(a: Any) -> bool:
+    """Return whether it is a `<` of integers or real numbers."""
+    return is_app_of(a, kinds.Z3_OP_LT)
+
+
+def is_ge(a: Any) -> bool:
+    """Return whether it is a `>=` of integers or real numbers."""
+    return is_app_of(a, kinds.Z3_OP_GE)
+
+
+def is_gt(a: Any) -> bool:
+    """Return whether it is a `>` of integers or real numbers."""
+    return is_app_of(a, kinds.Z3_OP_GT)
+
+
+def is_is_int(a: Any) -> bool:
+    """Return whether it is an `IsInt`."""
+    return is_app_of(a, kinds.Z3_OP_IS_INT)
+
+
+def is_to_real(a: Any) -> bool:
+    """Return whether it is a `ToReal`."""
+    return is_app_of(a, kinds.Z3_OP_TO_REAL)
+
+
+def is_to_int(a: Any) -> bool:
+    """Return whether it is a `ToInt`."""
+    return is_app_of(a, kinds.Z3_OP_TO_INT)
+
+
+def is_arith(a: Any) -> bool:
+    """Return whether it is an integer or a real number."""
+    return isinstance(a, ArithRef)
+
+
+def is_int(a: Any) -> bool:
+    """Return whether it is an integer."""
+    return is_arith(a) and a.is_int()
+
+
+def is_real(a: Any) -> bool:
+    """Return whether it is a real number."""
+    return is_arith(a) and a.is_real()
+
+
+def is_int_value(a: Any) -> bool:
+    """Return whether it is a known integer."""
+    return isinstance(a, IntNumRef)
+
+
+def is_rational_value(a: Any) -> bool:
+    """Return whether it is a known real number."""
+    return isinstance(a, RatNumRef)
+
+
+def is_arith_sort(s: Any) -> bool:
+    """Return whether it is the sort of integers or of real numbers."""
+    return isinstance(s, ArithSortRef)
 
 
 def is_bv(a: Any) -> bool:

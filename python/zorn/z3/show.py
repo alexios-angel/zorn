@@ -23,6 +23,8 @@ options = {
     "max_visited": 10_000,
     "max_lines": 200,
     "max_width": 60,
+    "precision": 10,
+    "rational_to_decimal": False,
 }
 
 
@@ -49,16 +51,27 @@ INFIX = {
     "bvand": Infix("&", 5, joins=True),
     "bvxor": Infix("^", 6, joins=True),
     "bvor": Infix("|", 7, joins=True),
+    "*": Infix("*", 2, joins=True, is_tight=True),
+    "/": Infix("/", 2, is_tight=True),
+    "div": Infix("/", 2, is_tight=True),
+    "mod": Infix("%", 2, is_tight=True),
+    "+": Infix("+", 3, joins=True),
+    "-": Infix("-", 3),
     "=": Infix("==", 8),
+    "<=": Infix("<=", 8),
+    "<": Infix("<", 8),
+    ">=": Infix(">=", 8),
+    ">": Infix(">", 8),
     "bvsle": Infix("<=", 8),
     "bvslt": Infix("<", 8),
     "bvsge": Infix(">=", 8),
     "bvsgt": Infix(">", 8),
 }
-UNARY = {"bvneg": "-", "bvnot": "~"}
+# SMT-LIB writes a sign and a difference with the same `-`. See `written`.
+UNARY = {"negative": "-", "bvneg": "-", "bvnot": "~"}
 UNARY_LEVEL = 1
-SUMS = {"bvadd"}
-DIFFERENCES = {"bvsub"}
+SUMS = {"bvadd", "+"}
+DIFFERENCES = {"bvsub", "-"}
 PREFIX = {
     "true": "True",
     "false": "False",
@@ -84,6 +97,9 @@ PREFIX = {
     "rotate_right": "RotateRight",
     "concat": "Concat",
     "extract": "Extract",
+    "to_real": "ToReal",
+    "to_int": "ToInt",
+    "is_int": "IsInt",
     "select": "Select",
     "store": "Store",
     "const": "K",
@@ -97,6 +113,12 @@ def shown_name(op: str) -> str:
     if op in INFIX:
         return INFIX[op].symbol
     return UNARY.get(op) or PREFIX.get(op, op)
+
+
+def written(expr: ExprRef) -> str:
+    """Return the operator's name, with one of its own for a `-` in front of one number."""
+    op = expr.op()
+    return "negative" if op == "-" and expr.num_args() == 1 else op
 
 
 @dataclass
@@ -223,7 +245,7 @@ class TermPrinter:
         self.visited += 1
         if depth > options["max_depth"] or self.visited > options["max_visited"]:
             return text("...")
-        op, args = expr.op(), expr.children()
+        op, args = written(expr), expr.children()
         if not args:
             return text(expr.leaf_name())
         if op in INFIX or (op == "distinct" and len(args) == 2):
@@ -257,7 +279,7 @@ class TermPrinter:
         """Give the arguments, and those of the same operator inside, with their brackets."""
         op = expr.op()
         for place, arg in enumerate(expr.children()):
-            inner, is_first = arg.op(), place == 0
+            inner, is_first = written(arg), place == 0
             if inner == op and (rule.joins or (is_first and op in DIFFERENCES)):
                 yield from self.operands(arg, rule, depth)
                 continue
@@ -272,9 +294,9 @@ class TermPrinter:
         """Write a sign in front of the only argument."""
         [arg] = expr.children()
         shown = self.term(arg, depth + 1)
-        if arg.op() != expr.op() and level(arg.op()) is not None:
+        if written(arg) != written(expr) and level(written(arg)) is not None:
             shown = text("(", shown, ")")
-        return text(UNARY[expr.op()], shown)
+        return text(UNARY[written(expr)], shown)
 
 
 def level(op: str) -> int | None:
