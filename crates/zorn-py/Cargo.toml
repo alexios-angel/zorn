@@ -19,6 +19,7 @@ doctest = false
 num-bigint.workspace = true
 pyo3.workspace = true
 rustc-hash.workspace = true
+zorn-opt.workspace = true
 zorn-rewrite.workspace = true
 zorn-smtlib.workspace = true
 zorn-solver.workspace = true

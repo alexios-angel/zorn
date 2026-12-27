@@ -82,6 +82,26 @@ print(solver.check().model[x])  # cons(3, nil)
 `Datatype("Color", ["red", "green"])` has two values, and `Datatype.together` declares datatypes that
 are about each other. In a model, `value.constructor` is a name and `value["head"]` a field.
 
+A goal asks for the best model instead of any model:
+
+```python
+from zorn import Int, Solver
+
+x, y = Int("x"), Int("y")
+solver = Solver()
+solver.add(x + y <= 10, x <= 7, y >= 1)
+solver.maximize(2 * x + y)
+solver.prefer(y > 5, weight=3)
+answer = solver.check()
+print(answer.model[x], [optimum.value for optimum in answer.optima])  # 7 [17, 3]
+```
+
+The first goal counts most. `priority="box"` looks at each goal alone, and with `priority="pareto"`
+every `check()` gives another good compromise, until there are no more. `prefer` says what should be
+true if possible, and its optimum is the weight of what isn't. The optimum of a goal without an end
+is `math.inf`. If a real number only comes close to its optimum, as for `r < 5`, then `reached` is
+false.
+
 ### Use a program that was written for Z3
 
 Change its import from `from z3 import *` to:

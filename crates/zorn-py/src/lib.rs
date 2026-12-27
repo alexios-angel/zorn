@@ -18,7 +18,7 @@ use pyo3::pymodule;
 #[pymodule]
 mod _native {
     #[pymodule_export]
-    use crate::answer::{PyAnswer, PyModel};
+    use crate::answer::{PyAnswer, PyModel, PyOptimum};
     #[pymodule_export]
     use crate::build::{
         and, apply, array, array_sort, bit_vec, bit_vec_sort, bit_vec_value, bool_constant,

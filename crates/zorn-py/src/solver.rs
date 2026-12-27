@@ -8,10 +8,12 @@ use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 use rustc_hash::FxHashMap;
+use zorn_opt::{Goal, Optimizer, Optimum, Priority};
 use zorn_solver::{Answer, Limits, Solver};
-use zorn_term::{Copies, FunctionValue, Model, Sort, Term, default_value};
+use zorn_term::{Copies, FunctionValue, Model, Rational, Sort, Term, default_value};
 
 use crate::answer::{Outcome, PyAnswer};
+use crate::number;
 use crate::store::{with_store, with_store_detached};
 use crate::term::{Arg, PyTerm, fit};
 
@@ -19,6 +21,11 @@ use crate::term::{Arg, PyTerm, fit};
 ///
 /// The limits hold for each question. `cores` makes the answer `unsat` tell which formulas
 /// contradict each other, which costs some speed.
+///
+/// With goals, the model is the best one. If there are many, `priority` says what counts:
+/// "lex" makes an earlier goal worth more than all later ones, "box" finds the optimum of each
+/// one alone, and with "pareto" each question gives another good compromise until the answer is
+/// `unsat`.
 #[pyclass(frozen, name = "Solver", module = "zorn")]
 pub(crate) struct PySolver {
     session: Mutex<Session>,
@@ -30,6 +37,7 @@ pub(crate) struct PySolver {
 /// The solver, and its formulas as Python knows them.
 struct Session {
     solver: Solver,
+    optimizer: Optimizer,
     /// The terms of the solver for those of Python.
     copies: Copies,
     formulas: Vec<Term>,
@@ -108,7 +116,11 @@ impl Session {
     /// The solver's model, for Python's functions. It names each function that the solver has
     /// seen, so that a missing one is one that no formula mentions.
     fn model(&self) -> Model {
-        let found = self.solver.model().expect("the answer is sat");
+        let found = match self.optimizer.goals() {
+            [] => self.solver.model(),
+            _ => self.optimizer.model(),
+        };
+        let found = found.expect("the answer is sat");
         let terms = self.solver.terms();
         let mut model = Model::default();
         let open = self.copies.functions().filter(|&(_, copy)| !terms.is_defined(copy));
@@ -126,6 +138,27 @@ impl Session {
             }
         }
         model
+    }
+
+    /// The optima, each with the sort that says how to write it.
+    fn optima(&self) -> Vec<(Optimum, Sort)> {
+        let pairs = self.optimizer.goals().iter().zip(self.optimizer.optima());
+        let with_sort = |(goal, optimum): (&Goal, &Optimum)| {
+            let sort = match (goal, optimum) {
+                (Goal::Maximize(term) | Goal::Minimize(term), _) => self.solver.terms().sort(*term),
+                (Goal::Soft(_), Optimum::Number(cost)) if cost.is_integer() => Sort::INT,
+                (Goal::Soft(_), _) => Sort::REAL,
+            };
+            (optimum.clone(), sort)
+        };
+        pairs.map(with_sort).collect()
+    }
+
+    fn solve(&mut self, assumptions: &[Term], limits: &Limits) -> Answer {
+        match self.optimizer.goals() {
+            [] => self.solver.check(assumptions, limits),
+            _ => self.optimizer.check(&mut self.solver, assumptions, limits),
+        }
     }
 
     /// The formulas and assumptions that contradict each other.
@@ -154,6 +187,13 @@ impl PySolver {
         })
     }
 
+    fn add_goal(&self, term: &PyTerm, goal: fn(Term) -> Goal) -> PyResult<()> {
+        self.change(|session| {
+            let copy = session.copy(&[term.0])[0];
+            session.optimizer.add(session.solver.terms(), goal(copy)).map_err(PyTypeError::new_err)
+        })
+    }
+
     fn change<R>(&self, change: impl FnOnce(&mut Session) -> PyResult<R>) -> PyResult<R> {
         let mut session = self.session()?;
         session.moment += 1;
@@ -166,9 +206,9 @@ impl PySolver {
         session.moment += 1;
         let copies = session.copy(assumptions);
         let limits = *lock(&self.limits);
-        let answer = self.signals.listen(|| session.solver.check(&copies, &limits));
+        let answer = self.signals.listen(|| session.solve(&copies, &limits));
         let outcome = match answer {
-            Answer::Sat => Outcome::Sat(Arc::new(session.model())),
+            Answer::Sat => Outcome::Sat(Arc::new(session.model()), session.optima()),
             Answer::Unsat => Outcome::Unsat(session.core(assumptions)),
             Answer::Unknown(reason) => Outcome::Unknown(reason.to_string()),
         };
@@ -181,6 +221,11 @@ impl PySolver {
         if session.moment != moment {
             let message = "the solver has changed since this answer. Ask for the proof before \
                  anything else";
+            return Err(PyRuntimeError::new_err(message));
+        }
+        if session.optimizer.has_given_all() {
+            let message = "there is no proof: there are models, but the solver has given all that \
+                 no other one is better than";
             return Err(PyRuntimeError::new_err(message));
         }
         let copies = session.copy(assumptions);
@@ -199,6 +244,18 @@ impl PySolver {
     ) -> PyResult<R> {
         let result = py.detach(work);
         self.signals.result().and(result)
+    }
+}
+
+fn read_priority(name: &str) -> PyResult<Priority> {
+    match name {
+        "lex" => Ok(Priority::Lexicographic),
+        "box" => Ok(Priority::Box),
+        "pareto" => Ok(Priority::Pareto),
+        _ => {
+            let message = format!("the priority is \"lex\", \"box\" or \"pareto\", not {name:?}");
+            Err(PyValueError::new_err(message))
+        }
     }
 }
 
@@ -221,13 +278,16 @@ fn formulas(py: Python<'_>, args: &[Arg]) -> PyResult<Vec<Term>> {
 #[pymethods]
 impl PySolver {
     #[new]
-    #[pyo3(signature = (*, seconds = None, steps = None, megabytes = None, cores = false))]
+    #[pyo3(signature = (*, seconds = None, steps = None, megabytes = None, cores = false, priority = "lex"))]
     fn new(
         seconds: Option<f64>,
         steps: Option<u64>,
         megabytes: Option<usize>,
         cores: bool,
+        priority: &str,
     ) -> PyResult<PySolver> {
+        let mut optimizer = Optimizer::default();
+        optimizer.set_priority(read_priority(priority)?);
         let limits = Mutex::new(limits(seconds, steps, megabytes)?);
         let signals = Arc::<Signals>::default();
         let mut solver = Solver::new();
@@ -237,6 +297,7 @@ impl PySolver {
         });
         let session = Session {
             solver,
+            optimizer,
             copies: Copies::default(),
             formulas: Vec::new(),
             levels: Vec::new(),
@@ -257,15 +318,60 @@ impl PySolver {
         Ok(())
     }
 
+    /// Change what counts if there are many goals.
+    fn set_priority(&self, priority: &str) -> PyResult<()> {
+        let priority = read_priority(priority)?;
+        self.change(|session| {
+            session.optimizer.set_priority(priority);
+            Ok(())
+        })
+    }
+
     /// Say that these formulas are true.
     #[pyo3(name = "add", signature = (*formulas))]
     fn add(&self, py: Python<'_>, formulas: Vec<Arg>) -> PyResult<()> {
         let new = self::formulas(py, &formulas)?;
         self.detached(py, || {
             self.change(|session| {
+                session.optimizer.changed();
                 session.add(new, self.has_cores);
                 Ok(())
             })
+        })
+    }
+
+    /// Look for a model in which a number or a bit-vector is as large as possible. A
+    /// bit-vector counts as unsigned.
+    fn maximize(&self, term: &PyTerm) -> PyResult<()> {
+        self.add_goal(term, Goal::Maximize)
+    }
+
+    /// Look for a model in which a number or a bit-vector is as small as possible.
+    fn minimize(&self, term: &PyTerm) -> PyResult<()> {
+        self.add_goal(term, Goal::Minimize)
+    }
+
+    /// Look for a model in which a formula is true, if possible. The weights of those that are
+    /// false add up to a cost, which gets as small as possible. Formulas with the same `group`
+    /// are one goal.
+    #[pyo3(signature = (formula, *, weight = None, group = ""))]
+    fn prefer(
+        &self,
+        py: Python<'_>,
+        formula: Arg,
+        weight: Option<Bound<'_, PyAny>>,
+        group: &str,
+    ) -> PyResult<()> {
+        let formula = formulas(py, &[formula])?[0];
+        let weight = weight.map_or(Ok(Rational::ONE), |weight| {
+            number::read(weight.as_borrowed()).ok_or_else(|| {
+                PyTypeError::new_err("a weight is an int or a Fraction, such as Fraction(\"0.5\")")
+            })
+        })?;
+        self.change(|session| {
+            let copy = session.copy(&[formula])[0];
+            let added = session.optimizer.add_soft(session.solver.terms(), copy, weight, group);
+            added.map_err(PyValueError::new_err)
         })
     }
 
@@ -284,6 +390,7 @@ impl PySolver {
         self.change(|session| {
             session.levels.push(session.formulas.len());
             session.solver.push();
+            session.optimizer.push();
             Ok(())
         })
     }
@@ -302,6 +409,7 @@ impl PySolver {
             }
             session.levels.truncate(first);
             session.solver.pop(count);
+            session.optimizer.pop(count);
             Ok(())
         })
     }

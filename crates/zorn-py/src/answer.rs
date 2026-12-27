@@ -7,6 +7,7 @@ use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyString, PyTuple};
 use rustc_hash::FxHashSet;
+use zorn_opt::Optimum;
 use zorn_smtlib::{show_model, show_rounding};
 use zorn_term::{
     ArrayValue, Constructor, Evaluator, Float, Function, FunctionValue, Model, Rational, Signature,
@@ -20,7 +21,8 @@ use crate::{float, number};
 
 /// What a question led to.
 pub(crate) enum Outcome {
-    Sat(Arc<Model>),
+    /// A model, and how good it is at each goal. The sort says how to write a number.
+    Sat(Arc<Model>, Vec<(Optimum, Sort)>),
     /// The formulas and assumptions that contradict each other.
     Unsat(Vec<Term>),
     /// The reason.
@@ -50,7 +52,7 @@ impl PyAnswer {
     /// There is a model, and every formula was worked out in it.
     #[getter]
     fn sat(&self) -> bool {
-        matches!(self.outcome, Outcome::Sat(_))
+        matches!(self.outcome, Outcome::Sat(..))
     }
 
     /// There is no model.
@@ -78,8 +80,17 @@ impl PyAnswer {
     #[getter]
     fn model(&self) -> PyResult<PyModel> {
         match &self.outcome {
-            Outcome::Sat(model) => Ok(PyModel(Arc::clone(model))),
+            Outcome::Sat(model, _) => Ok(PyModel(Arc::clone(model))),
             _ => self.has_no("model"),
+        }
+    }
+
+    /// The best that is possible for each goal, in the order in which the goals were added.
+    #[getter]
+    fn optima(&self) -> PyResult<Vec<PyOptimum>> {
+        match &self.outcome {
+            Outcome::Sat(_, optima) => Ok(optima.iter().cloned().map(PyOptimum).collect()),
+            _ => self.has_no("optimum"),
         }
     }
 
@@ -105,7 +116,7 @@ impl PyAnswer {
 
     fn __str__(&self) -> String {
         match &self.outcome {
-            Outcome::Sat(_) => "sat".into(),
+            Outcome::Sat(..) => "sat".into(),
             Outcome::Unsat(_) => "unsat".into(),
             Outcome::Unknown(reason) => format!("unknown ({reason})"),
         }
@@ -121,6 +132,43 @@ impl PyAnswer {
              or answer.unsat",
         ))
     }
+}
+
+/// The best that is possible for a goal.
+///
+/// `value` is a number, or `inf` or `-inf` if there is no end. If `reached` is false, models can
+/// come as close to it as you like, but none has the value itself.
+#[pyclass(frozen, name = "Optimum", module = "zorn")]
+pub(crate) struct PyOptimum((Optimum, Sort));
+
+#[pymethods]
+impl PyOptimum {
+    #[getter]
+    fn value<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let (optimum, sort) = &self.0;
+        match optimum {
+            Optimum::Number(value) | Optimum::Below(value) | Optimum::Above(value) => {
+                number::write(py, *sort, value)
+            }
+            Optimum::Bits(bits) => Ok(bits.to_biguint().into_pyobject(py)?.into_any()),
+            Optimum::Infinity => Ok(f64::INFINITY.into_pyobject(py)?.into_any()),
+            Optimum::MinusInfinity => Ok(f64::NEG_INFINITY.into_pyobject(py)?.into_any()),
+        }
+    }
+
+    #[getter]
+    fn reached(&self) -> bool {
+        matches!(self.0.0, Optimum::Number(_) | Optimum::Bits(_))
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let value = self.value(py)?;
+        Ok(format!("Optimum(value={}, reached={})", value.repr()?, value_name(self.reached())))
+    }
+}
+
+fn value_name(value: bool) -> &'static str {
+    if value { "True" } else { "False" }
 }
 
 /// A value for every constant, and a meaning for every function.
