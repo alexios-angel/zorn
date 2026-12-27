@@ -265,7 +265,28 @@ pub fn show_model(
     text
 }
 
-fn show_definition(terms: &Terms, model: &Model, function: Function) -> String {
+/// What functions mean, as an answer to `get-model`. Some have a formula about constants for
+/// their parameters, which are called `x!0`, `x!1` and so on. The others can mean anything.
+pub fn show_predicates(
+    terms: &Terms,
+    meanings: &FxHashMap<Function, Term>,
+    functions: impl Iterator<Item = Function>,
+) -> String {
+    let mut text = String::from("(\n");
+    for function in functions {
+        if let Some(&meaning) = meanings.get(&function) {
+            text += &format!("{}    {})\n", show_head(terms, function), show_term(terms, meaning));
+        } else if terms.role(function).is_none() {
+            // The declaration of a datatype says what the others are.
+            text += &show_definition(terms, &Model::default(), function);
+        }
+    }
+    text.push(')');
+    text
+}
+
+/// The first line of a function's definition, with parameters that are called `x!0` and so on.
+fn show_head(terms: &Terms, function: Function) -> String {
     let signature = terms.signature(function);
     let name = match terms.role(function) {
         Some(Role::Field(..)) => terms.field_name(function),
@@ -275,8 +296,12 @@ fn show_definition(terms: &Terms, model: &Model, function: Function) -> String {
         .map(|(place, &sort)| format!("(x!{place} {})", terms.show_sort(sort)))
         .collect();
     let result = terms.show_sort(signature.result);
+    format!("  (define-fun {} ({}) {result}\n", quoted(&name), params.join(" "))
+}
+
+fn show_definition(terms: &Terms, model: &Model, function: Function) -> String {
     let body = show_function(terms, model, function);
-    format!("  (define-fun {} ({}) {result}\n    {body})\n", quoted(&name), params.join(" "))
+    format!("{}    {body})\n", show_head(terms, function))
 }
 
 /// The body of a function's definition: one `ite` for each entry.
