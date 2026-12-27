@@ -12,6 +12,7 @@ USES = {
     "zorn-sat": "",
     "zorn-smtlib": "term",
     "zorn-rewrite": "term",
+    "zorn-arith": "sat term",
     "zorn-array": "term",
     "zorn-bv": "sat term",
     "zorn-euf": "sat term",
@@ -21,7 +22,7 @@ USES = {
     "zorn-cli": "sat smtlib solver term",
     "zorn-py": "rewrite smtlib solver term",
 }
-THEORIES = ["zorn-array", "zorn-bv", "zorn-euf"]
+THEORIES = ["zorn-arith", "zorn-array", "zorn-bv", "zorn-euf"]
 
 # Crates that run a program while they are built, and what it does. It has to be read before
 # a crate is added here.
