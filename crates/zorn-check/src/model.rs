@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use zorn_smtlib::{Chunk, Command, Script};
 use zorn_term::{Evaluator, Model, Term, Terms, Value};
 
-use crate::replay::{Step, items};
+use crate::replay::{Step, inside, items};
 
 /// Check that a model makes all assertions true.
 ///
@@ -90,10 +90,4 @@ impl Judge {
 
 fn chunk(text: &str) -> Chunk {
     Chunk { text: text.to_string(), line: 0, column: 0 }
-}
-
-/// The parts of `(a b (c d))`.
-fn inside(list: &str) -> Vec<&str> {
-    let inner = list.strip_prefix('(').and_then(|list| list.strip_suffix(')'));
-    inner.map_or(Vec::new(), |inner| items(inner).collect())
 }

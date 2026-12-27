@@ -1,6 +1,12 @@
-//! Checks what Zorn answers. It shares no code with the solver, apart from how terms
-//! are stored, read and worked out.
+//! Checks what Zorn answers.
+//!
+//! It shares no code with the search. It uses how terms are stored, read and worked out,
+//! and two definitions: the text of the rewrite rules, and the circuits of the operators.
+//! Tests try both of these for all inputs.
 
 pub mod lrat;
 mod model;
+mod polynomial;
+mod proof;
 pub mod replay;
+mod rewriting;

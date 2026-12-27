@@ -1,0 +1,315 @@
+//! Right and wrong proofs.
+
+use zorn_check::replay::check_replies;
+
+/// Check a proof about these declarations and assertions.
+fn check(script: &str, proof: &str) -> Result<(), String> {
+    let script = format!("{script} (check-sat) (get-proof)");
+    let checked = check_replies(&script, &format!("unsat ({proof})"))?;
+    assert_eq!(checked.proofs, 1);
+    Ok(())
+}
+
+const FORMULAS: &str = "
+    (declare-fun p () Bool) (declare-fun q () Bool) (declare-fun r () Bool)
+    (assert (or p q)) (assert (not p)) (assert (not q))";
+
+const PROOF: &str = "
+    (assume s0 (or p q))
+    (assume s1 (not p))
+    (assume s2 (not q))
+    (step s3 (cl (not (or p q)) p q) :rule or_pos)
+    (step s4 (cl q) :rule resolution :premises (s3 s0 s1))
+    (step s5 (cl) :rule resolution :premises (s4 s2))";
+
+#[test]
+fn a_right_proof_is_accepted() {
+    check(FORMULAS, PROOF).unwrap();
+}
+
+/// Each change makes the proof wrong, for the reason beside it.
+#[test]
+fn wrong_proofs_are_refused() {
+    for (old, new, reason) in [
+        ("(assume s2 (not q))", "(assume s2 (not r))", "nobody asserted this"),
+        ("(cl (not (or p q)) p q)", "(cl (not (or p q)) p)", "this step is wrong"),
+        ("(cl (not (or p q)) p q)", "(cl (or p q) p q)", "this step is wrong"),
+        ("(cl q) :rule resolution", "(cl r) :rule resolution", "this step is wrong"),
+        ("(s3 s0 s1)", "(s3 s0)", "this step is wrong"),
+        ("(s3 s0 s1)", "(s5 s0 s1)", "a premise comes later"),
+        ("(cl) :rule resolution", "(cl) :rule hole", "a premise isn't an equation"),
+        ("(cl) :rule resolution :premises (s4 s2)", "(cl r) :rule hole", "isn't an equation"),
+        ("(step s5 (cl) :rule resolution :premises (s4 s2))", "", "doesn't end"),
+        ("(assume s1 (not p))", "(assume s1 (not s))", "s"),
+        ("(assume s1 (not p))", "(suppose s1 (not p))", "isn't a step"),
+    ] {
+        assert!(PROOF.contains(old), "{old}");
+        let error = check(FORMULAS, &PROOF.replace(old, new)).unwrap_err();
+        assert!(error.contains("wrong proof") && error.contains(reason), "{new}: {error}");
+    }
+    let script = "(check-sat) (get-proof)";
+    assert!(check_replies(script, "unsat (error \"no proof\")").is_err());
+}
+
+const TERMS: &str = "
+    (declare-sort U 0) (declare-fun f (U U) U)
+    (declare-fun a () U) (declare-fun b () U) (declare-fun c () U)
+    (declare-fun p () Bool) (declare-fun q () Bool) (declare-fun r () Bool)
+    (declare-fun x () (_ BitVec 4)) (declare-fun y () (_ BitVec 4))
+    (declare-fun z () (_ BitVec 4)) (declare-fun w () (_ BitVec 1))
+    (declare-fun g ((_ BitVec 4)) (_ BitVec 4))
+    (assert false)";
+
+/// Whether a step is right. It stands in a proof that has nothing else to do.
+fn is_right(step: &str) -> bool {
+    let rest = "(assume s8 false) (step s9 (cl) :rule resolution :premises (s8 s7))";
+    let proof = format!("(step s7 (cl (not false)) :rule false) {step} {rest}");
+    match check(TERMS, &proof) {
+        Ok(()) => true,
+        Err(error) if error.contains("this step is wrong") => false,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// Each rule accepts the first step, and refuses the others.
+fn check_rules(rules: &[(&str, &[&str])]) {
+    for (rule, clauses) in rules {
+        for (place, clause) in clauses.iter().enumerate() {
+            let step = format!("(step s0 (cl {clause}) :rule {rule})");
+            assert_eq!(is_right(&step), place == 0, "{step}");
+        }
+    }
+}
+
+/// Rules for clauses, for values and for terms.
+const CLAUSES: &[(&str, &[&str])] = &[
+    ("not_not", &["(not (not (not p))) p", "(not (not p)) p", "(not (not (not p))) q", "p"]),
+    ("and_pos", &["(not (and p q)) q", "(not (and p q)) r", "(and p q) q", "p"]),
+    ("and_neg", &["(and p q) (not p) (not q)", "(and p q) (not p)"]),
+    ("or_neg", &["(or p q) (not q)", "(or p q) q", "(or p q) (not r)"]),
+    ("xor_pos2", &["(not (xor p q)) (not p) (not q)", "(not (xor p q)) p (not q)"]),
+    ("equiv_pos1", &["(not (= p q)) p (not q)", "(not (= p q)) p q"]),
+    ("equiv_neg2", &["(= p q) p q", "(= x y) p q", "(= p q) p (not q)"]),
+    ("ite_pos1", &["(not (ite p q r)) p r", "(not (ite p q r)) p q"]),
+    ("ite_neg2", &["(ite p q r) (not p) (not q)", "(ite p q r) p (not q)"]),
+    ("true", &["true", "false", "p"]),
+    ("eq_reflexive", &["(= a a)", "(= a b)"]),
+    ("eq_symmetric", &["(= (= a b) (= b a))", "(= (= a b) (= a b))", "(= a b)"]),
+    (
+        "eq_transitive",
+        &[
+            "(not (= a b)) (not (= c b)) (= a c)",
+            "(not (= a b)) (= a c)",
+            "(not (= a b)) (not (= c b)) (not (= a c))",
+            "(not (= a b)) (not (= b c)) (= a b)",
+        ],
+    ),
+    (
+        "eq_congruent",
+        &[
+            "(not (= a b)) (not (= c c)) (= (f a c) (f b c))",
+            "(not (= a b)) (= (f a c) (f b c))",
+            "(not (= c c)) (not (= a b)) (= (f a c) (f b c))",
+            "(not (= a b)) (not (= c c)) (= (f a c) a)",
+        ],
+    ),
+    (
+        "ite_then",
+        &["(not p) (= (ite p a b) a)", "(not p) (= (ite p a b) b)", "p (= (ite p a b) a)"],
+    ),
+    ("ite_else", &["p (= (ite p a b) b)", "p (= (ite p a b) a)", "(not p) (= (ite p a b) b)"]),
+    (
+        "evaluate",
+        &["(= (bvadd #x3 #x4) #x7)", "(= (bvadd #x3 #x4) #x8)", "(= x #x0)", "(= (g #x0) #x0)"],
+    ),
+    (
+        "define",
+        &[
+            "(= (or p q r) (not (and (not p) (not q) (not r))))",
+            "(= (or p q r) (not (and (not p) (not q))))",
+            "(= (or p q r) (not (and (not p) (not q) r)))",
+            "(= (or p q r) p)",
+            "(= (f a b) a)",
+        ],
+    ),
+];
+
+#[test]
+fn clauses_have_to_be_true() {
+    check_rules(CLAUSES);
+}
+
+/// Rules that say what an operator stands for.
+const MEANINGS: &[(&str, &[&str])] = &[
+    ("define", &["(= (=> p q r) (not (and p q (not r))))", "(= (=> p q r) (not (and p q r)))"]),
+    (
+        "define",
+        &[
+            "(= (distinct a b c) (and (not (= a b)) (not (= a c)) (not (= b c))))",
+            "(= (distinct a b c) (and (not (= a b)) (not (= b c))))",
+            "(= (distinct a b c) (and (not (= a b)) (= a c) (not (= b c))))",
+        ],
+    ),
+    ("define", &["(= (= a b c) (and (= a b) (= b c)))", "(= (= a b c) (and (= a b) (= a b)))"]),
+    (
+        "define",
+        &["(= (bvadd x y z) (bvadd (bvadd x y) z))", "(= (bvadd x y z) (bvadd (bvadd x y) y))"],
+    ),
+    (
+        "define",
+        &[
+            "(= (concat x y z) (concat x (concat y z)))",
+            "(= (concat x y z) (concat y (concat x z)))",
+        ],
+    ),
+    (
+        "conjunction",
+        &[
+            "(= (and p (and q p) true) (and q p))",
+            "(= (and p (and q p)) p)",
+            "(= (and p q) false)",
+            "(= (or p q) (or q p))",
+        ],
+    ),
+    ("conjunction", &["(= (and p (and q (not p))) false)", "(= (and p (not q)) false)"]),
+    (
+        "commute",
+        &[
+            "(= (bvadd x y) (bvadd y x))",
+            "(= (bvudiv x y) (bvudiv y x))",
+            "(= (bvadd x y) (bvadd x y))",
+        ],
+    ),
+    (
+        "bitblast_const",
+        &["(= #x1 (@bbterm true false false false))", "(= #x1 (@bbterm false false false true))"],
+    ),
+    ("bitblast_var", &["(= w (@bbterm ((_ @bit_of 0) w)))", "(= w (@bbterm ((_ @bit_of 0) x)))"]),
+    (
+        "bitblast_ult",
+        &[
+            "(= (bvult (@bbterm p) (@bbterm q)) (and (not p) q))",
+            "(= (bvult (@bbterm p) (@bbterm q)) (and p (not q)))",
+            "(= (bvslt (@bbterm p) (@bbterm q)) (and p (not q)))",
+            "(= (bvult w w) (and p (not q)))",
+        ],
+    ),
+    (
+        "bitblast_equal",
+        &["(= (= (@bbterm p) (@bbterm q)) (= p q))", "(= (= (not p) (not q)) (= p q))"],
+    ),
+];
+
+#[test]
+fn operators_stand_for_others() {
+    check_rules(MEANINGS);
+}
+
+/// Whether a clause follows by a rule from equations, such as `a b|b c`.
+fn follows(rule: &str, premises: &str, clause: &str) -> bool {
+    let (mut facts, mut assumed, mut names) = (String::new(), String::new(), String::new());
+    for (id, sides) in premises.split('|').enumerate() {
+        facts += &format!("(assert (= {sides}))");
+        assumed += &format!("(assume s{id} (= {sides}))");
+        names += &format!("s{id} ");
+    }
+    let proof = format!(
+        "{assumed} (step s5 (cl {clause}) :rule {rule} :premises ({names}))
+         (assume s6 false) (step s7 (cl (not false)) :rule false)
+         (step s8 (cl) :rule resolution :premises (s6 s7))"
+    );
+    check(&format!("{TERMS} {facts}"), &proof).is_ok()
+}
+
+/// Only the first clause of each row follows.
+#[test]
+fn premises_have_to_fit() {
+    let rows: &[(&str, &str, &[&str])] = &[
+        ("equiv1", "p q", &["(not p) q", "p (not q)", "(not p) r"]),
+        ("contraction", "p q", &["(= p q)", "(= p q) r", "(not (not (= p q)))"]),
+        ("equiv2", "p q", &["p (not q)", "(not p) q"]),
+        ("trans", "a b|b c", &["(= a c)", "(= a b)", "(= c a)"]),
+        (
+            "cong",
+            "a b",
+            &["(= (f a c) (f b c))", "(= (f a a) (f b b))", "(= (f a c) (f c c))", "(= (f a c) b)"],
+        ),
+    ];
+    for (rule, premises, clauses) in rows {
+        for (place, clause) in clauses.iter().enumerate() {
+            assert_eq!(follows(rule, premises, clause), place == 0, "{rule}: {clause}");
+        }
+    }
+}
+
+/// `polynomial` accepts the first of each group, and refuses the others.
+#[test]
+fn sums_are_compared_by_what_they_mean() {
+    for (left, right, others) in [
+        ("(bvadd x y)", "(bvadd y x)", ["(bvadd x x)", "x"]),
+        (
+            "(bvmul x (bvadd y z))",
+            "(bvadd (bvmul x y) (bvmul z x))",
+            ["(bvmul x y)", "(bvmul y z)"],
+        ),
+        ("(bvnot x)", "(bvadd (bvmul x #xf) #xf)", ["(bvmul x #xf)", "x"]),
+        (
+            "(bvadd x x)",
+            "(concat ((_ extract 2 0) x) #b0)",
+            ["(concat ((_ extract 3 1) x) #b0)", "#x0"],
+        ),
+        ("(bvmul (bvmul x #x4) #x4)", "#x0", ["x", "#x1"]),
+        ("(= (bvadd x y) (bvadd x z))", "(= y z)", ["(= x z)", "true"]),
+        ("(= (bvadd x #x1) x)", "false", ["true", "(= x #x1)"]),
+        ("(= (bvmul x #x2) #x3)", "false", ["true", "(= x #x1)"]),
+        ("(= (bvmul x #x3) #x1)", "(= x #xb)", ["(= x #x3)", "false"]),
+        (
+            "(= (bvmul x #x6) #x2)",
+            "(= ((_ extract 2 0) x) #b011)",
+            ["(= x #x3)", "(= ((_ extract 2 0) x) #b001)"],
+        ),
+        (
+            "(= (bvmul x #x4) #x4)",
+            "(= ((_ extract 1 0) x) #b01)",
+            ["(= ((_ extract 2 0) x) #b001)", "(= ((_ extract 2 1) x) #b01)"],
+        ),
+        ("(= x y)", "(= y x)", ["(= x z)", "(= (bvmul x #x2) (bvmul y #x2))"]),
+    ] {
+        let step = |right: &str| format!("(step s0 (cl (= {left} {right})) :rule polynomial)");
+        assert!(is_right(&step(right)), "{}", step(right));
+        for other in others {
+            assert!(!is_right(&step(other)), "{}", step(other));
+        }
+    }
+}
+
+#[test]
+fn rewriting_follows_the_table() {
+    let is_rewrite = |args: &str, equation: &str| {
+        is_right(&format!("(step s0 (cl {equation}) :rule rewrite :args ({args}))"))
+    };
+    let pair = "(concat x y)";
+    let low = format!("(= ((_ extract 2 1) {pair}) ((_ extract 2 1) y))");
+    assert!(is_rewrite("\"extract-concat-low\" x y", &low));
+    assert!(!is_rewrite("\"extract-concat-low\" y x", &low));
+    assert!(!is_rewrite("\"extract-concat-low\" x", &low));
+    assert!(!is_rewrite("\"extract-concat-high\" x y", &low));
+    assert!(!is_rewrite("\"no such rule\" x y", &low));
+    // The condition is that the place is within `y`.
+    let high = format!("(= ((_ extract 5 1) {pair}) ((_ extract 5 1) (concat z y)))");
+    assert!(!is_rewrite("\"extract-concat-low\" x y", &high));
+    // Arguments can come in either order, and numbers have to be right.
+    assert!(is_rewrite("\"bvand-0\" x", "(= (bvand #x0 x) #x0)"));
+    assert!(!is_rewrite("\"bvand-0\" x", "(= (bvand #x1 x) #x1)"));
+    // Only values can stand for some letters.
+    assert!(is_rewrite("\"eq-bvnot-value\" x #x3", "(= (= (bvnot x) #x3) (= x (bvnot #x3)))"));
+    assert!(!is_rewrite("\"eq-bvnot-value\" x y", "(= (= (bvnot x) y) (= x (bvnot y)))"));
+    let shift = "(= (bvshl x #x1) (concat ((_ extract 2 0) x) #b0))";
+    assert!(is_rewrite("\"bvshl-value\" x #x1", shift));
+    assert!(!is_rewrite("\"bvshl-value\" x #x2", &shift.replace("#x1", "#x2")));
+    // These two sums can't be equal.
+    let differ = "(= (= (ite p x y) (bvadd x #x1)) (and (not p) (= y (bvadd x #x1))))";
+    assert!(is_rewrite("\"eq-ite-not-then\" p x y (bvadd x #x1)", differ));
+    let equal = "(= (= (ite p x y) z) (and (not p) (= y z)))";
+    assert!(!is_rewrite("\"eq-ite-not-then\" p x y z", equal));
+}

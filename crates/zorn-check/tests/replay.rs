@@ -88,3 +88,15 @@ fn incomplete_replies_are_refused() {
         assert!(error.contains(reason), "{error}");
     }
 }
+
+#[test]
+fn other_replies_are_skipped() {
+    let script = "(declare-const p Bool) (assert p) (check-sat) (get-value (p)) (get-model)
+        (assert (not p)) (check-sat) (get-model) (get-unsat-core)";
+    let model = "((define-fun p () Bool true))";
+    let replies = format!("sat ((p true)) {model} unsat (error \"there is (none\") ()");
+    let checked = check_replies(script, &replies).unwrap();
+    assert_eq!((checked.answers, checked.models, checked.proofs), ([1, 1, 0], 1, 0));
+    // This text looks like an answer.
+    assert!(check_replies("(echo \"sat\") (check-sat)", "sat unsat").is_err());
+}

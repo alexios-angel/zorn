@@ -70,6 +70,8 @@ dependencies = [
 name = "zorn-check"
 version = "0.1.0"
 dependencies = [
+ "zorn-proof",
+ "zorn-rewrite",
  "zorn-smtlib",
  "zorn-term",
 ]

@@ -12,5 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+zorn-proof.workspace = true
+zorn-rewrite.workspace = true
 zorn-smtlib.workspace = true
 zorn-term.workspace = true
