@@ -21,7 +21,7 @@ pub struct Reader<R> {
 }
 
 /// One command, and where it starts.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chunk {
     /// The text of the command. Blanks and comments before it are included.
     pub text: String,

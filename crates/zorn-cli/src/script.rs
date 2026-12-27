@@ -154,7 +154,9 @@ impl<W: Write> Session<W> {
     /// Run one command. Returns what it has to say, if anything.
     fn execute(&mut self, command: Command) -> Result<Option<String>, String> {
         let reply = match command {
-            Command::Done | Command::Exit | Command::SetLogic(_) => return Ok(None),
+            Command::Declare(_) | Command::Done | Command::Exit | Command::SetLogic(_) => {
+                return Ok(None);
+            }
             Command::SetOption { name, value } => {
                 if name == "produce-unsat-cores" && self.solver.assertions().len() > 0 {
                     return Err(format!("{name} has to be set before the first assertion"));

@@ -13,9 +13,10 @@ use crate::term::TermReader;
 /// One command of a script.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Command {
-    /// Nothing is left to do. Declarations and definitions are complete once they
-    /// have been read.
+    /// Nothing is left to do. A definition is complete once it has been read.
     Done,
+    /// `(declare-fun name (sorts) sort)` or `(declare-const name sort)`
+    Declare(Function),
     /// `(set-logic name)`
     SetLogic(String),
     /// `(set-option :name value)`
@@ -296,8 +297,8 @@ impl Script {
             return lexer.wrong(format!("{name} has a meaning already"));
         }
         match command {
-            "declare-const" => self.declare(terms, lexer, name, false)?,
-            "declare-fun" => self.declare(terms, lexer, name, true)?,
+            "declare-const" => return self.declare(terms, lexer, name, false),
+            "declare-fun" => return self.declare(terms, lexer, name, true),
             "define-const" => self.define(terms, lexer, name, false)?,
             "define-fun" => self.define(terms, lexer, name, true)?,
             "declare-sort" => {
@@ -331,7 +332,7 @@ impl Script {
         lexer: &mut Lexer<'_>,
         name: &str,
         has_params: bool,
-    ) -> Result<()> {
+    ) -> Result<Command> {
         let mut params: Vec<Sort> = Vec::new();
         if has_params {
             lexer.open()?;
@@ -341,8 +342,9 @@ impl Script {
         }
         let result = self.reader(terms, lexer).sort()?;
         lexer.close()?;
-        self.names.add(name, Meaning::Function(terms.declare(name, &params, result)));
-        Ok(())
+        let function = terms.declare(name, &params, result);
+        self.names.add(name, Meaning::Function(function));
+        Ok(Command::Declare(function))
     }
 
     fn define(
