@@ -1,8 +1,8 @@
 #!/usr/bin/env -S uv run --script
 """Compare zorn with z3, cvc5 and bitwuzla on random scripts.
 
-Every model is checked by zorn-check, and every unsat core by asking another solver
-again without the rest. A script that shows a fault is made small and kept.
+Every model and every proof is checked by zorn-check, and every unsat core by asking
+another solver again without the rest. A script that shows a fault is made small and kept.
 """
 
 from __future__ import annotations
@@ -22,12 +22,13 @@ from solvers import JUDGES, RELEASE, ZORN, Node, Reply, ask, found_judges, parse
 
 SECONDS = 5
 # Zorn has no limit here other than the time, so "unknown" is a fault too.
-FAULTS = ["wrong answer", "wrong model", "wrong core", "crash", "refused", "unknown"]
+UNCHECKED = ["wrong model", "wrong proof", "wrong reply"]
+FAULTS = ["wrong answer", *UNCHECKED, "wrong core", "crash", "refused", "unknown"]
 
 
 def with_requests(script: list[Node]) -> tuple[str, int]:
-    """Ask for a model or a core after each question. Returns their number too."""
-    requests = ["(get-model)", "(get-unsat-assumptions)"]
+    """Ask for a model, or a proof and a core, after each question. Returns their number."""
+    requests = ["(get-model)", "(get-proof)", "(get-unsat-assumptions)"]
     if [":produce-unsat-cores", "true"] in [command[1:] for command in script]:
         requests.append("(get-unsat-core)")
     lines = []
@@ -37,14 +38,17 @@ def with_requests(script: list[Node]) -> tuple[str, int]:
     return "\n".join(lines), len(requests)
 
 
-def models_are_right(script: str, replies: str) -> bool:
-    """Let zorn-check work out all formulas with the models."""
+def wrong_reply(script: str, replies: str) -> list[str]:
+    """Let zorn-check go through the models and proofs. Returns the kind of a wrong one."""
     with tempfile.TemporaryDirectory() as folder:
         files = [Path(folder, "script.smt2"), Path(folder, "replies")]
         files[0].write_text(script)
         files[1].write_text(replies)
         command = [RELEASE / "zorn-check", *files]
-        return subprocess.run(command, capture_output=True, check=False).returncode == 0
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode == 0:
+        return []
+    return [kind for kind in UNCHECKED if kind in result.stdout][:1] or UNCHECKED[-1:]
 
 
 def core_script(script: list[Node], cores: list[list[Node]]) -> str:
@@ -67,7 +71,7 @@ def core_script(script: list[Node], cores: list[list[Node]]) -> str:
 def cores_are_right(script: list[Node], replies: list[list[Node]]) -> bool:
     """Ask a judge whether the assumptions and assertions in each core are enough."""
     cores = []
-    for answer, _, assumptions, *names in replies:
+    for answer, _, _, assumptions, *names in replies:
         named = [f"with-{name}" for name in names[0]] if names else []
         cores.append([*assumptions, *named] if answer == "unsat" else [])
     judge = ask(JUDGES[found_judges()[0]], core_script(script, cores), SECONDS)
@@ -103,7 +107,7 @@ def examine(names: list[str], script: list[Node]) -> Counter[str]:
     # One line more or less than expected is an error message.
     if len(items) != size * sum(command[0].startswith("check-sat") for command in script):
         return counts + Counter(["refused"])
-    counts["wrong model"] = int(not models_are_right(text, mine.text))
+    counts.update(wrong_reply(text, mine.text))
     counts["wrong core"] = int(not cores_are_right(script, replies))
     return counts
 

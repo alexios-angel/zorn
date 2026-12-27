@@ -110,9 +110,9 @@ cargo build --release
 tools/fuzz.py --count 1000
 ```
 
-It writes random scripts, and compares the answers of all solvers. `zorn-check` checks the models,
-and another solver the unsat cores. A script that shows a fault is made small and kept in
-`target/fuzz`. Give it files, and it examines these instead.
+It writes random scripts, and compares the answers of all solvers. `zorn-check` checks the models and
+the proofs, and another solver the unsat cores. A script that shows a fault is made small and kept
+in `target/fuzz`. Give it files, and it examines these instead.
 
 ## Licence
 
