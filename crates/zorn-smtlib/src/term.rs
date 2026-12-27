@@ -36,6 +36,8 @@ pub(crate) struct TermReader<'a, 't> {
     pub(crate) named: Vec<(String, Term)>,
     /// The name that `:named` gave to the whole term.
     pub(crate) outer_name: Option<String>,
+    /// Whether the term is from a proof, which has some operators of its own.
+    pub(crate) is_proof: bool,
 }
 
 impl<'t> TermReader<'_, 't> {
@@ -143,7 +145,7 @@ impl<'t> TermReader<'_, 't> {
         if let (Some(meaning), true) = (self.names.get(name), params.is_empty()) {
             return Ok(Head::Meaning(meaning.clone()));
         }
-        match Op::from_name(name) {
+        match Op::from_name(name).filter(|op| self.is_proof || !op.is_for_proofs()) {
             Some(op) if op.num_params() == params.len() => Ok(Head::Op(op, params)),
             Some(op) => self.lexer.wrong(format!("{name} needs {} numbers", op.num_params())),
             None => self.lexer.wrong(format!("unknown or unsupported function {name}")),
@@ -364,6 +366,7 @@ impl<'t> TermReader<'_, 't> {
             sorts: self.sorts,
             named: Vec::new(),
             outer_name: None,
+            is_proof: false,
         };
         let result = reader.sort();
         self.sorts.forget(before);

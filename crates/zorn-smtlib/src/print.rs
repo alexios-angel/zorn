@@ -33,8 +33,8 @@ pub fn show_term(terms: &Terms, root: Term) -> String {
     text
 }
 
-/// Write one term, with the names of parts that were written before.
-fn write_term(text: &mut String, terms: &Terms, term: Term, names: &FxHashMap<Term, String>) {
+/// Add a term to a text. Parts that have a name are written as that name.
+pub fn write_term(text: &mut String, terms: &Terms, term: Term, names: &FxHashMap<Term, String>) {
     enum Next {
         Term(Term),
         Close,

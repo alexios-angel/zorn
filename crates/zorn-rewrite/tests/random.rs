@@ -57,7 +57,8 @@ impl Pool {
         loop {
             let op = random.pick(Op::ALL);
             // Values and applications are in the pool already.
-            if matches!(op, Op::Apply | Op::BvValue | Op::ConstArray) {
+            let is_known = matches!(op, Op::Apply | Op::BvValue | Op::ConstArray);
+            if is_known || op.is_for_proofs() {
                 continue;
             }
             let params: Vec<u32> = (0..op.num_params()).map(|_| random.below(6) as u32).collect();

@@ -92,6 +92,13 @@ operators! {
     Store = "store",
     /// An array with the same element everywhere. The parameter is its sort.
     ConstArray = "const",
+
+    /// One bit of a bit-vector, as a truth value. The parameter is its place, from the
+    /// lowest. Only proofs have this operator and the next one, with the names that
+    /// Alethe gives them.
+    BitOf = "@bit_of",
+    /// The bit-vector with these truth values as bits, the lowest first.
+    FromBits = "@bbterm",
 }
 
 impl Op {
@@ -106,9 +113,15 @@ impl Op {
             | Op::RotateLeft
             | Op::RotateRight
             | Op::Repeat
-            | Op::ConstArray => 1,
+            | Op::ConstArray
+            | Op::BitOf => 1,
             _ => 0,
         }
+    }
+
+    /// Whether only proofs can have this operator.
+    pub fn is_for_proofs(self) -> bool {
+        matches!(self, Op::BitOf | Op::FromBits)
     }
 
     /// Whether the order of the arguments doesn't matter.

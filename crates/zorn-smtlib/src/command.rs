@@ -102,6 +102,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// How much there was of everything that a `pop` takes back.
+#[derive(Clone)]
 struct Scope {
     names: usize,
     sorts: usize,
@@ -110,7 +111,7 @@ struct Scope {
 }
 
 /// Reads the commands of one script, and remembers what its names mean.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Script {
     names: Names<Meaning>,
     sorts: Names<SortMeaning>,
@@ -234,7 +235,25 @@ impl Script {
         lexer: &'a mut Lexer<'t>,
     ) -> TermReader<'a, 't> {
         let (names, sorts) = (&mut self.names, &mut self.sorts);
-        TermReader { lexer, terms, names, sorts, named: Vec::new(), outer_name: None }
+        let (named, outer_name) = (Vec::new(), None);
+        TermReader { lexer, terms, names, sorts, named, outer_name, is_proof: false }
+    }
+
+    /// Read a term of a proof about this script. It can use the names of the script.
+    pub fn proof_term(
+        &mut self,
+        terms: &mut Terms,
+        text: &str,
+    ) -> std::result::Result<Term, String> {
+        let mut lexer = Lexer::new(text);
+        let mut reader = self.reader(terms, &mut lexer);
+        reader.is_proof = true;
+        reader.term().map_err(|wrong| wrong.message)
+    }
+
+    /// Give a term a name, like `(define-fun name () sort term)`.
+    pub fn name_term(&mut self, name: &str, term: Term) {
+        self.names.add(name, Meaning::Term(term));
     }
 
     /// Read a term that has no names in it that stay.

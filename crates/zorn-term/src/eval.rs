@@ -151,6 +151,8 @@ impl<'a> Evaluator<'a> {
                 let default = value(0).clone();
                 Value::Array(Arc::new(ArrayValue { entries: Default::default(), default }))
             }
+            BitOf => Value::Bool(bits(0).bit(terms.param(term, 0))),
+            FromBits => Value::Bits(Bits::from_bits(&bools().collect::<Vec<bool>>())),
         }
     }
 }
@@ -246,6 +248,20 @@ mod tests {
             let formula = terms.make(op, &args);
             assert_eq!(holds(&terms, formula), expected, "{op:?} {args:?}");
         }
+    }
+
+    #[test]
+    fn single_bits_make_the_number_again() {
+        let mut terms = Terms::new();
+        let five = number(&mut terms, 3, 5);
+        let bits: Vec<Term> =
+            (0..3).map(|place| terms.make_indexed(Op::BitOf, &[place], &[five])).collect();
+        assert_eq!([0, 1, 2].map(|place| holds(&terms, bits[place])), [true, false, true]);
+        let again = terms.make(Op::FromBits, &bits);
+        assert_eq!(terms.width(again), 3);
+        let value = Evaluator::new(&terms, &Model::default()).value(again);
+        assert_eq!(value, Value::Bits(Bits::new(3, 5)));
+        assert!(terms.add(Op::BitOf, &[3], &[five]).is_err());
     }
 
     #[test]

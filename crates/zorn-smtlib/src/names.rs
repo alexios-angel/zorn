@@ -43,6 +43,7 @@ pub(crate) struct SortMacro {
 
 /// Names with their meanings. A new meaning hides the one before it, until it is
 /// forgotten.
+#[derive(Clone)]
 pub(crate) struct Names<M> {
     numbers: FxHashMap<Box<str>, u32>,
     /// The meaning of each name, by its number.

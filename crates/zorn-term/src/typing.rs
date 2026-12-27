@@ -81,6 +81,14 @@ impl Terms {
                     _ => Err(format!("const needs an array sort, not {}", self.show_sort(sort))),
                 }
             }
+            BitOf => match self.takes_width(op, args, 1, 1)? {
+                width if u64::from(params[0]) < width => Ok(Sort::BOOL),
+                width => Err(format!("{width} bits have no place {}", params[0])),
+            },
+            FromBits => {
+                self.takes_bool(op, args, usize::MAX)?;
+                self.sort_of_width(op, args.len() as u64)
+            }
         }
     }
 

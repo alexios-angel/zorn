@@ -242,3 +242,17 @@ fn values_and_models_are_printed() {
 )";
     assert_eq!(shown, expected);
 }
+
+#[test]
+fn only_proofs_speak_about_single_bits() {
+    let mut session = Session::default();
+    session.read("(declare-const x (_ BitVec 2))");
+    let bits = "(@bbterm ((_ @bit_of 0) x) ((_ @bit_of 1) x))";
+    let expected = "1:15: unknown or unsupported function @bbterm";
+    assert_eq!(session.error(&format!("(assert (= x {bits}))")), expected);
+
+    let term = session.script.proof_term(&mut session.terms, bits).unwrap();
+    session.script.name_term("@t1", term);
+    let same = session.script.proof_term(&mut session.terms, "(= x @t1)").unwrap();
+    assert_eq!(show_term(&session.terms, same), format!("(= x {bits})"));
+}
