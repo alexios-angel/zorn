@@ -16,13 +16,14 @@ USES = {
     "zorn-array": "term",
     "zorn-bv": "sat term",
     "zorn-euf": "sat term",
+    "zorn-fp": "rewrite term",
     "zorn-proof": "rewrite sat smtlib term",
     "zorn-solver": "arith array bv euf proof rewrite sat term",
     "zorn-check": "proof rewrite smtlib term",
     "zorn-cli": "sat smtlib solver term",
     "zorn-py": "rewrite smtlib solver term",
 }
-THEORIES = ["zorn-arith", "zorn-array", "zorn-bv", "zorn-euf"]
+THEORIES = ["zorn-arith", "zorn-array", "zorn-bv", "zorn-euf", "zorn-fp"]
 
 # Crates that run a program while they are built, and what it does. It has to be read before
 # a crate is added here.
@@ -97,4 +98,4 @@ def test_crates_use_only_what_they_may():
 
 
 def test_no_theory_knows_another():
-    assert all(set(USES[theory].split()) <= {"sat", "term"} for theory in THEORIES)
+    assert all(set(USES[theory].split()) <= {"rewrite", "sat", "term"} for theory in THEORIES)

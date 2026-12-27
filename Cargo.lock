@@ -571,6 +571,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "zorn-fp"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+ "zorn-rewrite",
+ "zorn-term",
+]
+
+[[package]]
 name = "zorn-proof"
 version = "0.1.0"
 dependencies = [
