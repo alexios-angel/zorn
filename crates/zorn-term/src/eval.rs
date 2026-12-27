@@ -26,6 +26,11 @@ impl<'a> Evaluator<'a> {
         Evaluator { terms, model, values: FxHashMap::default() }
     }
 
+    /// Take this value for a term, and never look inside the term.
+    pub fn set(&mut self, term: Term, value: Value) {
+        self.values.insert(term, value);
+    }
+
     /// The value of a term.
     pub fn value(&mut self, term: Term) -> Value {
         let mut open = vec![term];
