@@ -12,3 +12,7 @@ Parts that come from other projects, each under its own licence:
 - crates/zorn-sat follows the search and the inprocessing of CaDiCaL
   (github.com/arminbiere/cadical) and takes its tuned constants from there.
   Copyright by the CaDiCaL authors, MIT. See LICENSES/CaDiCaL.txt.
+
+- crates/zorn-proof/src/circuits.rs builds the circuits that Carcara
+  (github.com/ufmg-smite/carcara) expects in a proof about bit-vectors.
+  Copyright by the Carcara authors, Apache-2.0. See LICENSE.
