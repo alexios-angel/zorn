@@ -199,6 +199,7 @@ impl<E: Encoder> Engine<E> {
         for formula in clauses.iter_mut().flatten() {
             *formula = cx.rewriter.rewrite(cx.terms, *formula);
         }
+        self.meanings.insert(term, clauses.concat());
         clauses.into_iter().try_for_each(|clause| {
             self.add_lemma(cx, &Lemma { rule: "la_definition", clause }, false)
         })

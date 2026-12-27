@@ -1,0 +1,11 @@
+; What a choice of numbers is has to count as part of a later question too.
+(declare-fun c1 () Bool)
+(declare-fun c2 () (Array Bool Bool))
+(declare-fun c3 () Int)
+(declare-fun c4 () Real)
+(declare-fun c7 () Int)
+(declare-fun c8 () Real)
+(check-sat-assuming (true true))
+(define-fun d11 ((a9 Int) (a10 Int)) (Array Bool Bool) (store c2 (> c7 c3) c1))
+(declare-fun f15 ((Array Bool Bool) Real) Bool)
+(check-sat-assuming (true (select (store (d11 c3 c7) (= c8 (ite (>= c8 c4 (- 2.42)) c4 c8)) true) (f15 c2 c8)) true))
