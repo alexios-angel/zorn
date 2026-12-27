@@ -25,6 +25,7 @@ mod encoder;
 mod engine;
 mod session;
 mod simplify;
+mod skeleton;
 
 pub use answer::{Answer, Limits, Reason};
 pub use session::{Core, Solver};

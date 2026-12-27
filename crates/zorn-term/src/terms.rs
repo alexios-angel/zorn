@@ -296,12 +296,21 @@ impl Terms {
 
     /// Replace terms by others of the same sort, wherever they occur.
     pub fn substitute(&mut self, root: Term, replaced: &FxHashMap<Term, Term>) -> Term {
+        self.substitute_all(&[root], replaced)[0]
+    }
+
+    /// Like [`Terms::substitute`] for many terms, which can share parts.
+    pub fn substitute_all(
+        &mut self,
+        roots: &[Term],
+        replaced: &FxHashMap<Term, Term>,
+    ) -> Vec<Term> {
         let mut results = replaced.clone();
         let mut order = Vec::new();
         let mut seen = FxHashSet::default();
         // The insides of replaced terms don't matter.
         self.visit(
-            &[root],
+            roots,
             |term| !replaced.contains_key(&term) && seen.insert(term),
             |term| order.push(term),
         );
@@ -310,7 +319,7 @@ impl Terms {
             let result = if args == self.args(term) { term } else { self.with_args(term, &args) };
             results.insert(term, result);
         }
-        results[&root]
+        roots.iter().map(|root| results[root]).collect()
     }
 
     /// The same operator with other arguments, which must have the same sorts.

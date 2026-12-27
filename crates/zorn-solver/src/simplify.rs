@@ -10,8 +10,10 @@ use zorn_proof::{Context, Textbook};
 use zorn_sat::Stop;
 use zorn_term::{Op, SortKind, Term, Terms};
 
+use crate::skeleton::use_structure;
+
 /// New definitions can lead to others. After this many rounds, the rest stays as it is.
-const MAX_ROUNDS: usize = 10;
+const MAX_ROUNDS: usize = 60;
 
 /// Simplifies the formulas of the open levels.
 #[derive(Default)]
@@ -116,7 +118,9 @@ impl Simplifier {
             let first = self.definitions.len();
             let rest = self.take_definitions(cx, &facts, start, &circular);
             if self.definitions.len() == first {
-                break;
+                let Some(others) = self.use_structure(cx, &rest)? else { break };
+                facts = others;
+                continue;
             }
             // These may contain constants that have a definition now.
             self.forget(start.simplified);
@@ -124,6 +128,21 @@ impl Simplifier {
             facts.extend(self.simplify_definitions(cx, first, &mut circular)?);
         }
         Ok(facts)
+    }
+
+    /// Other facts that follow from the structure of these, if there are any. They have no
+    /// proofs, so a proof has to do without them.
+    fn use_structure(
+        &mut self,
+        cx: &mut Context<'_>,
+        facts: &[Term],
+    ) -> Result<Option<Vec<Term>>, Stop> {
+        if self.proof.is_some() {
+            return Ok(None);
+        }
+        let (others, steps) = use_structure(cx.terms, facts);
+        cx.budget.spend(steps, || cx.terms.bytes())?;
+        Ok(others)
     }
 
     /// Use the definitions from this place on in all the others. Returns those that lead

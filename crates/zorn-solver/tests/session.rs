@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use zorn_solver::{Answer, Limits, Reason, Solver, Stop};
-use zorn_term::{Bits, Op, Sort, Term, Value};
+use zorn_term::{Bits, Op, Sort, Term, Terms, Value};
 
 const STOPPED: fn(Stop) -> Answer = |stop| Answer::Unknown(Reason::Stopped(stop));
 
@@ -103,23 +103,32 @@ fn a_question_can_be_stopped_anywhere_and_asked_again() {
     }
 }
 
-/// Each definition only shows once the one before it is known. The simplifier gives up
-/// on so many, and the search has to finish the work.
+/// Formulas that make 80 numbers 1, and what they say about the last one. Each definition
+/// only shows once the one before it is known.
+fn chain_of_definitions(terms: &mut Terms) -> (Vec<Term>, Term) {
+    let word = terms.bit_vec_sort(8);
+    let [one, two] = [1, 2].map(|number| terms.bits(&Bits::new(8, number)));
+    let mut formulas = Vec::new();
+    let mut is_small = terms.bool(true);
+    let mut is_one = is_small;
+    for place in 0..80 {
+        let x = terms.constant(&format!("x{place}"), word);
+        let other = terms.constant(&format!("q{place}"), Sort::BOOL);
+        is_one = terms.make(Op::Eq, &[x, one]);
+        formulas.push(terms.make(Op::Ite, &[is_small, is_one, other]));
+        is_small = terms.make(Op::BvUlt, &[x, two]);
+    }
+    (formulas, is_one)
+}
+
+/// The simplifier gives up on so many, and the search has to finish the work.
 #[test]
 fn long_chains_of_definitions_keep_their_meaning() {
     let mut solver = Solver::new();
-    let terms = solver.terms_mut();
-    let mut constants = |name: &str| -> Vec<Term> {
-        (0..40).map(|place| terms.constant(&format!("{name}{place}"), Sort::BOOL)).collect()
-    };
-    let (chain, other) = (constants("p"), constants("q"));
-    solver.assert(chain[0]);
-    for (pair, &other) in chain.windows(2).zip(&other) {
-        let next = solver.terms_mut().make(Op::Ite, &[pair[0], pair[1], other]);
-        solver.assert(next);
-    }
+    let (formulas, last) = chain_of_definitions(solver.terms_mut());
+    formulas.into_iter().for_each(|formula| solver.assert(formula));
     assert_eq!(solver.check(&[], &Limits::default()), Answer::Sat);
-    let not_last = solver.terms_mut().make(Op::Not, &[chain[39]]);
+    let not_last = solver.terms_mut().make(Op::Not, &[last]);
     assert_eq!(solver.check(&[not_last], &Limits::default()), Answer::Unsat);
     assert_eq!(solver.core().assumptions, [0]);
 }
@@ -137,6 +146,26 @@ fn a_constant_can_have_a_definition_after_a_circular_one() {
     for formula in [
         terms.make(Op::Eq, &[x, result]),
         terms.make(Op::Eq, &[x, five]),
+        terms.make(Op::BvUlt, &[x, three]),
+    ] {
+        solver.assert(formula);
+    }
+    assert_eq!(solver.check(&[], &Limits::default()), Answer::Unsat);
+    assert!(solver.statistics().contains(&("variables", 0)), "{:?}", solver.statistics());
+}
+
+/// Whether `a` holds or not, `x` is 5, and then there is nothing to search.
+#[test]
+fn what_all_cases_say_is_a_fact() {
+    let mut solver = Solver::new();
+    let terms = solver.terms_mut();
+    let word = terms.bit_vec_sort(8);
+    let (x, a) = (terms.constant("x", word), terms.constant("a", Sort::BOOL));
+    let [three, five] = [3, 5].map(|number| terms.bits(&Bits::new(8, number)));
+    let is_five = terms.make(Op::Eq, &[x, five]);
+    for formula in [
+        terms.make(Op::Or, &[a, is_five]),
+        terms.make(Op::Implies, &[a, is_five]),
         terms.make(Op::BvUlt, &[x, three]),
     ] {
         solver.assert(formula);
