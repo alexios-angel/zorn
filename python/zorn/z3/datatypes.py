@@ -13,6 +13,7 @@ from zorn.z3.terms import (
     SortRef,
     get_args,
     guarded,
+    quoted,
     refuse,
 )
 
@@ -110,8 +111,8 @@ def declare_datatypes(sorts: Sequence[SortRef]) -> str:
     for sort in sorts:
         rows = []
         for constructor, fields, _ in sort.handle.constructors:
-            shown = [f"({field.name} {field.sorts[-1]})" for field in fields]
-            rows.append(f"({' '.join([constructor.name, *shown])})")
+            shown = [f"({quoted(field.name)} {field.sorts[-1]})" for field in fields]
+            rows.append(f"({' '.join([quoted(constructor.name), *shown])})")
         names.append(f"({sort} 0)")
         bodies.append(f"({' '.join(rows)})")
     return f"(declare-datatypes ({' '.join(names)}) ({' '.join(bodies)}))"

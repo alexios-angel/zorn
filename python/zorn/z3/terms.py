@@ -402,6 +402,11 @@ def wrap_sort(handle: zorn.Sort) -> SortRef:
     return ArraySortRef(handle) if handle.parts is not None else SortRef(handle)
 
 
+def quoted(name: str) -> str:
+    """Return a name as SMT-LIB writes it: between bars, if it has a space in it."""
+    return str(zorn.Const(name, zorn.BoolSort()))
+
+
 class FuncDeclRef(AstRef):
     """A declared function or constant, or an operator with its sorts."""
 
@@ -443,7 +448,7 @@ class FuncDeclRef(AstRef):
     def sexpr(self) -> str:
         """Return the declaration in SMT-LIB."""
         sorts = " ".join(map(str, self.sorts[:-1]))
-        return f"(declare-fun {self.name()} ({sorts}) {self.sorts[-1]})"
+        return f"(declare-fun {quoted(self.name())} ({sorts}) {self.sorts[-1]})"
 
     def kind(self) -> int:
         """Return Z3's number for the operator."""

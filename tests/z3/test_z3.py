@@ -475,6 +475,21 @@ def test_a_script_declares_no_bound_variables():
     assert again.check() == z3.sat
 
 
+def test_names_with_spaces_in_a_script():
+    some = z3.DeclareSort("some thing")
+    pair = z3.Datatype("a pair")
+    pair.declare("make it", ("the first", some), ("the second", z3.IntSort()))
+    pair = pair.create()
+    f = z3.Function("f of", pair, z3.BoolSort())
+    thing, both = z3.Const("one thing", some), z3.Const("both", pair)
+    solver = z3.Solver()
+    solver.add(f(both), both == pair.constructor(0)(thing, 7), z3.Not(f(both)))
+    again = z3.Solver()
+    again.from_string(solver.to_smt2())
+    assert again.sexpr() == solver.sexpr()
+    assert again.check() == z3.unsat
+
+
 def test_the_universe_has_elements_without_a_name():
     sort = z3.DeclareSort("Universe")
     a, b = z3.Consts("a b", sort)

@@ -19,7 +19,7 @@ from zorn.z3.terms import *  # noqa: F403
 _HELPERS = (
     *("KINDS", "LIMITS", "R", "apply", "coerce", "declarations", "declare_datatypes"),
     *("float_defaults", "get_args", "guarded", "wrap_function"),
-    *("options", "read_float", "refuse"),
+    *("options", "read_float", "refuse", "quoted"),
 )
 # Everything that these files define themselves, and no helper that they only use.
 __all__ = [
