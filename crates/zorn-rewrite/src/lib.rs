@@ -26,5 +26,6 @@ mod sum;
 
 pub use facts::Facts;
 pub use linear::solve_equation;
+pub use quantifier::known_value;
 pub use rewriter::{Reason, Rewriter, letters};
 pub use rules::{RULES, RuleText};

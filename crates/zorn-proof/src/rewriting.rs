@@ -1,6 +1,8 @@
 //! Steps for what the rewriter did.
 
-use zorn_rewrite::{RULES, Reason, letters};
+use std::slice;
+
+use zorn_rewrite::{RULES, Reason, known_value, letters};
 use zorn_term::{Op, Term, Terms};
 
 use crate::proof::{Arg, Step, StepId};
@@ -51,7 +53,7 @@ impl Textbook {
         let (mut premises, mut args) = (Vec::new(), Vec::new());
         let rule = match reason {
             Reason::Arguments => {
-                premises.extend(terms.args(term).iter().filter_map(|arg| self.rewritten[arg]));
+                premises.extend(meant(terms, term).iter().filter_map(|arg| self.rewritten[arg]));
                 "cong"
             }
             Reason::Rule(rule) => {
@@ -64,10 +66,24 @@ impl Textbook {
             Reason::Conjunction => "conjunction",
             Reason::Sum | Reason::Product => "polynomial",
             Reason::Order => "commute",
-            Reason::Quantifier => "quantifier",
+            Reason::Quantifier => {
+                let known = known_value(terms, term);
+                args.extend(known.into_iter().flat_map(<[Term; 2]>::from).map(Arg::Term));
+                "quantifier"
+            }
             Reason::Number => "number",
         };
         let equation = terms.make(Op::Eq, &[term, next]);
         self.proof.add(Step { clause: vec![equation], rule, premises, args })
+    }
+}
+
+/// The arguments that a term gets its meaning from. A quantifier's variables stay as they are,
+/// and its patterns mean nothing.
+pub(crate) fn meant(terms: &Terms, term: Term) -> &[Term] {
+    if terms.is_quantifier(term) {
+        slice::from_ref(&terms.args(term)[terms.param(term, 0) as usize])
+    } else {
+        terms.args(term)
     }
 }

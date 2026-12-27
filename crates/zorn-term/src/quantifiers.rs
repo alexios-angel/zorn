@@ -8,6 +8,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::op::Op;
+use crate::sort::Sort;
 use crate::terms::{Signature, Term, Terms};
 
 impl Terms {
@@ -29,6 +30,12 @@ impl Terms {
         &self.signature_of(self.param(var, 1)).name
     }
 
+    /// The variable with this name, number and sort. Only proofs write variables this way.
+    pub fn variable(&mut self, name: &str, number: u32, sort: Sort) -> Term {
+        let function = self.declare(name, &[], sort);
+        self.make_indexed(Op::Var, &[number, function.index()], &[])
+    }
+
     /// Bind constants in a formula and in its patterns, which are terms with the operator
     /// [`Op::Pattern`]. The constants become variables with their names.
     pub fn quantify(
@@ -48,8 +55,7 @@ impl Terms {
             let function = function.ok_or("only a constant can become a variable")?;
             // A fresh constant shares its name with others, and the variable is the same.
             let Signature { name, result, .. } = self.signature(function).clone();
-            let function = self.declare(&name, &[], result);
-            let var = self.make_indexed(Op::Var, &[number, function.index()], &[]);
+            let var = self.variable(&name, number, result);
             if replaced.insert(constant, var).is_some() {
                 return Err("a quantifier can't bind the same constant twice".into());
             }

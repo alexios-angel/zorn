@@ -93,7 +93,7 @@ numbers.
 - Unknown integers and reals can't be multiplied or divided by each other.
 - Floating-point numbers can't be turned into reals or back unless they are known, and arrays of them
   can't be compared.
-- There are no proofs yet about floating-point numbers or quantifiers.
+- There are no proofs yet about floating-point numbers.
 - For some questions with quantifiers there is no way to know when to stop, so set a limit. A model
   says how many elements each declared sort has, in a comment.
 

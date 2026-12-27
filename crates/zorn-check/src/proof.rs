@@ -9,6 +9,7 @@ use zorn_smtlib::Script;
 use zorn_term::{Op, Rational, SortKind, Term, Terms};
 
 use crate::arrays::is_read;
+use crate::instances::{self, Examples};
 use crate::replay::inside;
 use crate::rewriting::{
     is_commuted, is_definition, is_evaluation, is_rewrite, is_same_conjunction, unquoted,
@@ -24,7 +25,8 @@ pub(crate) fn check_proof(
     proof: &str,
 ) -> Result<(), String> {
     let facts = facts.iter().copied().collect();
-    let mut checker = Checker { terms, script, facts, clauses: HashMap::new() };
+    let (clauses, examples) = (HashMap::new(), Examples::default());
+    let mut checker = Checker { terms, script, facts, clauses, examples };
     let mut is_contradiction = false;
     for item in inside(proof) {
         is_contradiction = checker.item(item).map_err(|error| format!("{error}: {item}"))?;
@@ -38,6 +40,7 @@ struct Checker<'a, 'p> {
     facts: HashSet<Term>,
     /// What each step says.
     clauses: HashMap<&'p str, Vec<Term>>,
+    examples: Examples,
 }
 
 impl<'p> Checker<'_, 'p> {
@@ -45,7 +48,7 @@ impl<'p> Checker<'_, 'p> {
     fn item(&mut self, item: &'p str) -> Result<bool, String> {
         let (name, clause) = match inside(item)[..] {
             ["define-fun", name, "()", _, term] => {
-                let term = self.term(term)?;
+                let term = self.definition(term)?;
                 self.script.name_term(name, term);
                 return Ok(false);
             }
@@ -94,6 +97,19 @@ impl<'p> Checker<'_, 'p> {
         if is_right { Ok(clause) } else { Err("this step is wrong".into()) }
     }
 
+    /// What a name stands for. `(@quantifiers_skolemize formula n)` is a value of the variable
+    /// with this place for which the formula is false, if it is false at all.
+    fn definition(&mut self, text: &str) -> Result<Term, String> {
+        match inside(text)[..] {
+            ["@quantifiers_skolemize", formula, place] => {
+                let formula = self.term(formula)?;
+                let place = place.parse().map_err(|_| "this isn't the place of a variable")?;
+                self.examples.add(self.terms, formula, place)
+            }
+            _ => self.term(text),
+        }
+    }
+
     fn term(&mut self, text: &str) -> Result<Term, String> {
         self.script.proof_term(self.terms, text)
     }
@@ -135,7 +151,7 @@ impl<'p> Checker<'_, 'p> {
         })
     }
 
-    /// Whether a rule about the meaning of numbers allows this step. There is no answer for
+    /// Whether a rule about numbers or quantifiers allows this step. There is no answer for
     /// other rules.
     fn is_right_lemma(
         &mut self,
@@ -152,6 +168,14 @@ impl<'p> Checker<'_, 'p> {
                 numbers::is_contradiction(self.terms, clause, &factors)?
             }
             "la_equality" => numbers::is_equality(self.terms, clause),
+            "forall_inst" => {
+                let chosen = self.term_list(args)?;
+                instances::is_instance(self.terms, clause, &chosen)
+            }
+            "forall_example" => {
+                let chosen = self.term_list(args)?;
+                self.examples.is_example(self.terms, clause, &chosen)
+            }
             "la_definition" => numbers::is_definition(self.terms, clause),
             _ => return Ok(None),
         }))
@@ -179,7 +203,14 @@ impl<'p> Checker<'_, 'p> {
                 let next = |at: Term, &[from, to]: &[Term; 2]| (at == from).then_some(to);
                 premises.iter().try_fold(a, next) == Some(b)
             }
+            "cong" if self.terms.is_quantifier(a) && self.terms.is_quantifier(b) => {
+                instances::is_replacement(self.terms, [a, b], &premises)
+            }
             "cong" => self.is_replacement([a, b], &premises),
+            "quantifier" => {
+                let known = self.term_list(args)?;
+                instances::is_same(self.terms, a, b, &known)
+            }
             "evaluate" => is_evaluation(self.terms, a, b),
             "define" => is_definition(self.terms, a, b),
             "conjunction" => is_same_conjunction(self.terms, a, b),
@@ -330,7 +361,9 @@ impl<'p> Checker<'_, 'p> {
     fn is_congruence(&self, clause: &[Term]) -> bool {
         let Some((conditions, [a, b])) = self.implication(clause) else { return false };
         let pairs = self.terms.args(a).iter().zip(self.terms.args(b));
-        self.is_same_operator(a, b)
+        // What is equal for one value of a variable may not be for the others.
+        !self.terms.is_quantifier(a)
+            && self.is_same_operator(a, b)
             && self.terms.args(a).len() == conditions.len()
             && conditions
                 .iter()

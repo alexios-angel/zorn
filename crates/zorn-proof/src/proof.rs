@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_smtlib::write_term;
-use zorn_term::{Op, Term, Terms};
+use zorn_term::{Op, Term, Terms, quoted};
 
 /// The number of a step.
 pub type StepId = u32;
@@ -37,6 +37,9 @@ pub struct Step {
 #[derive(Clone, Default, Debug)]
 pub struct Proof {
     steps: Vec<Step>,
+    /// The constants that stand for examples of quantified formulas: values for which these are
+    /// false. Each comes with its formula, and with the place of its variable there.
+    examples: FxHashMap<Term, (Term, usize)>,
 }
 
 impl Proof {
@@ -44,6 +47,13 @@ impl Proof {
     pub(crate) fn add(&mut self, step: Step) -> StepId {
         self.steps.push(step);
         self.steps.len() as StepId - 1
+    }
+
+    /// Remember what these constants stand for.
+    pub(crate) fn add_example(&mut self, quantifier: Term, constants: &[Term]) {
+        for (place, &constant) in constants.iter().enumerate() {
+            self.examples.insert(constant, (quantifier, place));
+        }
     }
 
     /// The steps so far, in order.
@@ -73,13 +83,14 @@ impl Proof {
             step.premises.iter_mut().for_each(|premise| *premise = numbers[*premise as usize]);
             step
         };
-        Proof { steps: order.iter().map(renumbered).collect() }
+        let steps = order.iter().map(renumbered).collect();
+        Proof { steps, examples: self.examples }
     }
 
     /// The proof as text. Terms that occur more than once are written once, with
     /// `define-fun`.
     pub fn show(&self, terms: &Terms) -> String {
-        let mut writer = Writer::new(terms, &self.steps);
+        let mut writer = Writer::new(terms, self);
         for (id, step) in self.steps.iter().enumerate() {
             writer.step(id, step);
         }
@@ -98,6 +109,7 @@ fn terms_of(step: &Step) -> Vec<Term> {
 
 struct Writer<'a> {
     terms: &'a Terms,
+    proof: &'a Proof,
     text: String,
     /// How often each term is used.
     uses: FxHashMap<Term, u32>,
@@ -106,17 +118,18 @@ struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
-    fn new(terms: &'a Terms, steps: &[Step]) -> Writer<'a> {
+    fn new(terms: &'a Terms, proof: &'a Proof) -> Writer<'a> {
         let mut uses: FxHashMap<Term, u32> = FxHashMap::default();
         let is_new = |term| {
             let count = uses.entry(term).or_default();
             *count += 1;
             *count == 1
         };
-        let roots: Vec<Term> = steps.iter().flat_map(terms_of).collect();
-        terms.visit(&roots, is_new, |_| {});
+        let mut roots: Vec<Term> = proof.steps.iter().flat_map(terms_of).collect();
+        roots.extend(proof.examples.values().map(|(quantifier, _)| quantifier));
+        terms.visit_all(&roots, is_new, |_| {});
         let (names, seen) = (FxHashMap::default(), FxHashSet::default());
-        Writer { terms, text: String::new(), uses, names, seen }
+        Writer { terms, proof, text: String::new(), uses, names, seen }
     }
 
     fn push(&mut self, text: std::fmt::Arguments<'_>) {
@@ -127,27 +140,70 @@ impl<'a> Writer<'a> {
         write_term(&mut self.text, self.terms, term, &mut self.names);
     }
 
-    /// Give names to the terms of a step that are used again.
-    fn define(&mut self, step: &Step) {
+    /// Give names to what these terms are made of, if it's used again or if only a name can say
+    /// what it is.
+    fn define(&mut self, roots: &[Term]) {
         let mut new = Vec::new();
         let is_new = |term| self.seen.insert(term);
-        self.terms.visit(&terms_of(step), is_new, |term| new.push(term));
+        self.terms.visit_all(roots, is_new, |term| new.push(term));
         for term in new {
+            let sort = self.terms.show_sort(self.terms.sort(term));
             // The name of a negation wouldn't be shorter.
-            let is_short = self.terms.args(term).is_empty() || self.terms.op(term) == Op::Not;
-            if self.uses[&term] > 1 && !is_short {
-                let name = format!("@t{}", self.names.len() + 1);
-                let sort = self.terms.show_sort(self.terms.sort(term));
-                self.push(format_args!("(define-fun {name} () {sort} "));
-                self.term(term);
-                self.push(format_args!(")\n"));
+            let is_short = self.terms.args(term).is_empty()
+                || matches!(self.terms.op(term), Op::Not | Op::Pattern);
+            if self.terms.op(term) == Op::Var {
+                let name = format!("(as {} {sort})", self.variable(term));
                 self.names.insert(term, name);
+            } else if let Some(&(quantifier, place)) = self.proof.examples.get(&term) {
+                // ponytail: this calls itself once for each example that leads to another one.
+                self.define(&[quantifier]);
+                let quantifier = self.names[&quantifier].clone();
+                let text = format!("(@quantifiers_skolemize {quantifier} {place})");
+                self.name(term, |writer| writer.text.push_str(&text));
+            } else if self.terms.is_quantifier(term) {
+                self.name(term, |writer| writer.quantifier(term));
+            } else if self.uses[&term] > 1 && !is_short {
+                self.name(term, |writer| writer.term(term));
             }
         }
     }
 
+    /// Give a term a name, with the text that says what it is.
+    fn name(&mut self, term: Term, write: impl FnOnce(&mut Self)) {
+        let name = format!("@t{}", self.names.len() + 1);
+        let sort = self.terms.show_sort(self.terms.sort(term));
+        self.push(format_args!("(define-fun {name} () {sort} "));
+        write(self);
+        self.push(format_args!(")\n"));
+        self.names.insert(term, name);
+    }
+
+    /// The name of a variable has its number, because steps speak about the insides of
+    /// quantifiers too.
+    fn variable(&self, var: Term) -> String {
+        let name = self.terms.variable_name(var);
+        quoted(&format!("{name}@{}", self.terms.param(var, 0))).to_string()
+    }
+
+    fn quantifier(&mut self, term: Term) {
+        let (vars, body, patterns) = self.terms.quantifier(term);
+        self.push(format_args!("({} (", self.terms.op(term).name()));
+        for &var in vars {
+            let sort = self.terms.show_sort(self.terms.sort(var));
+            self.push(format_args!("({} {sort})", self.variable(var)));
+        }
+        self.push(format_args!(") {}", if patterns.is_empty() { "" } else { "(! " }));
+        self.term(body);
+        for &pattern in patterns {
+            self.push(format_args!(" :pattern ("));
+            self.terms.args(pattern).iter().for_each(|&part| self.term(part));
+            self.push(format_args!(")"));
+        }
+        self.push(format_args!("{}", if patterns.is_empty() { ")" } else { "))" }));
+    }
+
     fn step(&mut self, id: usize, step: &Step) {
-        self.define(step);
+        self.define(&terms_of(step));
         if step.rule == "assume" {
             self.push(format_args!("(assume s{id} "));
             self.term(step.clause[0]);
@@ -177,5 +233,28 @@ impl<'a> Writer<'a> {
             self.push(format_args!(")"));
         }
         self.push(format_args!(")\n"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zorn_term::{Op, Sort, Terms};
+
+    use super::{Proof, Step};
+
+    #[test]
+    fn a_formula_is_written_before_its_example() {
+        let mut terms = Terms::new();
+        let [x, y, example] = ["x", "y", "e"].map(|name| terms.fresh(name, Sort::INT));
+        let less = terms.make(Op::Lt, &[x, y]);
+        let all = terms.quantify(Op::Forall, &[x], less, &[]).unwrap();
+        let clause = vec![terms.make(Op::Lt, &[example, y])];
+        let mut proof = Proof::default();
+        proof.add(Step { clause, rule: "assume", premises: Vec::new(), args: Vec::new() });
+        proof.add_example(all, &[example]);
+        let text = proof.show(&terms).to_string();
+        let places = ["(forall ", "(@quantifiers_skolemize @t", "(assume "];
+        let places = places.map(|part| text.find(part).expect(part));
+        assert!(places.is_sorted(), "{text}");
     }
 }

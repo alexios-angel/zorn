@@ -74,18 +74,35 @@ fn variables(terms: &Terms, term: Term) -> FxHashSet<Term> {
 /// `(forall x (not (and (= x t) rest)))` only says something about `t`, so it can take the
 /// place of `x`.
 fn without_known(terms: &mut Terms, vars: &[Term], body: Term, patterns: &[Term]) -> Option<Term> {
-    let inside = terms.args(body)[0];
-    let parts = match terms.op(inside) {
-        Op::And => terms.args(inside).to_vec(),
-        _ => vec![inside],
-    };
-    let (var, value) = parts.into_iter().find_map(|part| known_variable(terms, vars, part))?;
+    let (var, value) = known_in_body(terms, vars, body)?;
     let replaced = [(var, value)].into_iter().collect();
     let roots = [&[body], patterns].concat();
     let new = terms.substitute_all(&roots, &replaced);
     let vars: Vec<Term> = vars.iter().copied().filter(|&other| other != var).collect();
     // A pattern may have a variable from the value now that is bound further out.
     Some(for_all(terms, &vars, new[0], &new[1..]))
+}
+
+/// The variable that the simplest form of a quantifier lacks because its value is known, and that
+/// value.
+pub fn known_value(terms: &mut Terms, quantifier: Term) -> Option<(Term, Term)> {
+    let (vars, body, _) = terms.quantifier(quantifier);
+    let vars = vars.to_vec();
+    let used = variables(terms, body);
+    let is_last_step = terms.op(quantifier) == Op::Forall
+        && terms.op(body) == Op::Not
+        && vars.iter().all(|var| used.contains(var));
+    if is_last_step { known_in_body(terms, &vars, body) } else { None }
+}
+
+/// The same for a body that is `(not (and ...))`.
+fn known_in_body(terms: &mut Terms, vars: &[Term], body: Term) -> Option<(Term, Term)> {
+    let inside = terms.args(body)[0];
+    let parts = match terms.op(inside) {
+        Op::And => terms.args(inside).to_vec(),
+        _ => vec![inside],
+    };
+    parts.into_iter().find_map(|part| known_variable(terms, vars, part))
 }
 
 /// The variable that a formula gives a value to, and the value.

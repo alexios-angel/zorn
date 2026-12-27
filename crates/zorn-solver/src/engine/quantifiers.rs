@@ -29,8 +29,8 @@ pub(super) struct Quantifier {
     open: Vec<Term>,
     /// The values that it was tried for.
     instances: FxHashSet<Vec<Term>>,
-    /// Whether there is a name for an example that makes it false.
-    has_example: bool,
+    /// Names for an example that makes it false, once it has some.
+    example: Option<Vec<Term>>,
     /// Whether there are other quantifiers in its body.
     is_nested: bool,
 }
@@ -43,7 +43,7 @@ impl Quantifier {
         let instances = FxHashSet::default();
         let is_nested = has_quantifier(terms, &[terms.quantifier(term).1]);
         let open = open_terms(terms, term);
-        Quantifier { term, triggers, open, instances, has_example: false, is_nested }
+        Quantifier { term, triggers, open, instances, example: None, is_nested }
     }
 }
 
@@ -205,7 +205,7 @@ impl Engine<Circuits> {
         let known = self.known(cx.terms);
         let mut formulas = Vec::new();
         for &(place, is_true) in &known.quantifiers {
-            if !is_true && !self.quantifiers[place].has_example {
+            if !is_true && self.quantifiers[place].example.is_none() {
                 formulas.push(self.add_example(cx, place)?);
             }
         }
@@ -338,10 +338,20 @@ impl Engine<Circuits> {
         }
     }
 
+    /// What was said about quantifiers: each with the terms that were chosen for its variables,
+    /// and whether these are an example that makes it false.
+    pub(super) fn instances(&self) -> Vec<(Term, Vec<Term>, bool)> {
+        let of_one = |one: &Quantifier| {
+            let example = one.example.iter().map(|names| (one.term, names.clone(), true));
+            let instances = one.instances.iter().map(|chosen| (one.term, chosen.clone(), false));
+            example.chain(instances).collect::<Vec<_>>()
+        };
+        self.quantifiers.iter().flat_map(of_one).collect()
+    }
+
     /// Name values for which a quantified formula is false, if it is false at all.
     fn add_example(&mut self, cx: &mut Context<'_>, place: usize) -> Result<Term, Reason> {
         let term = self.quantifiers[place].term;
-        self.quantifiers[place].has_example = true;
         let vars = cx.terms.quantifier(term).0.to_vec();
         let mut names = Vec::new();
         for var in vars {
@@ -350,6 +360,7 @@ impl Engine<Circuits> {
         }
         let body = cx.terms.instantiate(term, &names);
         let is_false = cx.terms.make(Op::Not, &[body]);
+        self.quantifiers[place].example = Some(names);
         self.add_quantifier_lemma(cx, term, vec![term, is_false], "forall_example")
     }
 

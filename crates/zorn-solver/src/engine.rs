@@ -641,8 +641,9 @@ impl Engine<Circuits> {
         self.assert(cx, formula, None)
     }
 
-    /// Those of the facts that contradict each other.
-    fn contradiction(cx: &mut Context<'_>, facts: &[Term]) -> Result<Vec<Term>, Reason> {
+    /// Those of the facts that contradict each other, and the instances of quantifiers that the
+    /// search needed to find that out.
+    fn contradiction(cx: &mut Context<'_>, facts: &[Term]) -> Result<Contradiction, Reason> {
         let mut engine = Engine::<Circuits>::default();
         let lits = facts.iter().map(|&fact| engine.literal(cx, fact));
         let lits = lits.collect::<Result<Vec<Lit>, Reason>>()?;
@@ -651,30 +652,29 @@ impl Engine<Circuits> {
         }
         let is_needed = |lit: &Lit| engine.failed().contains(lit);
         let needed = facts.iter().zip(&lits).filter(|(_, lit)| is_needed(lit));
-        Ok(needed.map(|(&fact, _)| fact).collect())
+        Ok((needed.map(|(&fact, _)| fact).collect(), engine.instances()))
     }
 }
+
+/// Facts, and instances of quantifiers.
+type Contradiction = (Vec<Term>, Vec<(Term, Vec<Term>, bool)>);
 
 impl Engine<Textbook> {
     /// Prove that these formulas have no model.
     pub(crate) fn prove(cx: &mut Context<'_>, formulas: &[Term]) -> Result<Proof, Reason> {
-        let is_about_floats = |term| match cx.terms.sort_kind(cx.terms.sort(term)) {
-            SortKind::Rounding | SortKind::Float(_) => true,
-            _ => cx.terms.op(term).is_about_floats(),
-        };
-        if cx.terms.has_floats() && has_term(cx.terms, formulas, is_about_floats) {
-            return Err(Reason::Unsupported("a proof about floating-point numbers".into()));
-        }
-        if has_quantifier(cx.terms, formulas) {
-            return Err(Reason::Unsupported("a proof about quantifiers".into()));
-        }
+        refuse_floats(cx.terms, formulas)?;
         let (facts, encoder) = Simplifier::add_with_reasons(cx, formulas)?;
-        let needed = Engine::<Circuits>::contradiction(cx, &facts)?;
+        let (needed, instances) = Engine::<Circuits>::contradiction(cx, &facts)?;
         let mut engine = Engine { encoder, ..Engine::default() };
         engine.sat.record_proof();
         for fact in needed {
             engine.count_bytes(cx);
             engine.encoder.assert(cx, &mut engine.sat, fact)?;
+            engine.meet_leaves(cx)?;
+        }
+        for (quantifier, chosen, is_example) in instances {
+            engine.count_bytes(cx);
+            engine.encoder.instance(cx, &mut engine.sat, quantifier, &chosen, is_example)?;
             engine.meet_leaves(cx)?;
         }
         while let Some(broken) = engine.try_model(cx, &[])? {
@@ -684,6 +684,17 @@ impl Engine<Textbook> {
         }
         Ok(engine.encoder.proof(cx.terms, &engine.sat))
     }
+}
+
+fn refuse_floats(terms: &Terms, formulas: &[Term]) -> Result<(), Reason> {
+    let is_about_floats = |term| match terms.sort_kind(terms.sort(term)) {
+        SortKind::Rounding | SortKind::Float(_) => true,
+        _ => terms.op(term).is_about_floats(),
+    };
+    if terms.has_floats() && has_term(terms, formulas, is_about_floats) {
+        return Err(Reason::Unsupported("a proof about floating-point numbers".into()));
+    }
+    Ok(())
 }
 
 /// Whether there is such a term in the formulas.

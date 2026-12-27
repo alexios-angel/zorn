@@ -196,8 +196,8 @@ fn faults_dont_come_back() {
         let (reply, _) = run(&["-in", "-T:20"], &script);
         let checked = zorn_check::replay::check_replies(&script, &reply)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        // Not every quantifier can be tried for all values, and there are no proofs about them.
-        let num_checked = [checked.models + checked.open_models, checked.proofs + checked.refused];
+        // Not every quantifier can be tried for all values.
+        let num_checked = [checked.models + checked.open_models, checked.proofs];
         assert_eq!(checked.answers[..2], num_checked, "{}", path.display());
         assert_eq!(checked.answers[2], 0, "{}", path.display());
         num_scripts += 1;

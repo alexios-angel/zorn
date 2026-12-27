@@ -200,8 +200,10 @@ impl<'t> TermReader<'_, 't> {
             let name = self.lexer.symbol()?;
             let sort = self.sort()?;
             self.lexer.close()?;
-            // For a proof, two formulas are the same if only the names of variables differ.
-            vars.push(self.terms.fresh(if self.is_proof { "" } else { name }, sort));
+            vars.push(match self.numbered(name, sort) {
+                Some(var) => var,
+                None => self.terms.fresh(name, sort),
+            });
             names.push(name);
             if self.lexer.skip_if(Token::Close)? {
                 break;
@@ -213,6 +215,13 @@ impl<'t> TermReader<'_, 't> {
         }
         let [names, named, patterns] = before;
         Ok(Open::Quantifier(Quantifier { op, vars, names, named, patterns }))
+    }
+
+    /// The variable `name@number` of a proof. The steps of a proof can speak about the inside of a
+    /// quantifier, so its variables need names that mean the same everywhere.
+    fn numbered(&mut self, name: &str, sort: Sort) -> Option<Term> {
+        let (name, number) = name.rsplit_once('@').filter(|_| self.is_proof)?;
+        Some(self.terms.variable(name, number.parse().ok()?, sort))
     }
 
     /// Bind the variables of a quantifier, after its body was read.
@@ -230,7 +239,12 @@ impl<'t> TermReader<'_, 't> {
             return self.lexer.wrong("a term with a name can't contain variables of a quantifier");
         }
         let patterns = self.patterns.split_off(patterns);
-        let result = self.terms.quantify(op, &vars, body, &patterns);
+        let result = if vars.iter().all(|&var| self.terms.op(var) == Op::Var) {
+            let args = [&vars[..], &[body], &patterns].concat();
+            self.terms.add(op, &[vars.len() as u32], &args)
+        } else {
+            self.terms.quantify(op, &vars, body, &patterns)
+        };
         result.or_else(|error| self.lexer.wrong(error))
     }
 
@@ -329,6 +343,9 @@ impl<'t> TermReader<'_, 't> {
         let at = self.lexer.at;
         let sort = self.sort()?;
         self.lexer.close()?;
+        if let Some(var) = self.numbered(name, sort) {
+            return Ok(var);
+        }
         self.lexer.at = at;
         let term = self.atom(Token::Symbol(name))?;
         if self.terms.sort(term) == sort {

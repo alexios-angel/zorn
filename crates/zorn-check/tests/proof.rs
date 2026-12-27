@@ -624,3 +624,171 @@ fn factors_have_to_give_a_contradiction() {
         assert_eq!(is_right(&step), is_expected, "{step}");
     }
 }
+
+/// Whether steps are right in which `X` and `Y` stand for variables with the numbers 1 and 0.
+fn is_right_inside(steps: &str) -> bool {
+    let binders =
+        steps.replace("ALL-X", "forall ((x@1 Int))").replace("ALL-Y", "forall ((y@0 Int))");
+    is_right(&binders.replace('X', "(as x@1 Int)").replace('Y', "(as y@0 Int)"))
+}
+
+/// Whether `quantifier` may make this of a formula. `B` is a variable for formulas.
+fn is_quantifier_step(left: &str, right: &str, args: &str) -> bool {
+    let args = if args.is_empty() { String::new() } else { format!(":args ({args})") };
+    let step = format!("(step s0 (cl (= {left} {right})) :rule quantifier {args})");
+    is_right_inside(&step.replace("ALL-B", "forall ((b@1 Bool))").replace("B ", "(as b@1 Bool) "))
+}
+
+/// Each formula with what `quantifier` makes of it, the arguments, and whether that is right.
+#[test]
+fn quantifiers_keep_their_meaning() {
+    for (left, right, args, is_expected) in [
+        ("(exists ((x@1 Int)) (< X i))", "(not (ALL-X (not (< X i))))", "", true),
+        ("(exists ((x@1 Int)) (< X i))", "(not (ALL-X (< X i)))", "", false),
+        ("(exists ((x@1 Int)) (< X i))", "(ALL-X (not (< X i)))", "", false),
+        ("(exists ((x@1 Int)) (< X i))", "(=> (ALL-X (not (< X i))) p)", "", false),
+        ("(ALL-X p)", "p", "", true),
+        ("(ALL-X (< X i))", "(< X i)", "", false),
+        ("(forall ((x@1 Int) (z@2 Int)) (< X i))", "(ALL-X (< X i))", "", true),
+        ("(ALL-X (! (< X i) :pattern ((+ X i))))", "(ALL-X (< X i))", "", true),
+        ("(ALL-X (< X i))", "(ALL-X (< X j))", "", false),
+        ("(ALL-X (and (< X i) p))", "(and (ALL-X (< X i)) (ALL-X p))", "", true),
+        ("(ALL-X (and (< X i) p))", "(and (ALL-X (< X i)) p)", "", true),
+        ("(ALL-X (and (< X i) p))", "(and (ALL-X (< X i)) q)", "", false),
+        ("(ALL-X (ALL-Y (< X Y)))", "(forall ((x@1 Int) (y@0 Int)) (< X Y))", "", true),
+        ("(ALL-X (ALL-Y (< X Y)))", "(ALL-Y (< X Y))", "", false),
+    ] {
+        assert_eq!(is_quantifier_step(left, right, args), is_expected, "{left} {right} {args}");
+    }
+}
+
+/// The same for steps in which a variable disappears, because the body can only be false for one
+/// value.
+#[test]
+fn known_variables_disappear() {
+    for (left, right, args, is_expected) in [
+        ("(ALL-X (not (and (= X i) (< X j))))", "(not (and (= i i) (< i j)))", "X i", true),
+        ("(ALL-X (not (and (= X i) (< X j))))", "(not (and (= i i) (< i j)))", "", false),
+        ("(ALL-X (not (and (= X i) (< X j))))", "(not (and (= j i) (< j j)))", "X j", false),
+        ("(ALL-X (not (and (< X i) (< X j))))", "(not (and (< i i) (< i j)))", "X i", false),
+        ("(ALL-B (not (and B p)))", "(not (and true p))", "B true", true),
+        ("(ALL-B (not (and B p)))", "(not (and false p))", "B false", false),
+        ("(ALL-B (not (and (not B ) p)))", "(not (and (not false) p))", "B false", true),
+        ("(ALL-B (not (and (not B ) p)))", "(not (and (not true) p))", "B true", false),
+        ("(ALL-X (not (= (+ X i) j)))", "(not (= (+ (- j i) i) j))", "X (- j i)", true),
+        ("(ALL-X (not (= (* 2 X) j)))", "(not (= (* 2 j) j))", "X j", false),
+        ("(ALL-X (not (= X (+ X i))))", "(not (= (+ X i) (+ (+ X i) i)))", "X (+ X i)", false),
+        // The variable of the value would be another one inside.
+        (
+            "(ALL-X (not (and (= X Y) (ALL-Y (< X Y)))))",
+            "(not (and (= Y Y) (ALL-Y (< Y Y))))",
+            "X Y",
+            false,
+        ),
+    ] {
+        assert_eq!(is_quantifier_step(left, right, args), is_expected, "{left} {right} {args}");
+    }
+}
+
+#[test]
+fn equal_bodies_make_equal_quantifiers() {
+    let inside = "(step s0 (cl (= (< (+ X 0) i) (< X i))) :rule number)";
+    let around =
+        "(step s1 (cl (= (ALL-X (< (+ X 0) i)) (ALL-X (< X i)))) :rule cong :premises (s0))";
+    assert!(is_right_inside(&format!("{inside} {around}")));
+    assert!(!is_right_inside(&around.replace(":premises (s0)", "")));
+    assert!(!is_right_inside(&format!("{inside} {}", around.replace("(< X i)", "(< X j)"))));
+    // The premise has to be about this body.
+    let other = inside.replace(" i)", " j)");
+    assert!(!is_right_inside(&format!("{other} {}", around.replace("(< X i)", "(< X j)"))));
+    // Two formulas that agree for one value of a variable needn't agree for all.
+    let step = "(step s0 (cl (not (= X X)) (not (= (< X i) (< X j)))
+        (= (ALL-X (< X i)) (ALL-X (< X j)))) :rule eq_congruent)";
+    assert!(!is_right_inside(step));
+    let step = "(step s0 (cl (= (= (ALL-X (< X i)) (ALL-X (< X i))) true)) :rule evaluate)";
+    assert!(!is_right_inside(step));
+}
+
+#[test]
+fn instances_fit_their_quantifier() {
+    for (clause, args, is_expected) in [
+        ("(not (ALL-X (< X i))) (< j i)", "j", true),
+        ("(not (ALL-X (< X i))) (< j i)", "i", false),
+        ("(not (ALL-X (< X i))) (< j i)", "j j", false),
+        ("(not (ALL-X p)) p", "j", true),
+        ("(not (ALL-X p)) p", "p", false),
+        ("(not (ALL-X (< X i))) (< j i)", "s", false),
+        ("(ALL-X (< X i)) (< j i)", "j", false),
+        ("(not (exists ((x@1 Int)) (< X i))) (< j i)", "j", false),
+        ("(not (ALL-X (ALL-Y (< X Y)))) (ALL-Y (< Y Y))", "Y", false),
+    ] {
+        let step = format!("(step s0 (cl {clause}) :rule forall_inst :args ({args}))");
+        assert_eq!(is_right_inside(&step), is_expected, "{step}");
+    }
+}
+
+#[test]
+fn examples_belong_to_one_formula() {
+    let name = "(define-fun @e () Int (@quantifiers_skolemize (ALL-X (< X i)) 0))";
+    // There is only one, whatever its names are.
+    let other = name.replace("@e", "@d");
+    let clause = "(cl (ALL-X (< X i)) (not (< @d i)))";
+    let step = format!("(step s0 {clause} :rule forall_example :args (@e))");
+    assert!(is_right_inside(&format!("{name} {other} {step}")));
+    for (clause, args, is_expected) in [
+        ("(ALL-X (< X i)) (not (< @e i))", "@e", true),
+        ("(ALL-X (< X i)) (< @e i)", "@e", false),
+        ("(ALL-X (< X i)) (not (< @e j))", "@e", false),
+        ("(ALL-X (< X i)) (not (< j i))", "j", false),
+        ("(ALL-X (< X j)) (not (< @e j))", "@e", false),
+        ("(not (ALL-X (< X i))) (not (< @e i))", "@e", false),
+    ] {
+        let step = format!("{name} (step s0 (cl {clause}) :rule forall_example :args ({args}))");
+        assert_eq!(is_right_inside(&step), is_expected, "{step}");
+    }
+    for formula in ["(ALL-X (< X Y))", "(exists ((x@1 Int)) (< X i))", "p"] {
+        let name = name.replace("(ALL-X (< X i))", formula);
+        let error = std::panic::catch_unwind(|| is_right_inside(&name)).is_err();
+        assert!(error, "{formula}");
+    }
+    let name = name.replace(" 0))", " 1))");
+    assert!(std::panic::catch_unwind(|| is_right_inside(&name)).is_err());
+}
+
+/// Each side of an equation with `x`, and a value that `X` needs to have for that.
+#[test]
+fn operations_on_bits_are_undone() {
+    for (whole, value, is_expected) in [
+        ("X", "x", true),
+        ("(bvnot X)", "(bvnot x)", true),
+        ("(bvneg X)", "(bvneg x)", true),
+        ("(bvneg X)", "(bvnot x)", false),
+        ("(bvxor y X z)", "(bvxor x y z)", true),
+        ("(bvxor y X z)", "(bvxor x y y)", false),
+        ("(bvadd y X z)", "(bvadd x (bvneg y) (bvneg z))", true),
+        ("(bvadd y X z)", "(bvadd x (bvneg y))", false),
+        ("(bvadd y X)", "(bvadd x y)", false),
+        ("(bvsub X y)", "(bvadd x y)", true),
+        ("(bvsub X y)", "(bvsub y x)", false),
+        ("(bvsub X y)", "(bvadd x z)", false),
+        ("(bvsub y X)", "(bvsub y x)", true),
+        ("(bvsub y X)", "(bvsub x y)", false),
+        ("(bvsub y X)", "(bvsub z x)", false),
+        ("(bvmul #x3 X)", "(bvmul #xb x)", true),
+        ("(bvmul #x3 X)", "(bvmul #x5 x)", false),
+        ("(bvmul y X)", "(bvmul y x)", false),
+        ("(bvand y X)", "(bvand x y)", false),
+        ("(bvneg (bvxor X y))", "(bvxor (bvneg x) y)", true),
+        ("(bvneg (bvxor X y))", "(bvneg (bvxor x y))", false),
+        ("(bvadd X X)", "(bvadd x (bvneg X))", false),
+        ("(bvadd X (bvand X y))", "(bvadd x (bvneg (bvand X y)))", false),
+    ] {
+        for equation in [format!("(= {whole} x)"), format!("(= x {whole})")] {
+            let all = format!("(forall ((v@0 (_ BitVec 4))) (not {equation}))");
+            let one = format!("(not {})", equation.replace('X', value));
+            let step = format!("(step s0 (cl (= {all} {one})) :rule quantifier :args (X {value}))");
+            let step = step.replace('X', "(as v@0 (_ BitVec 4))");
+            assert_eq!(is_right(&step), is_expected, "{step}");
+        }
+    }
+}

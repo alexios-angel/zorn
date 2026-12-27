@@ -11,6 +11,8 @@
 //!   terms that its letters stand for, in the order in which its pattern first has them.
 //! - `number`: two sums of whole or real numbers that are equal, or comparisons of such that say
 //!   the same.
+//! - `quantifier`: one step that makes a quantifier simpler. If a variable disappears because its
+//!   value is known, the arguments are both.
 //! - `define`: an operator with one argument, or with more than two, in terms of others.
 //! - `conjunction`: two conjunctions with the same parts, or a contradiction.
 //! - `polynomial`: two sums or products that are the same number for all inputs, or two
@@ -22,8 +24,15 @@
 //!   them there. The other formulas of the clause say why they might not have to.
 //! - `la_equality`: two numbers are equal exactly if neither is larger.
 //! - `la_definition`: what a choice between numbers, a quotient or a whole part is.
+//! - `forall_example`: a quantified formula is true, or it's false for its example. The
+//!   arguments are the example: constants that are defined as `(@quantifiers_skolemize F n)`,
+//!   the value of the variable with place `n` in `F`.
 //! - `array_ext`: two arrays are equal, or `@array_deq_diff` of them is a place where they
 //!   differ.
+//!
+//! In a proof, each variable of a quantifier is written with its number, as `x@3`, and as
+//! `(as x@3 Int)` where it is used. So a step can say that two terms inside of a quantifier are
+//! equal, for all values of the variables, and `cong` can use that for the whole formula.
 
 mod circuits;
 mod equality;

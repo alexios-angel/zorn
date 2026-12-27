@@ -171,6 +171,7 @@ impl Terms {
     fn joined_number(&self, op: Op, args: &[Term]) -> Option<Rational> {
         match (op, args) {
             (Op::Sub, &[a]) => Some(-&self.number_of(a)?),
+            (Op::ToReal, &[a]) => self.number_of(a),
             (Op::Div, &[a, by]) => {
                 let by = self.number_of(by).filter(|by| !by.is_zero())?;
                 Some(&self.number_of(a)? / &by)

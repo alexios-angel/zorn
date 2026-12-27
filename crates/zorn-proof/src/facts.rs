@@ -9,6 +9,7 @@ use zorn_sat::{Solver, Stop};
 use zorn_term::{Op, Term, Terms};
 
 use crate::proof::{Arg, Step, StepId};
+use crate::rewriting::meant;
 use crate::textbook::{Context, Textbook};
 
 impl Textbook {
@@ -160,10 +161,11 @@ impl Textbook {
 
     fn replace_args(&mut self, cx: &mut Context<'_>, term: Term) -> (Term, Option<StepId>) {
         let parts: Vec<_> = cx.terms.args(term).iter().map(|arg| self.replaced[arg]).collect();
-        let changed: Vec<StepId> = parts.iter().filter_map(|&(_, equal)| equal).collect();
         let (mut replaced, mut equal) = (term, None);
-        if !changed.is_empty() {
+        if parts.iter().any(|(_, equal)| equal.is_some()) {
             let args: Vec<Term> = parts.iter().map(|&(arg, _)| arg).collect();
+            let changed = meant(cx.terms, term).iter().filter_map(|arg| self.replaced[arg].1);
+            let changed = changed.collect();
             replaced = cx.terms.with_args(term, &args);
             equal = Some(self.equation(cx.terms, "cong", (term, replaced), changed));
         }

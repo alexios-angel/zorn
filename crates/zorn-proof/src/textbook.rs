@@ -81,7 +81,41 @@ impl Textbook {
         formulas: &[Term],
         simplify: bool,
     ) -> Result<(), Stop> {
-        let mut step = self.step(rule, formulas.into(), Vec::new());
+        let step = self.step(rule, formulas.into(), Vec::new());
+        self.lemma(cx, sat, step, simplify)
+    }
+
+    /// Say what a quantified formula means for some terms: that it is true for them if it's true
+    /// at all, or that they are an example for which it's false, if there is one.
+    pub fn instance(
+        &mut self,
+        cx: &mut Context<'_>,
+        sat: &mut Solver,
+        quantifier: Term,
+        chosen: &[Term],
+        is_example: bool,
+    ) -> Result<(), Stop> {
+        let body = cx.terms.instantiate(quantifier, chosen);
+        let not = |terms: &mut Terms, term| terms.make(Op::Not, &[term]);
+        let (rule, clause) = if is_example {
+            self.proof.add_example(quantifier, chosen);
+            ("forall_example", vec![quantifier, not(cx.terms, body)])
+        } else {
+            ("forall_inst", vec![not(cx.terms, quantifier), body])
+        };
+        let args = chosen.iter().map(|&term| Arg::Term(term)).collect();
+        let step = self.proof.add(Step { clause, rule, premises: Vec::new(), args });
+        self.lemma(cx, sat, step, true)
+    }
+
+    /// Give the clause of a step to the SAT solver, whatever its formulas are.
+    fn lemma(
+        &mut self,
+        cx: &mut Context<'_>,
+        sat: &mut Solver,
+        mut step: StepId,
+        simplify: bool,
+    ) -> Result<(), Stop> {
         if simplify {
             step = self.simplified(cx, step);
         }
@@ -443,7 +477,7 @@ fn kind(terms: &Terms, formula: Term) -> Kind {
             _ => Kind::Leaf,
         },
         Op::BvUlt | Op::BvSlt => Kind::Relation,
-        Op::Le | Op::Lt => Kind::Leaf,
+        Op::Le | Op::Lt | Op::Forall => Kind::Leaf,
         Op::Apply | Op::Select | Op::ArrayDiff | Op::BitOf => Kind::Leaf,
         op => unreachable!("{} is rewritten before", op.name()),
     }
