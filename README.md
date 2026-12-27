@@ -93,7 +93,6 @@ numbers.
 - Unknown integers and reals can't be multiplied or divided by each other.
 - Floating-point numbers can't be turned into reals or back unless they are known, and arrays of them
   can't be compared.
-- There are no proofs yet about floating-point numbers.
 - For some questions with quantifiers there is no way to know when to stop, so set a limit. A model
   says how many elements each declared sort has, in a comment.
 
@@ -105,8 +104,12 @@ the formulas as you wrote them before the answer is `sat`.
 
 After `unsat`, `(get-proof)` prints a proof in the
 [Alethe](https://verit.gitlabpages.uliege.be/alethe/specification.pdf) format. The few rules that
-Zorn adds to it are described in [zorn-proof](crates/zorn-proof/src/lib.rs). A second program goes
-through the proofs and models that `zorn` printed for a script, and works out each one:
+Zorn adds to it are described in [zorn-proof](crates/zorn-proof/src/lib.rs). One of them isn't
+proved: that a circuit on bit-vectors does what an operator on floating-point numbers should do. The
+checker tries each of these steps with exact numbers, for hundreds of values.
+
+A second program goes through the proofs and models that `zorn` printed for a script, and works out
+each one:
 
 ```sh
 $ zorn script.smt2 > replies

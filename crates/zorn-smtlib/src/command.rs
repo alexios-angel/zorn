@@ -258,6 +258,25 @@ impl Script {
         reader.term().map_err(|wrong| wrong.message)
     }
 
+    /// Declare a function that gives bits in place of floating-point numbers. Only proofs do that.
+    pub fn declare_bits(
+        &mut self,
+        terms: &mut Terms,
+        text: &str,
+    ) -> std::result::Result<(), String> {
+        let mut lexer = Lexer::new(text);
+        let mut declare = || {
+            lexer.open()?;
+            lexer.symbol()?;
+            let name = lexer.symbol()?;
+            if !name.starts_with(Terms::BITS_OF) || self.names.get(name).is_some() {
+                return lexer.wrong("a proof can't declare this");
+            }
+            self.declare(terms, &mut lexer, name, true)
+        };
+        declare().map(|_| ()).map_err(|wrong| wrong.message)
+    }
+
     /// Give a term a name, like `(define-fun name () sort term)`.
     pub fn name_term(&mut self, name: &str, term: Term) {
         self.names.add(name, Meaning::Term(term));

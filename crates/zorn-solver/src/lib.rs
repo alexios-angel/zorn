@@ -23,6 +23,7 @@
 mod answer;
 mod encoder;
 mod engine;
+mod floats;
 mod numbers;
 mod session;
 mod simplify;

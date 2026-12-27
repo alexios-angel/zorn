@@ -205,6 +205,21 @@ fn faults_dont_come_back() {
     assert!(num_scripts > 0, "there are no scripts");
 }
 
+/// A mistake in an operator could stay hidden if a proof only spoke about whole formulas.
+#[test]
+fn a_proof_says_what_each_operator_on_floats_does() {
+    let script = "(declare-const x Float16) (declare-const m RoundingMode)
+        (assert (fp.isZero (fp.sqrt m (fp.add m x x))))
+        (assert (fp.isInfinite (fp.sqrt m (fp.add m x x))))
+        (check-sat) (get-proof)";
+    let (reply, _) = run(&["-in"], script);
+    let steps: Vec<&str> = reply.lines().filter(|line| line.contains(":rule fp_bits")).collect();
+    // Both operators give a number, and both formulas use that of the second one.
+    assert_eq!(steps.len(), 4, "{reply}");
+    assert_eq!(steps.iter().filter(|step| step.contains("((_ to_fp 5 11)")).count(), 2);
+    assert_eq!(steps.iter().filter(|step| step.contains(":premises")).count(), 3);
+}
+
 /// `width=9.smt2` looks like an option with a value.
 #[test]
 fn a_file_can_have_an_equals_sign_in_its_name() {

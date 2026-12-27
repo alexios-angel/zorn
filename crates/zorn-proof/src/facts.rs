@@ -31,6 +31,20 @@ impl Textbook {
         Ok(())
     }
 
+    /// Say which bit-vector stands for a term about floating-point numbers, given the steps that
+    /// say the same about its parts. This isn't proved, but the checker tries it out.
+    pub fn translate(
+        &mut self,
+        terms: &mut Terms,
+        term: Term,
+        bits: Term,
+        parts: Vec<StepId>,
+    ) -> StepId {
+        let step = self.equation(terms, "fp_bits", (term, bits), parts);
+        let equation = self.proof.steps()[step as usize].clause[0];
+        *self.facts.entry(equation).or_insert(step)
+    }
+
     /// A fact stays one if constants are replaced by what they are equal to, and if the
     /// result is simplified. Returns the new fact.
     pub fn simplify_fact(

@@ -792,3 +792,72 @@ fn operations_on_bits_are_undone() {
         }
     }
 }
+
+const FLOATS: &str =
+    "(define-sort H () Float16) (declare-fun h () H) (declare-fun m () RoundingMode)
+        (declare-fun f (H) Bool) (declare-fun a () (Array H H)) (declare-fun i () (_ BitVec 16))
+        (declare-fun n () Int) (assert false)";
+
+/// Check a proof whose only interesting part is one step with floating-point numbers.
+fn check_bits(declare: &str, equation: &str) -> Result<(), String> {
+    let step = format!("(step s1 (cl (= {equation})) :rule fp_bits)");
+    let rest = "(assume s2 false) (step s3 (cl (not false)) :rule false)
+        (step s4 (cl) :rule resolution :premises (s2 s3))";
+    check(FLOATS, &format!("{declare} {step} {rest}"))
+}
+
+/// Which bits stand for a number is tried out, for many values.
+#[test]
+fn bits_have_to_give_the_number() {
+    let nan = "(or (= B #x7e00) (not (= ((_ extract 14 10) B) #b11111))
+        (= ((_ extract 9 0) B) #b0000000000))";
+    let declare = "(declare-fun @fp.bits.h () (_ BitVec 16))
+        (declare-fun @fp.bits.m () (_ BitVec 3))
+        (declare-fun @fp.bits.f ((_ BitVec 16)) Bool)
+        (declare-fun @fp.bits.a () (Array (_ BitVec 16) (_ BitVec 16)))";
+    for (term, bits, is_expected) in [
+        ("h", "((_ to_fp 5 11) B)", true),
+        ("h", "((_ to_fp 5 11) (bvadd B #x0001))", false),
+        ("(fp.neg h)", "((_ to_fp 5 11) (bvxor B #x8000))", true),
+        ("(fp.neg h)", "((_ to_fp 5 11) (bvor B #x8000))", false),
+        ("(fp.isNegative h)", "(bvugt B #x8000)", false),
+        ("(= m RTZ)", "(bvuge @fp.bits.m #b100)", true),
+        ("(= m RTZ)", "(= @fp.bits.m #b100)", false),
+        // As an argument, NaN has only one form.
+        ("(f h)", &format!("(ite {nan} (@fp.bits.f B) (@fp.bits.f #x7e00))"), true),
+        ("(f h)", "(@fp.bits.f B)", false),
+        (
+            "(select a h)",
+            &format!("((_ to_fp 5 11) (select @fp.bits.a (ite {nan} B #x7e00)))"),
+            true,
+        ),
+        ("(select a h)", "((_ to_fp 5 11) (select @fp.bits.a B))", false),
+        ("(= ((_ to_fp 5 11) i) h)", "(= i B)", false),
+        ("(< n 100)", "true", true),
+        ("(< n 5)", "true", false),
+    ] {
+        let bits = bits.replace("B)", "@fp.bits.h)").replace("B ", "@fp.bits.h ");
+        let error = check_bits(declare, &format!("{term} {bits}")).err();
+        assert_eq!(error.is_none(), is_expected, "{term} {bits} {error:?}");
+        assert!(error.is_none_or(|error| error.contains("fp_bits is wrong")), "{term} {bits}");
+    }
+}
+
+#[test]
+fn only_known_numbers_have_bits() {
+    for (declare, step, reason) in [
+        ("(declare-fun @fp.bits.h () (_ BitVec 15))", "h ((_ to_fp 5 10) @fp.bits.h)", ""),
+        (
+            "(declare-fun @fp.bits.h () (_ BitVec 15))",
+            "(= h h) (= @fp.bits.h #b000000000000000)",
+            "nothing",
+        ),
+        ("(declare-fun @fp.bits.x () (_ BitVec 16))", "(= h h) (= @fp.bits.x i)", "nothing"),
+        ("(declare-fun @fp.bits.m () (_ BitVec 4))", "(= m m) (= @fp.bits.m #x0)", "nothing"),
+        ("(declare-fun x () (_ BitVec 16))", "(= h h) (= x i)", "can't declare"),
+        ("", "(forall ((x@0 Int)) (= (as x@0 Int) 0)) true", "fp_bits is wrong"),
+    ] {
+        let error = check_bits(declare, step).unwrap_err();
+        assert!(error.contains(reason), "{step} {error}");
+    }
+}

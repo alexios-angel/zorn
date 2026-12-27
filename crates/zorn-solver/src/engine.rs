@@ -662,7 +662,6 @@ type Contradiction = (Vec<Term>, Vec<(Term, Vec<Term>, bool)>);
 impl Engine<Textbook> {
     /// Prove that these formulas have no model.
     pub(crate) fn prove(cx: &mut Context<'_>, formulas: &[Term]) -> Result<Proof, Reason> {
-        refuse_floats(cx.terms, formulas)?;
         let (facts, encoder) = Simplifier::add_with_reasons(cx, formulas)?;
         let (needed, instances) = Engine::<Circuits>::contradiction(cx, &facts)?;
         let mut engine = Engine { encoder, ..Engine::default() };
@@ -684,24 +683,6 @@ impl Engine<Textbook> {
         }
         Ok(engine.encoder.proof(cx.terms, &engine.sat))
     }
-}
-
-fn refuse_floats(terms: &Terms, formulas: &[Term]) -> Result<(), Reason> {
-    let is_about_floats = |term| match terms.sort_kind(terms.sort(term)) {
-        SortKind::Rounding | SortKind::Float(_) => true,
-        _ => terms.op(term).is_about_floats(),
-    };
-    if terms.has_floats() && has_term(terms, formulas, is_about_floats) {
-        return Err(Reason::Unsupported("a proof about floating-point numbers".into()));
-    }
-    Ok(())
-}
-
-/// Whether there is such a term in the formulas.
-fn has_term(terms: &Terms, formulas: &[Term], is_wanted: impl Fn(Term) -> bool) -> bool {
-    let (mut seen, mut found) = (FxHashSet::default(), false);
-    terms.visit(formulas, |term| seen.insert(term), |term| found |= is_wanted(term));
-    found
 }
 
 fn is_array(terms: &Terms, term: Term) -> bool {

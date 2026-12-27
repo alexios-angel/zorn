@@ -12,6 +12,7 @@ use zorn_term::{Evaluator, Model, Op, SortKind, Term, Terms, Value};
 
 use crate::answer::{Answer, Limits, Reason};
 use crate::engine::{Engine, work_out};
+use crate::floats::without_floats;
 use crate::simplify::Simplifier;
 
 /// Formulas that are asserted together, and questions about them.
@@ -377,16 +378,4 @@ fn name_sizes(terms: &Terms, model: &mut Model, formulas: &[Term]) {
             }
         },
     );
-}
-
-/// The formula with bit-vectors in place of its floating-point numbers.
-fn without_floats(
-    floats: &mut Floats,
-    cx: &mut Context<'_>,
-    formula: Term,
-) -> Result<Term, Reason> {
-    let before = cx.terms.len();
-    let result = floats.translate(cx.terms, cx.rewriter, formula).map_err(Reason::Unsupported)?;
-    cx.budget.spend((cx.terms.len() - before) as u64, || cx.terms.bytes())?;
-    Ok(result)
 }

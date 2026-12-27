@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_smtlib::write_term;
-use zorn_term::{Op, Term, Terms, quoted};
+use zorn_term::{Function, Op, Signature, Sort, Term, Terms, quoted};
 
 /// The number of a step.
 pub type StepId = u32;
@@ -115,6 +115,8 @@ struct Writer<'a> {
     uses: FxHashMap<Term, u32>,
     names: FxHashMap<Term, String>,
     seen: FxHashSet<Term>,
+    /// The functions that this proof has declared.
+    declared: FxHashSet<Function>,
 }
 
 impl<'a> Writer<'a> {
@@ -129,7 +131,15 @@ impl<'a> Writer<'a> {
         roots.extend(proof.examples.values().map(|(quantifier, _)| quantifier));
         terms.visit_all(&roots, is_new, |_| {});
         let (names, seen) = (FxHashMap::default(), FxHashSet::default());
-        Writer { terms, proof, text: String::new(), uses, names, seen }
+        Writer {
+            terms,
+            proof,
+            text: String::new(),
+            uses,
+            names,
+            seen,
+            declared: FxHashSet::default(),
+        }
     }
 
     fn push(&mut self, text: std::fmt::Arguments<'_>) {
@@ -151,6 +161,7 @@ impl<'a> Writer<'a> {
             // The name of a negation wouldn't be shorter.
             let is_short = self.terms.args(term).is_empty()
                 || matches!(self.terms.op(term), Op::Not | Op::Pattern);
+            self.declare(term);
             if self.terms.op(term) == Op::Var {
                 let name = format!("(as {} {sort})", self.variable(term));
                 self.names.insert(term, name);
@@ -165,6 +176,18 @@ impl<'a> Writer<'a> {
             } else if self.uses[&term] > 1 && !is_short {
                 self.name(term, |writer| writer.term(term));
             }
+        }
+    }
+
+    /// Declare the function of a term, if no script knows it.
+    fn declare(&mut self, term: Term) {
+        let Some(function) = self.terms.function(term) else { return };
+        let Signature { name, params, result } = self.terms.signature(function);
+        if name.starts_with(Terms::BITS_OF) && self.declared.insert(function) {
+            let show = |&sort: &Sort| self.terms.show_sort(sort).to_string();
+            let params = params.iter().map(show).collect::<Vec<String>>().join(" ");
+            let (name, result) = (quoted(name), self.terms.show_sort(*result));
+            self.push(format_args!("(declare-fun {name} ({params}) {result})\n"));
         }
     }
 

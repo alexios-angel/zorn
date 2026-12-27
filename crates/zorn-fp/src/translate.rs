@@ -186,6 +186,11 @@ impl Floats {
         words.first_of(&[(nans[0], b), (nans[1], a), (is_open, zero), (is_first, a)], b)
     }
 
+    /// What a term became, if it was translated.
+    pub fn bits(&self, term: Term) -> Option<Term> {
+        self.results.get(term.index()).copied().flatten()
+    }
+
     /// The function on bit-vectors that stands for this one.
     pub fn plain(&self, function: Function) -> Function {
         self.functions.get(&function).copied().unwrap_or(function)
@@ -406,6 +411,5 @@ fn plain_function(terms: &mut Terms, function: Function) -> Function {
     if params == *signature.params && result == signature.result {
         return function;
     }
-    // No symbol of SMT-LIB has a bar in it.
-    terms.declare(&format!("{}|bits", signature.name), &params, result)
+    terms.declare(&format!("{}{}", Terms::BITS_OF, signature.name), &params, result)
 }

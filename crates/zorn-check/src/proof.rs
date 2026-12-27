@@ -9,6 +9,7 @@ use zorn_smtlib::Script;
 use zorn_term::{Op, Rational, SortKind, Term, Terms};
 
 use crate::arrays::is_read;
+use crate::floats;
 use crate::instances::{self, Examples};
 use crate::replay::inside;
 use crate::rewriting::{
@@ -26,12 +27,15 @@ pub(crate) fn check_proof(
 ) -> Result<(), String> {
     let facts = facts.iter().copied().collect();
     let (clauses, examples) = (HashMap::new(), Examples::default());
-    let mut checker = Checker { terms, script, facts, clauses, examples };
+    let mut checker = Checker { terms, script, facts, clauses, examples, bits: Vec::new() };
     let mut is_contradiction = false;
     for item in inside(proof) {
         is_contradiction = checker.item(item).map_err(|error| format!("{error}: {item}"))?;
     }
-    if is_contradiction { Ok(()) } else { Err("the proof doesn't end in a contradiction".into()) }
+    if !is_contradiction {
+        return Err("the proof doesn't end in a contradiction".into());
+    }
+    floats::check(checker.terms, &checker.bits)
 }
 
 struct Checker<'a, 'p> {
@@ -41,6 +45,9 @@ struct Checker<'a, 'p> {
     /// What each step says.
     clauses: HashMap<&'p str, Vec<Term>>,
     examples: Examples,
+    /// Terms with floating-point numbers, each with one that has bit-vectors in their place.
+    /// They are checked together at the end.
+    bits: Vec<[Term; 2]>,
 }
 
 impl<'p> Checker<'_, 'p> {
@@ -50,6 +57,10 @@ impl<'p> Checker<'_, 'p> {
             ["define-fun", name, "()", _, term] => {
                 let term = self.definition(term)?;
                 self.script.name_term(name, term);
+                return Ok(false);
+            }
+            ["declare-fun", ..] => {
+                self.script.declare_bits(self.terms, item)?;
                 return Ok(false);
             }
             ["assume", name, formula] => {
@@ -176,6 +187,7 @@ impl<'p> Checker<'_, 'p> {
                 let chosen = self.term_list(args)?;
                 self.examples.is_example(self.terms, clause, &chosen)
             }
+            "fp_bits" => self.equation(clause).map(|pair| self.bits.push(pair)).is_some(),
             "la_definition" => numbers::is_definition(self.terms, clause),
             _ => return Ok(None),
         }))

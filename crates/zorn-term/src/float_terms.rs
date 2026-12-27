@@ -17,6 +17,9 @@ const ROUNDINGS: [(Op, Rounding); 5] = [
 impl Terms {
     /// How the names of the functions from [`Terms::open_case`] start.
     pub const OPEN_CASE: &str = "@fp.";
+    /// How the names of functions start that give bits in place of floating-point numbers. The
+    /// name of the original one follows.
+    pub const BITS_OF: &str = "@fp.bits.";
 
     /// The format of a floating-point number.
     pub fn format(&self, term: Term) -> Format {

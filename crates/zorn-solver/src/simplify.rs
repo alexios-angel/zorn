@@ -11,7 +11,9 @@ use zorn_rewrite::solve_equation;
 use zorn_sat::Stop;
 use zorn_term::{Evaluator, Model, Op, Sort, SortKind, Term, Terms};
 
+use crate::answer::Reason;
 use crate::engine::has_quantifier;
+use crate::floats::facts_without_floats;
 use crate::skeleton::use_structure;
 
 /// New definitions can lead to others. After this many rounds, the rest stays as it is.
@@ -104,12 +106,13 @@ impl Simplifier {
     pub(crate) fn add_with_reasons(
         cx: &mut Context<'_>,
         formulas: &[Term],
-    ) -> Result<(Vec<Term>, Textbook), Stop> {
+    ) -> Result<(Vec<Term>, Textbook), Reason> {
         let mut proof = Textbook::default();
         formulas.iter().for_each(|&formula| proof.assume(formula));
         let mut simplifier = Simplifier { proof: Some(proof), ..Simplifier::default() };
         let facts = simplifier.add(cx, formulas)?;
-        Ok((facts, simplifier.proof.expect("it was just set")))
+        let mut proof = simplifier.proof.expect("it was just set");
+        Ok((facts_without_floats(cx, &mut proof, &facts)?, proof))
     }
 
     fn find_facts(

@@ -27,6 +27,11 @@
 //! - `forall_example`: a quantified formula is true, or it's false for its example. The
 //!   arguments are the example: constants that are defined as `(@quantifiers_skolemize F n)`,
 //!   the value of the variable with place `n` in `F`.
+//! - `fp_bits`: a term about floating-point numbers is equal to one about bit-vectors. The
+//!   premises say the same about its parts. This is the only rule for which a checker can't see
+//!   that a step is right: it can only try it. `@fp.bits.x` gives the bits of `x`, in the order
+//!   in which IEEE 754 stores them, and a way to round has its place in the list RNE, RNA, RTP,
+//!   RTN, RTZ, from 0 on.
 //! - `array_ext`: two arrays are equal, or `@array_deq_diff` of them is a place where they
 //!   differ.
 //!
