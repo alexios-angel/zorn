@@ -2,6 +2,8 @@
 
 use rustc_hash::FxHashMap;
 
+use crate::float::Format;
+
 /// A sort, as a number that only means something to one [`Terms`](crate::Terms).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Sort(pub(crate) u32);
@@ -13,6 +15,9 @@ impl Sort {
     pub const INT: Sort = Sort(1);
     /// The sort of real numbers.
     pub const REAL: Sort = Sort(2);
+    /// The sort of the ways to round. [`Terms::rounding_sort`](crate::Terms::rounding_sort)
+    /// says that somebody uses it.
+    pub const ROUNDING: Sort = Sort(3);
 
     /// The sort's number, which is the parameter of `Op::ConstArray`.
     pub fn index(self) -> u32 {
@@ -31,6 +36,10 @@ pub enum SortKind {
     Int,
     /// `Real`
     Real,
+    /// `RoundingMode`
+    Rounding,
+    /// `(_ FloatingPoint exponent digits)`
+    Float(Format),
     /// `(Array index element)`
     Array {
         /// The sort of the places.
@@ -59,6 +68,7 @@ impl Default for Sorts {
         assert_eq!(sorts.add(SortKind::Bool), Sort::BOOL);
         assert_eq!(sorts.add(SortKind::Int), Sort::INT);
         assert_eq!(sorts.add(SortKind::Real), Sort::REAL);
+        assert_eq!(sorts.add(SortKind::Rounding), Sort::ROUNDING);
         sorts
     }
 }

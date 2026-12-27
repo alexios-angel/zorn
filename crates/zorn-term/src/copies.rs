@@ -59,8 +59,9 @@ impl Copies {
 
 fn copy_sort(from: &Terms, to: &mut Terms, sort: Sort) -> Sort {
     match from.sort_kind(sort) {
-        SortKind::Bool | SortKind::Int | SortKind::Real => sort,
+        SortKind::Bool | SortKind::Int | SortKind::Real | SortKind::Rounding => sort,
         SortKind::BitVec(width) => to.bit_vec_sort(*width),
+        SortKind::Float(format) => to.float_sort(*format),
         SortKind::Array { index, element } => {
             let (index, element) = (copy_sort(from, to, *index), copy_sort(from, to, *element));
             to.array_sort(index, element)

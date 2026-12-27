@@ -8,6 +8,7 @@ use num_bigint::{BigInt, BigUint, Sign};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use crate::bits::Bits;
+use crate::float::Format;
 use crate::op::Op;
 use crate::rational::Rational;
 use crate::sort::{Sort, SortKind, Sorts};
@@ -67,6 +68,7 @@ pub struct Terms {
     sorts: Sorts,
     functions: Vec<Signature>,
     declared: FxHashMap<Signature, Function>,
+    has_floats: bool,
 }
 
 impl Terms {
@@ -244,7 +246,11 @@ impl Terms {
 
     /// Like [`Terms::by_zero`], if anybody has asked for this function already.
     pub fn known_by_zero(&self, op: Op) -> Option<Function> {
-        self.declared.get(&by_zero_signature(op)).copied()
+        self.known(&by_zero_signature(op))
+    }
+
+    pub(crate) fn known(&self, signature: &Signature) -> Option<Function> {
+        self.declared.get(signature).copied()
     }
 
     /// Declare a function. The same name and sorts give the same function.
@@ -299,6 +305,23 @@ impl Terms {
     pub fn bit_vec_sort(&mut self, width: u32) -> Sort {
         assert!(width > 0, "a bit-vector has at least one bit");
         self.sorts.add(SortKind::BitVec(width))
+    }
+
+    /// The sort of the ways to round.
+    pub fn rounding_sort(&mut self) -> Sort {
+        self.has_floats = true;
+        Sort::ROUNDING
+    }
+
+    /// Whether anybody has asked for floating-point numbers or for ways to round them.
+    pub fn has_floats(&self) -> bool {
+        self.has_floats
+    }
+
+    /// The sort of floating-point numbers of a format.
+    pub fn float_sort(&mut self, format: Format) -> Sort {
+        self.has_floats = true;
+        self.sorts.add(SortKind::Float(format))
     }
 
     /// The sort `(Array index element)`.
@@ -456,6 +479,10 @@ impl fmt::Display for ShowSort<'_> {
             SortKind::Int => write!(f, "Int"),
             SortKind::Real => write!(f, "Real"),
             SortKind::BitVec(width) => write!(f, "(_ BitVec {width})"),
+            SortKind::Rounding => write!(f, "RoundingMode"),
+            SortKind::Float(Format { exponent, digits }) => {
+                write!(f, "(_ FloatingPoint {exponent} {digits})")
+            }
             SortKind::Array { index, element } => {
                 write!(f, "(Array {} {})", show(*index), show(*element))
             }

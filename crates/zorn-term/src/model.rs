@@ -8,6 +8,7 @@ use num_traits::One;
 use rustc_hash::FxHashMap;
 
 use crate::bits::Bits;
+use crate::float::{Float, Rounding};
 use crate::rational::Rational;
 use crate::sort::{Sort, SortKind};
 use crate::terms::{Function, Terms};
@@ -21,6 +22,10 @@ pub enum Value {
     Bits(Bits),
     /// A whole number or a real number.
     Number(Rational),
+    /// A way to round.
+    Rounding(Rounding),
+    /// A floating-point number.
+    Float(Float),
     /// An element of an uninterpreted sort. Different numbers are different
     /// elements.
     Element(u32),
@@ -84,6 +89,16 @@ fn small_sort(terms: &Terms, sort: Sort, most: usize) -> Option<Vec<Value>> {
         SortKind::BitVec(width) if width < 32 && most >= 1 << width => {
             Some((0..1u64 << width).map(|bits| Value::Bits(Bits::new(width, bits))).collect())
         }
+        SortKind::Rounding if most >= 5 => Some(Rounding::ALL.map(Value::Rounding).into()),
+        // Most bits stand for a number of their own, and the others for NaN.
+        SortKind::Float(format) if format.width() < 32 && 2 * most >= 1 << format.width() => {
+            let bits = (0..1u64 << format.width()).map(|bits| Bits::new(format.width(), bits));
+            let floats = bits.filter_map(|bits| {
+                let float = Float::from_bits(format, &bits);
+                (*float.bits() == bits).then_some(Value::Float(float))
+            });
+            Some(floats.collect())
+        }
         _ => None,
     }
 }
@@ -110,6 +125,22 @@ impl Value {
         match self {
             Value::Number(number) => number,
             other => panic!("expected a number, not {other:?}"),
+        }
+    }
+
+    /// The value of a way to round.
+    pub fn as_rounding(&self) -> Rounding {
+        match self {
+            Value::Rounding(rounding) => *rounding,
+            other => panic!("expected a rounding mode, not {other:?}"),
+        }
+    }
+
+    /// The value of a floating-point number.
+    pub fn as_float(&self) -> &Float {
+        match self {
+            Value::Float(float) => float,
+            other => panic!("expected a floating-point number, not {other:?}"),
         }
     }
 
@@ -184,6 +215,8 @@ pub fn default_value(terms: &Terms, sort: Sort) -> Value {
         SortKind::Bool => Value::Bool(false),
         SortKind::BitVec(width) => Value::Bits(Bits::zero(width)),
         SortKind::Int | SortKind::Real => Value::Number(Rational::ZERO),
+        SortKind::Rounding => Value::Rounding(Rounding::NearestEven),
+        SortKind::Float(format) => Value::Float(Float::zero(format, false)),
         SortKind::Uninterpreted { .. } => Value::Element(0),
         SortKind::Array { element, .. } => {
             let default = default_value(terms, element);
@@ -198,6 +231,11 @@ fn num_values(terms: &Terms, sort: Sort) -> Option<BigUint> {
     match *terms.sort_kind(sort) {
         SortKind::Bool => Some(2u32.into()),
         SortKind::BitVec(width) => Some(BigUint::one() << width),
+        SortKind::Rounding => Some(5u32.into()),
+        SortKind::Float(format) => {
+            let nans = (BigUint::one() << format.digits) - 2u32;
+            Some((BigUint::one() << format.width()) - nans + 1u32)
+        }
         SortKind::Int | SortKind::Real | SortKind::Uninterpreted { .. } => None,
         SortKind::Array { index, element } => {
             let (index, element) = (num_values(terms, index)?, num_values(terms, element)?);

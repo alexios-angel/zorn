@@ -252,6 +252,7 @@ impl<E: Encoder> Engine<E> {
                 self.meet_number(cx, term)
             }
             SortKind::Int | SortKind::Real => Ok(()),
+            SortKind::Rounding | SortKind::Float(_) => unreachable!("they became bit-vectors"),
         }
     }
 
@@ -596,8 +597,17 @@ impl Engine<Circuits> {
 impl Engine<Textbook> {
     /// Prove that these formulas have no model.
     pub(crate) fn prove(cx: &mut Context<'_>, formulas: &[Term]) -> Result<Proof, Reason> {
-        if has_numbers(cx.terms, formulas) {
+        if has_term(cx.terms, formulas, |term| {
+            matches!(cx.terms.sort(term), Sort::INT | Sort::REAL)
+        }) {
             return Err(Reason::Unsupported("a proof about numbers".into()));
+        }
+        let is_about_floats = |term| match cx.terms.sort_kind(cx.terms.sort(term)) {
+            SortKind::Rounding | SortKind::Float(_) => true,
+            _ => cx.terms.op(term).is_about_floats(),
+        };
+        if cx.terms.has_floats() && has_term(cx.terms, formulas, is_about_floats) {
+            return Err(Reason::Unsupported("a proof about floating-point numbers".into()));
         }
         let (facts, encoder) = Simplifier::add_with_reasons(cx, formulas)?;
         let needed = Engine::<Circuits>::contradiction(cx, &facts)?;
@@ -617,10 +627,10 @@ impl Engine<Textbook> {
     }
 }
 
-fn has_numbers(terms: &Terms, formulas: &[Term]) -> bool {
+/// Whether there is such a term in the formulas.
+fn has_term(terms: &Terms, formulas: &[Term], is_wanted: impl Fn(Term) -> bool) -> bool {
     let (mut seen, mut found) = (FxHashSet::default(), false);
-    let is_number = |term| matches!(terms.sort(term), Sort::INT | Sort::REAL);
-    terms.visit(formulas, |term| seen.insert(term), |term| found |= is_number(term));
+    terms.visit(formulas, |term| seen.insert(term), |term| found |= is_wanted(term));
     found
 }
 

@@ -59,6 +59,13 @@ impl Bits {
         if number.sign() == num_bigint::Sign::Minus { bits.neg() } else { bits }
     }
 
+    /// The bits of a number, if there are enough of them for it.
+    pub fn fitting(width: u32, number: &BigInt, is_signed: bool) -> Option<Bits> {
+        let bits = Bits::from_bigint(width, number);
+        let same = if is_signed { bits.to_signed() } else { bits.to_biguint().into() };
+        (same == *number).then_some(bits)
+    }
+
     /// All bits are 0.
     pub fn zero(width: u32) -> Bits {
         Bits::new(width, 0)

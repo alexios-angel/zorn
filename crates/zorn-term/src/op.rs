@@ -108,6 +108,49 @@ operators! {
     /// Whether the parameter divides a whole number.
     Divisible = "divisible",
 
+    RoundNearestEven = "roundNearestTiesToEven",
+    RoundNearestAway = "roundNearestTiesToAway",
+    RoundPositive = "roundTowardPositive",
+    RoundNegative = "roundTowardNegative",
+    RoundToZero = "roundTowardZero",
+
+    /// A floating-point number of its sign, its exponent and its digits. If all three are
+    /// values, so is the number, and NaN has only one form.
+    Fp = "fp",
+    FpAbs = "fp.abs",
+    FpNeg = "fp.neg",
+    FpAdd = "fp.add",
+    FpSub = "fp.sub",
+    FpMul = "fp.mul",
+    FpDiv = "fp.div",
+    FpFma = "fp.fma",
+    FpSqrt = "fp.sqrt",
+    FpRem = "fp.rem",
+    FpRound = "fp.roundToIntegral",
+    FpMin = "fp.min",
+    FpMax = "fp.max",
+    FpLe = "fp.leq",
+    FpLt = "fp.lt",
+    FpGe = "fp.geq",
+    FpGt = "fp.gt",
+    FpEq = "fp.eq",
+    FpIsNormal = "fp.isNormal",
+    FpIsSubnormal = "fp.isSubnormal",
+    FpIsZero = "fp.isZero",
+    FpIsInfinite = "fp.isInfinite",
+    FpIsNan = "fp.isNaN",
+    FpIsNegative = "fp.isNegative",
+    FpIsPositive = "fp.isPositive",
+    /// The number with these bits, or the nearest one to another number. The arguments say
+    /// which of the two, and the parameters are the format.
+    ToFp = "to_fp",
+    ToFpUnsigned = "to_fp_unsigned",
+    FpToUbv = "fp.to_ubv",
+    FpToSbv = "fp.to_sbv",
+    FpToReal = "fp.to_real",
+    /// The bits of a number. SMT-LIB doesn't have this, but other solvers do.
+    FpToBits = "fp.to_ieee_bv",
+
     Select = "select",
     Store = "store",
     /// An array with the same element everywhere. The parameter is its sort.
@@ -128,7 +171,7 @@ impl Op {
     /// `extract`. A value has as many as it has words.
     pub fn num_params(self) -> usize {
         match self {
-            Op::Extract => 2,
+            Op::Extract | Op::ToFp | Op::ToFpUnsigned => 2,
             Op::Apply
             | Op::ZeroExtend
             | Op::SignExtend
@@ -136,6 +179,8 @@ impl Op {
             | Op::RotateRight
             | Op::Repeat
             | Op::Divisible
+            | Op::FpToUbv
+            | Op::FpToSbv
             | Op::ConstArray
             | Op::BitOf => 1,
             _ => 0,
@@ -145,6 +190,11 @@ impl Op {
     /// Whether scripts can't have this operator, but proofs can.
     pub fn is_for_proofs(self) -> bool {
         matches!(self, Op::ArrayDiff | Op::BitOf | Op::FromBits)
+    }
+
+    /// Whether it takes floating-point numbers, or gives one.
+    pub fn is_about_floats(self) -> bool {
+        (Op::Fp..=Op::FpToBits).contains(&self)
     }
 
     /// Whether the order of the arguments doesn't matter.

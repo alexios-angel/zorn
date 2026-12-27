@@ -1,5 +1,6 @@
 //! Which sorts each operator takes, and which sort it gives.
 
+use crate::float::Format;
 use crate::op::Op;
 use crate::sort::{Sort, SortKind};
 use crate::terms::{Term, Terms};
@@ -7,6 +8,8 @@ use crate::terms::{Term, Terms};
 impl Terms {
     /// The largest width of a bit-vector. It keeps widths far from overflowing.
     pub const MAX_WIDTH: u32 = 1 << 28;
+    /// The most bits of an exponent. The exact value of a number with more would be too long.
+    pub const MAX_EXPONENT: u32 = 20;
 
     /// The sort of a term that isn't built yet. An error says what doesn't fit.
     pub(crate) fn result_sort(
@@ -22,6 +25,9 @@ impl Terms {
         match op {
             BvValue | NumValue => unreachable!("values have constructors of their own"),
             True | False => self.takes(op, args, 0, 0).map(|()| Sort::BOOL),
+            RoundNearestEven | RoundNearestAway | RoundPositive | RoundNegative | RoundToZero => {
+                self.takes(op, args, 0, 0).map(|()| self.rounding_sort())
+            }
             Not => self.takes_bool(op, args, 1),
             And | Or | Xor | Implies => self.takes_bool(op, args, usize::MAX),
             Eq | Distinct => {
@@ -37,6 +43,7 @@ impl Terms {
             Add | Sub | Mul | Div | IntDiv | Mod | Abs | Le | Lt | Ge | Gt | ToReal | ToInt
             | IsInt | Divisible => self.number_result(op, args),
             Select | Store | ConstArray | ArrayDiff => self.array_result(op, params, args),
+            _ if op.is_about_floats() => self.float_result(op, params, args),
             _ => self.bits_result(op, params, args),
         }
     }
@@ -108,6 +115,84 @@ impl Terms {
             ToInt => Sort::INT,
             _ => sort,
         })
+    }
+
+    /// The sort of an operator on floating-point numbers.
+    fn float_result(&mut self, op: Op, params: &[u32], args: &[Term]) -> Result<Sort, String> {
+        use Op::*;
+        let (num_floats, is_rounded) = match op {
+            Fp => return self.float_of_parts(args),
+            ToFp | ToFpUnsigned => return self.converted(op, params, args),
+            FpLe | FpLt | FpGe | FpGt | FpEq => {
+                self.takes(op, args, 2, usize::MAX)?;
+                (args.len(), false)
+            }
+            FpFma => (3, true),
+            FpAdd | FpSub | FpMul | FpDiv => (2, true),
+            FpRem | FpMin | FpMax => (2, false),
+            FpSqrt | FpRound | FpToUbv | FpToSbv => (1, true),
+            _ => (1, false),
+        };
+        let count = num_floats + usize::from(is_rounded);
+        self.takes(op, args, count, count)?;
+        if is_rounded {
+            self.has_sort(op, args[0], Sort::ROUNDING)?;
+        }
+        let sort = self.one_sort(op, &args[usize::from(is_rounded)..])?;
+        if !matches!(self.sort_kind(sort), SortKind::Float(_)) {
+            let sort = self.show_sort(sort);
+            return Err(format!("{} needs floating-point numbers, not {sort}", op.name()));
+        }
+        Ok(match op {
+            FpToReal => Sort::REAL,
+            FpToBits => self.bit_vec_sort(self.format(args[0]).width()),
+            FpToUbv | FpToSbv => return self.sort_of_width(op, params[0].into()),
+            FpLe | FpLt | FpGe | FpGt | FpEq | FpIsNormal | FpIsSubnormal | FpIsZero
+            | FpIsInfinite | FpIsNan | FpIsNegative | FpIsPositive => Sort::BOOL,
+            _ => sort,
+        })
+    }
+
+    /// The sort of `(fp sign exponent digits)`.
+    fn float_of_parts(&mut self, args: &[Term]) -> Result<Sort, String> {
+        self.takes(Op::Fp, args, 3, 3)?;
+        let sign = self.bit_vec_sort(1);
+        self.has_sort(Op::Fp, args[0], sign)?;
+        let exponent = self.width_for(Op::Fp, args[1])?;
+        let digits = self.width_for(Op::Fp, args[2])? + 1;
+        self.sort_of_format(exponent as u32, digits as u32)
+    }
+
+    /// The sort of floating-point numbers with this many bits.
+    pub fn sort_of_format(&mut self, exponent: u32, digits: u32) -> Result<Sort, String> {
+        if exponent < 2 || digits < 2 {
+            return Err("a floating-point number needs at least 2 bits for each part".into());
+        }
+        if exponent > Terms::MAX_EXPONENT || digits > Terms::MAX_WIDTH / 8 {
+            return Err(format!("numbers of {exponent} and {digits} bits aren't supported"));
+        }
+        Ok(self.float_sort(Format { exponent, digits }))
+    }
+
+    /// The sort of `to_fp` and `to_fp_unsigned`: from bits, or from another number.
+    fn converted(&mut self, op: Op, params: &[u32], args: &[Term]) -> Result<Sort, String> {
+        let result = self.sort_of_format(params[0], params[1])?;
+        if let (Op::ToFp, &[bits]) = (op, args) {
+            let sort = self.bit_vec_sort(params[0] + params[1]);
+            return self.has_sort(op, bits, sort).map(|()| result);
+        }
+        self.takes(op, args, 2, 2)?;
+        self.has_sort(op, args[0], Sort::ROUNDING)?;
+        let sort = self.sort(args[1]);
+        let fits = match self.sort_kind(sort) {
+            SortKind::BitVec(_) => true,
+            SortKind::Real | SortKind::Float(_) => op == Op::ToFp,
+            _ => false,
+        };
+        if fits {
+            return Ok(result);
+        }
+        Err(format!("{} can't convert a term of sort {}", op.name(), self.show_sort(sort)))
     }
 
     /// The sort of an operator on arrays.

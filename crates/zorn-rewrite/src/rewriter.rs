@@ -177,16 +177,22 @@ impl Rewriter {
 
 /// The value of a term whose arguments are all values.
 fn evaluate(terms: &mut Terms, term: Term) -> Option<Term> {
-    let is_value =
-        |&arg: &Term| matches!(terms.op(arg), Op::BvValue | Op::NumValue | Op::True | Op::False);
+    let is_value = |&arg: &Term| match terms.op(arg) {
+        Op::BvValue | Op::NumValue | Op::True | Op::False => true,
+        Op::Fp => terms.float_of(arg).is_some(),
+        _ => terms.rounding_of(arg).is_some(),
+    };
     let is_open = terms.op(term) == Op::Apply || divides_by_zero(terms, term);
-    if is_open || !terms.args(term).iter().all(is_value) {
+    if is_open || !terms.args(term).iter().all(is_value) || terms.is_left_open(term) {
         return None;
     }
     match Evaluator::new(terms, &Model::default()).value(term) {
         Value::Bool(value) => Some(terms.bool(value)),
         Value::Bits(bits) => Some(terms.bits(&bits)),
         Value::Number(number) => Some(terms.number(terms.sort(term), &number)),
+        Value::Rounding(mode) => Some(terms.rounding(mode)),
+        // A value is made of three others, so it may be the term itself.
+        Value::Float(float) => Some(terms.float(&float)).filter(|&value| value != term),
         _ => None,
     }
 }

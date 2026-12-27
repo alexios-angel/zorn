@@ -87,7 +87,8 @@ impl Pool {
             let op = random.pick(Op::ALL);
             // Values and applications are in the pool already.
             let is_known = matches!(op, Op::Apply | Op::BvValue | Op::NumValue | Op::ConstArray);
-            if is_known || op.is_for_proofs() {
+            // This one would bring numbers into a pool of bit-vectors.
+            if is_known || op.is_for_proofs() || op == Op::FpToReal {
                 continue;
             }
             let params: Vec<u32> = (0..op.num_params()).map(|_| random.below(6) as u32).collect();
@@ -310,6 +311,10 @@ fn few_operators_are_left() {
             let mut parts = Vec::new();
             let is_new = |term| !seen.contains(&term) && (seen.push(term), true).1;
             terms.visit(&[result], is_new, |term| parts.push(term));
+            // Floating-point numbers become bit-vectors later.
+            if parts.iter().any(|&term| terms.op(term).is_about_floats()) {
+                continue;
+            }
             for term in parts {
                 let (op, args) = (terms.op(term), terms.args(term));
                 assert!(is_left(op), "seed {seed}: {op:?} is left");

@@ -13,6 +13,8 @@
 mod bits;
 mod copies;
 mod eval;
+mod float;
+mod float_terms;
 mod linear;
 mod model;
 mod op;
@@ -24,6 +26,7 @@ mod typing;
 pub use bits::Bits;
 pub use copies::Copies;
 pub use eval::Evaluator;
+pub use float::{Float, Format, Rounding};
 pub use linear::Linear;
 pub use model::{ArrayValue, FunctionValue, Model, Value, default_value, values_equal};
 pub use op::Op;

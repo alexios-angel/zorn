@@ -9,6 +9,7 @@ use num_bigint::BigInt;
 use rustc_hash::FxHashMap;
 
 use crate::bits::Bits;
+use crate::float::Float;
 use crate::model::{ArrayValue, Model, Value, values_equal};
 use crate::op::Op;
 use crate::rational::Rational;
@@ -63,10 +64,8 @@ impl<'a> Evaluator<'a> {
                 let args: Vec<Value> = args.into_iter().cloned().collect();
                 self.model.apply(self.terms, function, &args)
             }
-            BvValue => Value::Bits(self.terms.bits_of(term).expect("a value")),
-            NumValue => Value::Number(self.terms.number_of(term).expect("a value")),
-            True => Value::Bool(true),
-            False => Value::Bool(false),
+            BvValue | NumValue | True | False | RoundNearestEven | RoundNearestAway
+            | RoundPositive | RoundNegative | RoundToZero => self.literal(term),
             Not => Value::Bool(!args[0].as_bool()),
             And => Value::Bool(bools().all(|value| value)),
             Or => Value::Bool(bools().any(|value| value)),
@@ -89,6 +88,7 @@ impl<'a> Evaluator<'a> {
             }
             ConstArray => Value::Array(Arc::new(ArrayValue::constant(args[0].clone()))),
             ArrayDiff => unreachable!("the search decides this place, and sets it"),
+            op if op.is_about_floats() => self.apply_to_floats(term, &args),
             FromBits => Value::Bits(Bits::from_bits(&bools().collect::<Vec<bool>>())),
             _ => {
                 let bits: Vec<&Bits> = args.iter().map(|arg| arg.as_bits()).collect();
@@ -99,6 +99,17 @@ impl<'a> Evaluator<'a> {
                     _ => self.apply_to_bits(term, &bits),
                 }
             }
+        }
+    }
+
+    /// The value of a term that is written as one.
+    fn literal(&self, term: Term) -> Value {
+        match self.terms.op(term) {
+            Op::BvValue => Value::Bits(self.terms.bits_of(term).expect("a value")),
+            Op::NumValue => Value::Number(self.terms.number_of(term).expect("a value")),
+            Op::True => Value::Bool(true),
+            Op::False => Value::Bool(false),
+            _ => Value::Rounding(self.terms.rounding_of(term).expect("a value")),
         }
     }
 
@@ -151,6 +162,107 @@ impl<'a> Evaluator<'a> {
             Repeat => (1..param(0)).fold(first.clone(), |result, _| result.concat(first)),
             op => unreachable!("{} doesn't give a bit-vector", op.name()),
         })
+    }
+
+    fn apply_to_floats(&self, term: Term, args: &[&Value]) -> Value {
+        use Op::*;
+        let op = self.terms.op(term);
+        let mode = || args[0].as_rounding();
+        let float = |place: usize| args[place].as_float();
+        let ordered = |fits: fn(&Float, &Float) -> bool| {
+            Value::Bool(args.windows(2).all(|pair| fits(pair[0].as_float(), pair[1].as_float())))
+        };
+        let is = |test: fn(&Float) -> bool| Value::Bool(test(float(0)));
+        Value::Float(match op {
+            FpAbs => float(0).abs(),
+            FpNeg => float(0).neg(),
+            FpAdd => float(1).add(mode(), float(2)),
+            FpSub => float(1).add(mode(), &float(2).neg()),
+            FpMul => float(1).mul(mode(), float(2)),
+            FpDiv => float(1).div(mode(), float(2)),
+            FpFma => float(1).fma(mode(), float(2), float(3)),
+            FpSqrt => float(1).sqrt(mode()),
+            FpRem => float(0).rem(float(1)),
+            FpRound => float(1).round_to_integral(mode()),
+            FpMin | FpMax => self.min_or_max(term, float(0), float(1)),
+            Fp | ToFp | ToFpUnsigned => self.make_float(term, args),
+            FpLe => return ordered(|a, b| a.is_less(b) || a.is_same_number(b)),
+            FpLt => return ordered(Float::is_less),
+            FpGe => return ordered(|a, b| b.is_less(a) || a.is_same_number(b)),
+            FpGt => return ordered(|a, b| b.is_less(a)),
+            FpEq => return ordered(Float::is_same_number),
+            FpIsNormal => return is(Float::is_normal),
+            FpIsSubnormal => return is(Float::is_subnormal),
+            FpIsZero => return is(Float::is_zero),
+            FpIsInfinite => return is(Float::is_infinite),
+            FpIsNan => return is(Float::is_nan),
+            FpIsNegative => return is(Float::is_negative),
+            FpIsPositive => return is(Float::is_positive),
+            FpToBits => return Value::Bits(float(0).bits().clone()),
+            // SMT-LIB leaves open what this is for NaN and infinity. This solver only takes
+            // terms for which it doesn't matter.
+            FpToReal => return Value::Number(float(0).number().unwrap_or(Rational::ZERO)),
+            _ => return self.to_whole(term, args),
+        })
+    }
+
+    /// A number from its parts, from its bits, or from a number of another kind.
+    fn make_float(&self, term: Term, args: &[&Value]) -> Float {
+        let format = self.terms.format(term);
+        match args {
+            [bits] => Float::from_bits(format, bits.as_bits()),
+            [sign, exponent, digits] => {
+                let bits = sign.as_bits().concat(exponent.as_bits()).concat(digits.as_bits());
+                Float::from_bits(format, &bits)
+            }
+            [mode, number] => {
+                let number = match number {
+                    Value::Float(float) => return float.convert(format, mode.as_rounding()),
+                    Value::Number(number) => number.clone(),
+                    Value::Bits(bits) if self.terms.op(term) == Op::ToFp => bits.to_signed().into(),
+                    bits => unsigned(bits.as_bits()).into(),
+                };
+                Float::round(format, mode.as_rounding(), &number)
+            }
+            _ => unreachable!("it has another sort"),
+        }
+    }
+
+    /// The smaller or the larger number. A number is preferred to NaN.
+    fn min_or_max(&self, term: Term, a: &Float, b: &Float) -> Float {
+        if a.is_zero() && b.is_zero() && a != b {
+            return match self.terms.known_open_case(term) {
+                Some(function) => {
+                    let args = [Value::Float(a.clone())];
+                    let is_negative = self.model.apply(self.terms, function, &args).as_bool();
+                    Float::zero(a.format(), is_negative)
+                }
+                None => Float::zero(a.format(), false),
+            };
+        }
+        let is_first = match self.terms.op(term) {
+            _ if a.is_nan() || b.is_nan() => b.is_nan(),
+            Op::FpMin => a.is_less(b),
+            _ => b.is_less(a),
+        };
+        if is_first { a.clone() } else { b.clone() }
+    }
+
+    /// The nearest whole number as a bit-vector.
+    fn to_whole(&self, term: Term, args: &[&Value]) -> Value {
+        let width = self.terms.width(term);
+        let is_signed = self.terms.op(term) == Op::FpToSbv;
+        let number = args[1].as_float().to_integer(args[0].as_rounding());
+        if let Some(bits) = number.and_then(|number| Bits::fitting(width, &number, is_signed)) {
+            return Value::Bits(bits);
+        }
+        match self.terms.known_open_case(term) {
+            Some(function) => {
+                let args: Vec<Value> = args.iter().map(|&arg| arg.clone()).collect();
+                self.model.apply(self.terms, function, &args)
+            }
+            None => Value::Bits(Bits::zero(width)),
+        }
     }
 
     fn apply_to_numbers(&self, term: Term, args: &[&Rational]) -> Value {
@@ -229,11 +341,11 @@ fn unsigned(bits: &Bits) -> BigInt {
 }
 
 fn fits_unsigned(like: &Bits, number: BigInt) -> bool {
-    unsigned(&Bits::from_bigint(like.width(), &number)) == number
+    Bits::fitting(like.width(), &number, false).is_some()
 }
 
 fn fits_signed(like: &Bits, number: BigInt) -> bool {
-    Bits::from_bigint(like.width(), &number).to_signed() == number
+    Bits::fitting(like.width(), &number, true).is_some()
 }
 
 #[cfg(test)]
