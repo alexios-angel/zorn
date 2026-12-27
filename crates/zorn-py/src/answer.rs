@@ -23,8 +23,12 @@ use crate::{float, number};
 pub(crate) enum Outcome {
     /// A model, and how good it is at each goal. The sort says how to write a number.
     Sat(Arc<Model>, Vec<(Optimum, Sort)>),
+    /// Horn clauses that are true if their predicates mean the right things.
+    Invariants,
     /// The formulas and assumptions that contradict each other.
     Unsat(Vec<Term>),
+    /// Instances of Horn clauses that contradict each other.
+    Refuted(Vec<Term>),
     /// The reason.
     Unknown(String),
 }
@@ -40,8 +44,13 @@ pub(crate) struct PyAnswer {
 
 impl PyAnswer {
     fn has_no<T>(&self, what: &str) -> PyResult<T> {
+        let instead = match self.outcome {
+            Outcome::Invariants => ". For Horn clauses there is invariants()",
+            Outcome::Refuted(_) => ". For Horn clauses there are instances and proof()",
+            _ => "",
+        };
         Err(PyRuntimeError::new_err(format!(
-            "there is no {what}: the answer is {}",
+            "there is no {what}: the answer is {}{instead}",
             self.__str__()
         )))
     }
@@ -52,13 +61,13 @@ impl PyAnswer {
     /// There is a model, and every formula was worked out in it.
     #[getter]
     fn sat(&self) -> bool {
-        matches!(self.outcome, Outcome::Sat(..))
+        matches!(self.outcome, Outcome::Sat(..) | Outcome::Invariants)
     }
 
     /// There is no model.
     #[getter]
     fn unsat(&self) -> bool {
-        matches!(self.outcome, Outcome::Unsat(_))
+        matches!(self.outcome, Outcome::Unsat(_) | Outcome::Refuted(_))
     }
 
     /// Nobody knows, for the reason in `reason`.
@@ -104,6 +113,31 @@ impl PyAnswer {
         }
     }
 
+    /// What the unknown predicates of Horn clauses mean: a `Definition` for each. All clauses
+    /// were tried with these. They have to be asked for before the solver changes.
+    fn invariants<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let Outcome::Invariants = self.outcome else {
+            return self.has_no("invariant without horn=True");
+        };
+        let solver = self.solver.get();
+        let definitions = solver.detached(py, || solver.definitions(self.moment))?;
+        let (class, found) = (py.import("zorn")?.getattr("Definition")?, PyDict::new(py));
+        for (function, params, body) in definitions {
+            let params = PyTuple::new(py, params.into_iter().map(PyTerm))?;
+            found.set_item(PyFunction(function), class.call1((params, PyTerm(body)))?)?;
+        }
+        Ok(found)
+    }
+
+    /// Instances of Horn clauses that contradict each other. Each one needs only those before it.
+    #[getter]
+    fn instances(&self) -> PyResult<Vec<PyTerm>> {
+        match &self.outcome {
+            Outcome::Refuted(instances) => Ok(instances.iter().copied().map(PyTerm).collect()),
+            _ => self.has_no("instance without horn=True"),
+        }
+    }
+
     /// A proof that there is no model, in the Alethe format. It has to be asked for before
     /// the solver changes, and solves the question again in a slower way.
     fn proof(&self, py: Python<'_>) -> PyResult<String> {
@@ -116,8 +150,8 @@ impl PyAnswer {
 
     fn __str__(&self) -> String {
         match &self.outcome {
-            Outcome::Sat(..) => "sat".into(),
-            Outcome::Unsat(_) => "unsat".into(),
+            Outcome::Sat(..) | Outcome::Invariants => "sat".into(),
+            Outcome::Unsat(_) | Outcome::Refuted(_) => "unsat".into(),
             Outcome::Unknown(reason) => format!("unknown ({reason})"),
         }
     }

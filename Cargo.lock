@@ -631,6 +631,7 @@ dependencies = [
  "num-bigint",
  "pyo3",
  "rustc-hash",
+ "zorn-horn",
  "zorn-opt",
  "zorn-rewrite",
  "zorn-smtlib",

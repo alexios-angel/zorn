@@ -26,7 +26,7 @@ def test_the_stub_names_everything():
 def test_everything_is_exported_and_explained():
     names = {name for name in vars(_native) if name[0] != "_"}
     assert set(zorn.__all__) == (names - {"declare_datatypes"}) | {
-        *("Data", "Datatype", "Table"),
+        *("Data", "Datatype", "Definition", "Table"),
         *("RNA", "RNE", "RTN", "RTP", "RTZ"),
     }
     for name in zorn.__all__:

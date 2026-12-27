@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from fractions import Fraction
 from typing import Literal, Never, NoReturn, TypeAlias, final, overload
 
-from zorn.table import Table, Value
+from zorn.table import Definition, Table, Value
 
 # A number gets the sort that fits the other arguments, and `True` stands for a formula.
 # A `float` only fits beside floating-point numbers that can hold it exactly.
@@ -136,6 +136,7 @@ class Solver:
         megabytes: int | None = None,
         cores: bool = False,
         priority: Literal["lex", "box", "pareto"] = "lex",
+        horn: bool = False,
     ) -> Solver: ...
     def limit(
         self,
@@ -180,6 +181,9 @@ class Answer:
     def optima(self) -> list[Optimum]: ...
     @property
     def core(self) -> list[Term]: ...
+    @property
+    def instances(self) -> list[Term]: ...
+    def invariants(self) -> dict[Function, Definition]: ...
     def proof(self) -> str: ...
     def __bool__(self) -> NoReturn: ...
 

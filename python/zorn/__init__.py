@@ -56,7 +56,7 @@ from zorn._native import (
     substitute,
 )
 from zorn.datatype import Data, Datatype
-from zorn.table import Table
+from zorn.table import Definition, Table
 
 # The ways to round: to the nearest number, where half of the way goes to the even one or away
 # from zero, or always up, down, or towards zero.
@@ -88,6 +88,7 @@ __all__ = [
     "Data",
     "Datatype",
     "DeclareSort",
+    "Definition",
     "Distinct",
     "Exists",
     "Float",

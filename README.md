@@ -102,6 +102,26 @@ true if possible, and its optimum is the weight of what isn't. The optimum of a 
 is `math.inf`. If a real number only comes close to its optimum, as for `r < 5`, then `reached` is
 false.
 
+With `horn=True`, the formulas are Horn clauses about unknown predicates. They can say what a
+program with loops or recursive functions does, and what must not happen. This loop adds 1 to `x` and
+takes 1 from `y` until `x` is 10. Is `y` 0 then?
+
+```python
+from zorn import And, BoolSort, ForAll, Function, Implies, Int, IntSort, Solver, simplify
+
+x, y = Int("x"), Int("y")
+loop = Function("loop", IntSort(), IntSort(), BoolSort())
+solver = Solver(horn=True)
+solver.add(loop(0, 10))
+solver.add(ForAll([x, y], Implies(And(loop(x, y), x < 10), loop(x + 1, y - 1))))
+solver.add(ForAll([x, y], Implies(And(loop(x, y), x >= 10), y == 0)))
+invariant = solver.check().invariants()[loop]
+print(simplify(invariant(5, 5)), simplify(invariant(5, 4)))  # true false
+```
+
+The answer is `sat`, and `invariants()` has a definition for each predicate, which together make all
+clauses true. When there are none, it is `unsat`, and `instances` has the steps to the contradiction.
+
 ### Use a program that was written for Z3
 
 Change its import from `from z3 import *` to:

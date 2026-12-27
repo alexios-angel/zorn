@@ -8,9 +8,10 @@ use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 use rustc_hash::FxHashMap;
+use zorn_horn::{Definition, Instance, Outcome as HornOutcome};
 use zorn_opt::{Goal, Optimizer, Optimum, Priority};
-use zorn_solver::{Answer, Limits, Solver};
-use zorn_term::{Copies, FunctionValue, Model, Rational, Sort, Term, default_value};
+use zorn_solver::{Answer, Limits, Reason, Solver};
+use zorn_term::{Copies, Function, FunctionValue, Model, Rational, Sort, Term, default_value};
 
 use crate::answer::{Outcome, PyAnswer};
 use crate::number;
@@ -26,13 +27,21 @@ use crate::term::{Arg, PyTerm, fit};
 /// "lex" makes an earlier goal worth more than all later ones, "box" finds the optimum of each
 /// one alone, and with "pareto" each question gives another good compromise until the answer is
 /// `unsat`.
+///
+/// With `horn`, the formulas are Horn clauses about unknown predicates, which describe loops and
+/// recursive functions. The answer is `sat` if the predicates can have a meaning that makes all
+/// clauses true.
 #[pyclass(frozen, name = "Solver", module = "zorn")]
 pub(crate) struct PySolver {
     session: Mutex<Session>,
     signals: Arc<Signals>,
     limits: Mutex<Limits>,
     has_cores: bool,
+    is_horn: bool,
 }
+
+/// What a predicate means, with Python's terms.
+type Meaning = (Function, Vec<Term>, Term);
 
 /// The solver, and its formulas as Python knows them.
 struct Session {
@@ -40,6 +49,8 @@ struct Session {
     optimizer: Optimizer,
     /// The terms of the solver for those of Python.
     copies: Copies,
+    /// What the last question about Horn clauses found.
+    found: Option<HornOutcome>,
     formulas: Vec<Term>,
     /// How many formulas there were when each level was opened.
     levels: Vec<usize>,
@@ -161,6 +172,41 @@ impl Session {
         }
     }
 
+    /// Look for a meaning of the unknown predicates.
+    fn solve_clauses(&mut self, assumptions: &[Term], limits: &Limits) -> Outcome {
+        if !assumptions.is_empty() || !self.optimizer.goals().is_empty() {
+            let what = "a question about Horn clauses with assumptions or goals";
+            return Outcome::Unknown(Reason::Unsupported(what.into()).to_string());
+        }
+        let found = match zorn_horn::solve(&mut self.solver, limits) {
+            Ok(found) => self.found.insert(found),
+            Err(reason) => return Outcome::Unknown(reason.to_string()),
+        };
+        let HornOutcome::Unsat(instances) = found else { return Outcome::Invariants };
+        let (from, mut copies) = (self.solver.terms(), self.copies.reversed());
+        Outcome::Refuted(with_store_detached(|store| {
+            let copy = |one: &Instance| copies.term(from, &mut store.terms, one.formula);
+            instances.iter().map(copy).collect()
+        }))
+    }
+
+    /// What the unknown predicates mean, after they were found.
+    fn definitions(&mut self, limits: &Limits) -> Result<Vec<Meaning>, Reason> {
+        let Some(HornOutcome::Sat(invariants)) = &self.found else {
+            unreachable!("the last answer had invariants")
+        };
+        let definitions = invariants.definitions(&mut self.solver, limits)?;
+        let (from, mut copies) = (self.solver.terms(), self.copies.reversed());
+        Ok(with_store_detached(|store| {
+            let to = &mut store.terms;
+            let copy = |Definition { function, params, body }: Definition| {
+                let params = params.iter().map(|&param| copies.term(from, to, param)).collect();
+                (copies.function(from, to, function), params, copies.term(from, to, body))
+            };
+            definitions.into_iter().map(copy).collect()
+        }))
+    }
+
     /// The formulas and assumptions that contradict each other.
     fn core(&self, assumptions: &[Term]) -> Vec<Term> {
         let core = self.solver.core();
@@ -206,6 +252,10 @@ impl PySolver {
         session.moment += 1;
         let copies = session.copy(assumptions);
         let limits = *lock(&self.limits);
+        if self.is_horn {
+            let outcome = self.signals.listen(|| session.solve_clauses(&copies, &limits));
+            return Ok((session.moment, outcome));
+        }
         let answer = self.signals.listen(|| session.solve(&copies, &limits));
         let outcome = match answer {
             Answer::Sat => Outcome::Sat(Arc::new(session.model()), session.optima()),
@@ -215,14 +265,31 @@ impl PySolver {
         Ok((session.moment, outcome))
     }
 
-    /// The proof for an answer. The solver has to be as it was at that moment.
-    pub(crate) fn prove(&self, assumptions: &[Term], moment: u64) -> PyResult<String> {
-        let mut session = self.session()?;
+    /// The session, as long as it is as it was when it gave an answer.
+    fn session_at(&self, moment: u64, wanted: &str) -> PyResult<MutexGuard<'_, Session>> {
+        let session = self.session()?;
         if session.moment != moment {
-            let message = "the solver has changed since this answer. Ask for the proof before \
-                 anything else";
+            let message = format!(
+                "the solver has changed since this answer. Ask for the {wanted} before anything else"
+            );
             return Err(PyRuntimeError::new_err(message));
         }
+        Ok(session)
+    }
+
+    /// What the predicates mean for an answer. The solver has to be as it was at that moment.
+    pub(crate) fn definitions(&self, moment: u64) -> PyResult<Vec<Meaning>> {
+        let mut session = self.session_at(moment, "invariants")?;
+        let limits = *lock(&self.limits);
+        let definitions = self.signals.listen(|| session.definitions(&limits));
+        definitions
+            .map_err(|reason| PyRuntimeError::new_err(format!("there are no invariants: {reason}")))
+    }
+
+    /// The proof for an answer. The solver has to be as it was at that moment.
+    pub(crate) fn prove(&self, assumptions: &[Term], moment: u64) -> PyResult<String> {
+        let mut session = self.session_at(moment, "proof")?;
+        let session = &mut *session;
         if session.optimizer.has_given_all() {
             let message = "there is no proof: there are models, but the solver has given all that \
                  no other one is better than";
@@ -230,7 +297,12 @@ impl PySolver {
         }
         let copies = session.copy(assumptions);
         let limits = *lock(&self.limits);
-        let proof = self.signals.listen(|| session.solver.prove(&copies, &limits));
+        let proof = self.signals.listen(|| match &session.found {
+            Some(HornOutcome::Unsat(instances)) => {
+                zorn_horn::prove(&mut session.solver, instances, &limits)
+            }
+            _ => session.solver.prove(&copies, &limits),
+        });
         let proof = proof
             .map_err(|reason| PyRuntimeError::new_err(format!("there is no proof: {reason}")))?;
         Ok(proof.show(session.solver.terms()).to_string())
@@ -278,13 +350,14 @@ fn formulas(py: Python<'_>, args: &[Arg]) -> PyResult<Vec<Term>> {
 #[pymethods]
 impl PySolver {
     #[new]
-    #[pyo3(signature = (*, seconds = None, steps = None, megabytes = None, cores = false, priority = "lex"))]
+    #[pyo3(signature = (*, seconds = None, steps = None, megabytes = None, cores = false, priority = "lex", horn = false))]
     fn new(
         seconds: Option<f64>,
         steps: Option<u64>,
         megabytes: Option<usize>,
         cores: bool,
         priority: &str,
+        horn: bool,
     ) -> PyResult<PySolver> {
         let mut optimizer = Optimizer::default();
         optimizer.set_priority(read_priority(priority)?);
@@ -299,11 +372,13 @@ impl PySolver {
             solver,
             optimizer,
             copies: Copies::default(),
+            found: None,
             formulas: Vec::new(),
             levels: Vec::new(),
             moment: 0,
         };
-        Ok(PySolver { session: Mutex::new(session), signals, limits, has_cores: cores })
+        let session = Mutex::new(session);
+        Ok(PySolver { session, signals, limits, has_cores: cores, is_horn: horn })
     }
 
     /// Change the limits for the questions from now on. One that isn't named is gone.
