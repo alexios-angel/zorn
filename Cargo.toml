@@ -12,6 +12,7 @@ publish = false
 
 # Every version, and where each crate is, stands here once.
 [workspace.dependencies]
+zorn-array.path = "crates/zorn-array"
 zorn-bv.path = "crates/zorn-bv"
 zorn-check.path = "crates/zorn-check"
 zorn-euf.path = "crates/zorn-euf"

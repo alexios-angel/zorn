@@ -1,0 +1,16 @@
+[package]
+name = "zorn-array"
+description = "Lemmas for functions and arrays, added only when a model needs them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rustc-hash.workspace = true
+zorn-term.workspace = true
