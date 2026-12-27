@@ -12,7 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-hashbrown = { version = "0.16", default-features = false }
-rustc-hash = "2"
-zorn-sat.path = "../zorn-sat"
-zorn-term.path = "../zorn-term"
+hashbrown.workspace = true
+rustc-hash.workspace = true
+zorn-sat.workspace = true
+zorn-term.workspace = true

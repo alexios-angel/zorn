@@ -16,4 +16,4 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
-zorn-sat.path = "../zorn-sat"
+zorn-sat.workspace = true

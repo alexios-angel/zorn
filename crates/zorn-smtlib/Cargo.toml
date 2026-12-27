@@ -12,6 +12,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-num-bigint = "0.4"
-rustc-hash = "2"
-zorn-term.path = "../zorn-term"
+num-bigint.workspace = true
+rustc-hash.workspace = true
+zorn-term.workspace = true

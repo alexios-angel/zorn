@@ -10,6 +10,20 @@ license = "Apache-2.0 WITH LLVM-exception"
 authors = ["Alexios Angel"]
 publish = false
 
+# Every version, and where each crate is, stands here once.
+[workspace.dependencies]
+zorn-bv.path = "crates/zorn-bv"
+zorn-check.path = "crates/zorn-check"
+zorn-euf.path = "crates/zorn-euf"
+zorn-rewrite.path = "crates/zorn-rewrite"
+zorn-sat.path = "crates/zorn-sat"
+zorn-term.path = "crates/zorn-term"
+hashbrown = { version = "0.16", default-features = false }
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
+rustc-hash = "2"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
