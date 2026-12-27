@@ -36,6 +36,7 @@ impl Numbers {
     /// Move some of these unknowns so that fewer of them are equal by accident. Terms that look
     /// equal need lemmas, and nothing says that these are.
     pub fn spread(&mut self, unknowns: &[Unknown]) {
+        self.fix_step();
         let mut counts = FxHashMap::<Point, usize>::default();
         for &unknown in unknowns {
             *counts.entry(self.entry(unknown).point.clone()).or_default() += 1;
@@ -51,6 +52,16 @@ impl Numbers {
                 *counts.get_mut(&self.entry(unknown).point).expect("it was counted") -= 1;
                 self.move_to(helper, &target);
             }
+        }
+    }
+
+    /// Give the tiny step its number. A number like `7/2 - e/2` is only whole for some steps, and
+    /// each move can change how large the step may be.
+    fn fix_step(&mut self) {
+        let step = self.step();
+        for entry in self.entries.iter_mut().filter(|entry| !entry.point.step.is_zero()) {
+            let point = &entry.point;
+            entry.point = Point::new(&point.number + &(&point.step * &step), 0);
         }
     }
 

@@ -1,0 +1,16 @@
+; The whole part of a - b was 7/2 - e/2, where e is the tiny step that stands for "less than".
+; That is a whole number if e is 1, but then other numbers moved, and e had to be smaller.
+(set-info :status sat)
+(declare-fun a () Real)
+(declare-fun b () Real)
+(declare-fun x () Real)
+(declare-fun n () Int)
+(declare-fun u () Int)
+(declare-fun v () Int)
+(declare-fun p () Bool)
+(declare-fun r () Bool)
+(assert (forall ((q Bool)) (> (ite q u v) 0)))
+(assert (= 1 (ite (>= 0 a) 0 x) (* (/ 2.0 7.0) b)))
+(assert (distinct (ite (>= (ite r 1 0) 0) a 0) 1.0 (+ (ite p b n) (to_int a))))
+(assert (is_int (- a b)))
+(check-sat)
