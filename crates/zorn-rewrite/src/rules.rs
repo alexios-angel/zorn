@@ -125,6 +125,7 @@ pub const RULES: &[RuleText] = &[
     ("eq-bvnot", "(= (bvnot x) (bvnot y))", "(= x y)", ""),
     ("eq-bvnot-value", "(= (bvnot x) #c)", "(= x (bvnot #c))", ""),
     ("eq-bvnot-self", "(= x (bvnot x))", "false", ""),
+    ("eq-bvnot-bit", "(= (bvnot x) y)", "(not (= x y))", "(= (width x) 1)"),
     ("eq-bit", "(= x 0)", "(not (= x 1))", "(= (width x) 1)"),
     ("eq-xor-bit", "(= (bvxor x y) 1)", "(not (= x y))", "(= (width x) 1)"),
     ("eq-xor", "(= (bvxor x y) 0)", "(= x y)", ""),
