@@ -8,7 +8,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_array::Lemma;
 use zorn_bv::Circuits;
 use zorn_proof::Context;
-use zorn_quant::{Ground, Tables, choose, has_elements_as_places, triggers};
+use zorn_quant::{Ground, Match, Tables, choose, has_elements_as_places, triggers};
+use zorn_sat::Budget;
 use zorn_term::{Evaluator, Model, Op, Sort, SortKind, Term, Terms, Value};
 
 use super::Engine;
@@ -24,6 +25,8 @@ const MAX_INSTANCES: usize = 1000;
 pub(super) struct Quantifier {
     term: Term,
     triggers: Vec<Vec<Term>>,
+    /// The terms in the body that have a variable, arguments first.
+    open: Vec<Term>,
     /// The values that it was tried for.
     instances: FxHashSet<Vec<Term>>,
     /// Whether there is a name for an example that makes it false.
@@ -39,13 +42,45 @@ impl Quantifier {
         triggers.retain(|trigger| !has_quantifier(terms, trigger));
         let instances = FxHashSet::default();
         let is_nested = has_quantifier(terms, &[terms.quantifier(term).1]);
-        Quantifier { term, triggers, instances, has_example: false, is_nested }
+        let open = open_terms(terms, term);
+        Quantifier { term, triggers, open, instances, has_example: false, is_nested }
     }
+}
+
+/// The terms in the body of a quantifier that have one of its variables, arguments first.
+/// Those with another quantifier in them are left out, because they have no value yet.
+fn open_terms(terms: &Terms, quantifier: Term) -> Vec<Term> {
+    let (vars, body, _) = terms.quantifier(quantifier);
+    let mut is_open: FxHashSet<Term> = vars.iter().copied().collect();
+    let mut is_unclear = FxHashSet::default();
+    let (mut seen, mut found) = (FxHashSet::default(), Vec::new());
+    terms.visit(
+        &[body],
+        |term| seen.insert(term),
+        |term| {
+            let args = terms.args(term);
+            if terms.is_quantifier(term) || args.iter().any(|arg| is_unclear.contains(arg)) {
+                is_unclear.insert(term);
+            } else if args.iter().any(|arg| is_open.contains(arg)) {
+                is_open.insert(term);
+                found.push(term);
+            }
+        },
+    );
+    found
 }
 
 /// Whether there is a quantifier in these terms.
 pub(crate) fn has_quantifier(terms: &Terms, roots: &[Term]) -> bool {
     !quantifiers_in(terms, roots).is_empty()
+}
+
+/// Whether a model alone doesn't give these terms a value.
+fn is_unclear(terms: &Terms, roots: &[Term]) -> bool {
+    let (mut seen, mut unclear) = (FxHashSet::default(), false);
+    let is_open = |term| terms.is_quantifier(term) || terms.op(term) == Op::ArrayDiff;
+    terms.visit(roots, |term| seen.insert(term), |term| unclear |= is_open(term));
+    unclear
 }
 
 /// The outermost quantifiers in some terms.
@@ -54,6 +89,14 @@ fn quantifiers_in(terms: &Terms, roots: &[Term]) -> Vec<Term> {
     let is_new = |term| seen.insert(term);
     terms.visit(roots, is_new, |term| found.extend(terms.is_quantifier(term).then_some(term)));
     found
+}
+
+/// A way to choose a quantifier's variables so that one of its triggers matches.
+struct NewInstance {
+    place: usize,
+    /// Whether the question has every term of this instance already.
+    has_all_terms: bool,
+    found: Match,
 }
 
 /// What a model says about the terms of a question.
@@ -77,12 +120,31 @@ impl Known {
         let value = values.value(term);
         let all = terms.args(term).iter().zip(&args).chain([(&term, &value)]);
         for (&term, value) in all {
-            self.names.entry((terms.sort(term), value.clone())).or_insert(term);
+            let name = self.names.entry((terms.sort(term), value.clone())).or_insert(term);
+            // What holds for a number says nothing about the next model, where the terms that
+            // are equal to it now have other values.
+            if matches!(terms.op(*name), Op::NumValue | Op::BvValue) {
+                *name = term;
+            }
         }
         if terms.op(term) == Op::ArrayDiff {
             self.others.push((term, value.clone()));
         }
         self.ground.add(terms, term, args, value);
+    }
+
+    /// The arguments that matched, for the variables of a quantifier. They can still be equal in
+    /// the next model, when others that only have the same values now aren't.
+    fn matching_terms(
+        &self,
+        terms: &mut Terms,
+        quantifier: Term,
+        found: &Match,
+    ) -> Result<Vec<Term>, Reason> {
+        // A truth value says as much as a formula, which can be long.
+        let args = found.args.iter().map(|&arg| (!terms.is_bool(arg)).then_some(arg));
+        let args: Vec<Option<Term>> = args.collect();
+        self.terms(terms, quantifier, &found.values, &args)
     }
 
     /// Terms with these values for the variables of a quantifier: the good ones, if there are
@@ -152,15 +214,7 @@ impl Engine<Circuits> {
         }
         let is_true = known.quantifiers.iter().filter(|(_, is_true)| *is_true);
         let places: Vec<usize> = is_true.map(|&(place, _)| place).collect();
-        for &place in &places {
-            for values in self.matches(cx, place, &known)? {
-                let chosen = known.terms(cx.terms, self.quantifiers[place].term, &values, &[])?;
-                formulas.extend(self.add_instance(cx, place, chosen)?);
-            }
-            if formulas.len() >= MAX_INSTANCES {
-                break;
-            }
-        }
+        formulas = self.instantiate_matches(cx, &places, &known)?;
         if !formulas.is_empty() || places.is_empty() {
             return Ok(formulas);
         }
@@ -177,6 +231,41 @@ impl Engine<Circuits> {
             true => Err(Reason::WrongInstance),
             false => Ok(formulas),
         }
+    }
+
+    /// Add instances for the matches of the triggers. Those that only speak of terms that the
+    /// question has come first, since they can contradict it at once (Reynolds, Tinelli and de
+    /// Moura, "Finding Conflicting Instances of Quantified Formulas in SMT", FMCAD 2014). Then
+    /// come those for the terms that fewer instances led to, as in Z3 (de Moura and Bjørner,
+    /// "Efficient E-Matching for SMT Solvers", CADE 2007).
+    fn instantiate_matches(
+        &mut self,
+        cx: &mut Context<'_>,
+        places: &[usize],
+        known: &Known,
+    ) -> Result<Vec<Term>, Reason> {
+        let mut instances = Vec::new();
+        for NewInstance { place, has_all_terms, found } in self.matches(cx, places, known)? {
+            let Quantifier { term, instances: old, .. } = &self.quantifiers[place];
+            let chosen = known.matching_terms(cx.terms, *term, &found)?;
+            if !old.contains(&chosen) {
+                let cost = if has_all_terms { 0 } else { 1 + self.depth(&chosen) };
+                instances.push((cost, place, chosen));
+            }
+        }
+        let limit = instances.iter().map(|&(cost, ..)| cost).filter(|&cost| cost > 0).min();
+        instances.retain(|&(cost, ..)| cost <= limit.unwrap_or(0));
+        instances.truncate(MAX_INSTANCES);
+        let mut formulas = Vec::new();
+        for (_, place, chosen) in instances {
+            formulas.extend(self.add_instance(cx, place, chosen)?);
+        }
+        Ok(formulas)
+    }
+
+    /// How many instances led to the last one of these terms, one after the other.
+    fn depth(&self, terms: &[Term]) -> u32 {
+        terms.iter().map(|term| self.depths.get(term).copied().unwrap_or(0)).max().unwrap_or(0)
     }
 
     /// Add an instance that is false in the model, as it is for these values. There is none if
@@ -280,25 +369,79 @@ impl Engine<Circuits> {
         Ok(meaning)
     }
 
-    /// The values of the variables for which a trigger matches and the body isn't true.
+    /// The matches of the triggers for which the body isn't true.
     fn matches(
         &self,
         cx: &mut Context<'_>,
-        place: usize,
+        places: &[usize],
         known: &Known,
-    ) -> Result<Vec<Vec<Value>>, Reason> {
-        let Quantifier { term, triggers, is_nested, .. } = &self.quantifiers[place];
-        let vars = cx.terms.quantifier(*term).0;
-        let (mut seen, mut found) = (FxHashSet::default(), Vec::new());
-        for trigger in triggers {
-            let mut all = known.ground.matches(cx.terms, &known.model, vars, trigger, MAX_WORK);
-            cx.budget.spend(all.len() as u64, || cx.terms.bytes())?;
-            all.retain(|values| seen.insert(values.clone()));
-            // Nobody knows yet what the quantifiers in the body are.
-            all.retain(|values| *is_nested || !is_true_for(cx.terms, &known.model, *term, values));
-            found.extend(all);
+    ) -> Result<Vec<NewInstance>, Reason> {
+        // Terms without variables keep their values here, however many matches there are.
+        let mut values = Evaluator::new(cx.terms, &known.model);
+        let mut found = Vec::new();
+        for &place in places {
+            let new = self.new_values(cx.terms, cx.budget, place, known, &mut values)?;
+            found.extend(new.into_iter().filter_map(|own| {
+                let has_all_terms =
+                    self.try_match(cx.terms, place, known, &mut values, &own.values)?;
+                Some(NewInstance { place, has_all_terms, found: own })
+            }));
         }
         Ok(found)
+    }
+
+    /// The matches of one quantifier's triggers, without those that it was tried for.
+    fn new_values(
+        &self,
+        terms: &Terms,
+        budget: &mut Budget,
+        place: usize,
+        known: &Known,
+        values: &mut Evaluator<'_>,
+    ) -> Result<Vec<Match>, Reason> {
+        let Quantifier { term, triggers, .. } = &self.quantifiers[place];
+        let vars = terms.quantifier(*term).0;
+        let mut seen = self.values_of_instances(place, values);
+        let mut found = Vec::new();
+        for trigger in triggers {
+            let all = known.ground.matches(terms, values, vars, trigger, MAX_WORK);
+            budget.spend(all.len() as u64, || terms.bytes())?;
+            found.extend(all.into_iter().filter(|own| seen.insert(own.values.clone())));
+        }
+        Ok(found)
+    }
+
+    /// The values that a quantifier with others in it was tried for, as this model has them.
+    /// Without others, a look at the body tells the same. Terms that the model has no value for
+    /// don't count.
+    fn values_of_instances(
+        &self,
+        place: usize,
+        values: &mut Evaluator<'_>,
+    ) -> FxHashSet<Vec<Value>> {
+        let Quantifier { instances, is_nested, .. } = &self.quantifiers[place];
+        let terms = values.terms();
+        let old = instances.iter().filter(|chosen| *is_nested && !is_unclear(terms, chosen));
+        old.map(|chosen| chosen.iter().map(|&term| values.value(term)).collect()).collect()
+    }
+
+    /// Whether the question has all terms of the instance for these values, or nothing if the
+    /// instance is true already.
+    fn try_match(
+        &self,
+        terms: &Terms,
+        place: usize,
+        known: &Known,
+        values: &mut Evaluator<'_>,
+        own: &[Value],
+    ) -> Option<bool> {
+        let Quantifier { term, open, is_nested, .. } = &self.quantifiers[place];
+        let (vars, body, _) = terms.quantifier(*term);
+        vars.iter().zip(own).for_each(|(&var, value)| values.set(var, value.clone()));
+        values.work_out_again(open);
+        // Nobody knows yet what the quantifiers in the body are.
+        let is_true = !is_nested && values.value(body).as_bool();
+        (!is_true).then(|| known.ground.has_all(terms, open, values))
     }
 
     /// Say that a quantified formula is true for these terms, if it is true at all. Returns
@@ -313,9 +456,21 @@ impl Engine<Circuits> {
         if !self.quantifiers[place].instances.insert(chosen.clone()) {
             return Ok(None);
         }
+        let (depth, before) = (self.depth(&chosen) + 1, cx.terms.len());
         let body = cx.terms.instantiate(term, &chosen);
         let unless = cx.terms.make(Op::Not, &[term]);
-        self.add_quantifier_lemma(cx, term, vec![unless, body], "forall_inst").map(Some)
+        let meaning = self.add_quantifier_lemma(cx, term, vec![unless, body], "forall_inst")?;
+        self.note_depth(cx.terms, meaning, before, depth);
+        Ok(Some(meaning))
+    }
+
+    /// Remember the depth of the terms in a formula that are newer than the first `before`.
+    fn note_depth(&mut self, terms: &Terms, formula: Term, before: usize, depth: u32) {
+        let (mut seen, mut new) = (FxHashSet::default(), Vec::new());
+        terms.visit(&[formula], |term| seen.insert(term), |term| new.push(term));
+        for term in new.into_iter().filter(|term| term.index() >= before) {
+            self.depths.entry(term).or_insert(depth);
+        }
     }
 
     /// Values for which a quantified formula is false in the model, if there are any.
@@ -339,16 +494,6 @@ impl Engine<Circuits> {
         };
         Ok(Some(replaced.into_iter().map(value).collect()))
     }
-}
-
-/// Whether the body of a quantifier is true for these values.
-fn is_true_for(terms: &Terms, model: &Model, quantifier: Term, values: &[Value]) -> bool {
-    let (vars, body, _) = terms.quantifier(quantifier);
-    let mut evaluator = Evaluator::new(terms, model);
-    for (&var, value) in vars.iter().zip(values) {
-        evaluator.set(var, value.clone());
-    }
-    evaluator.value(body).as_bool()
 }
 
 /// Unknowns for the variables of a quantifier, and what limits them.

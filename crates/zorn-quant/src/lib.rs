@@ -15,6 +15,6 @@ mod tables;
 mod triggers;
 
 pub use choice::choose;
-pub use matching::Ground;
+pub use matching::{Ground, Match};
 pub use tables::{Tables, has_elements_as_places};
 pub use triggers::triggers;

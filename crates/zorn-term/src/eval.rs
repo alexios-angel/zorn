@@ -33,6 +33,25 @@ impl<'a> Evaluator<'a> {
         self.values.insert(term, value);
     }
 
+    /// The terms that this evaluator knows.
+    pub fn terms(&self) -> &'a Terms {
+        self.terms
+    }
+
+    /// The model that this evaluator works with.
+    pub fn model(&self) -> &'a Model {
+        self.model
+    }
+
+    /// Work out some terms once more, arguments first, because what they are made of has got
+    /// other values since.
+    pub fn work_out_again(&mut self, terms: &[Term]) {
+        for &term in terms {
+            self.values.remove(&term);
+            self.value(term);
+        }
+    }
+
     /// The value of a term.
     pub fn value(&mut self, term: Term) -> Value {
         let mut open = vec![term];

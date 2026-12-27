@@ -59,6 +59,8 @@ pub(crate) struct Engine<E> {
     products: Vec<(Term, Option<u32>)>,
     facts: Facts,
     quantifiers: Vec<Quantifier>,
+    /// How many instances led to a term, one after the other. The question's own aren't here.
+    depths: FxHashMap<Term, u32>,
     /// Formulas that the search has to decide with an equation, because lemmas say with them
     /// what it means.
     meanings: FxHashMap<Term, Vec<Term>>,
