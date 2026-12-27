@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -474,11 +474,7 @@ class Solver(Shown):
     def sexpr(self) -> str:
         """Return the declarations and formulas in SMT-LIB."""
         formulas = self.assertions()
-        sorts, functions = _declared(formulas)
-        datatypes = [sort for sort in sorts if isinstance(sort, DatatypeSortRef)]
-        lines = [f"(declare-sort {sort} 0)" for sort in sorts if sort not in datatypes]
-        lines += [declare_datatypes(datatypes)] * bool(datatypes)
-        lines += [decl.sexpr() for decl in functions]
+        lines = declarations(formulas)
         lines += [f"(assert {formula.sexpr()})" for formula in formulas]
         return "\n".join(lines) + "\n"
 
@@ -487,7 +483,16 @@ class Solver(Shown):
         return self.sexpr() + "(check-sat)\n"
 
 
-def _declared(formulas: AstVector) -> tuple[list[SortRef], list[FuncDeclRef]]:
+def declarations(formulas: Sequence[ExprRef]) -> list[str]:
+    """Return the commands that declare what formulas use."""
+    sorts, functions = _declared(formulas)
+    datatypes = [sort for sort in sorts if isinstance(sort, DatatypeSortRef)]
+    lines = [f"(declare-sort {sort} 0)" for sort in sorts if sort not in datatypes]
+    lines += [declare_datatypes(datatypes)] * bool(datatypes)
+    return lines + [decl.sexpr() for decl in functions]
+
+
+def _declared(formulas: Sequence[ExprRef]) -> tuple[list[SortRef], list[FuncDeclRef]]:
     """Return the declared sorts and functions that formulas use."""
     open_terms, seen = [*formulas], {formula.get_id() for formula in formulas}
     sorts: dict[SortRef, None] = {}
