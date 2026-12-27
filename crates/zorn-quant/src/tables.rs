@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use zorn_term::{Bits, Function, Model, Op, Rational, Sort, SortKind, Term, Terms, Value};
+use zorn_term::{Bits, Function, Model, Op, Rational, Role, Sort, SortKind, Term, Terms, Value};
 
 /// Formulas with a model's functions put in: each application becomes a choice between the
 /// results that the model has. Elements of an uninterpreted sort become numbers of a few bits.
@@ -54,7 +54,11 @@ impl<'a> Tables<'a> {
         match terms.op(term) {
             Op::Apply => {
                 let function = terms.function(term).expect("an application has a function");
-                Ok(self.table(terms, function)?.apply(terms, args))
+                match terms.role(function) {
+                    None => Ok(self.table(terms, function)?.apply(terms, args)),
+                    Some(Role::Field(place, _)) => self.field(terms, function, place, args),
+                    Some(_) => terms.apply(function, args),
+                }
             }
             Op::Var => {
                 let sort = self.sort(terms, terms.sort(term))?;
@@ -82,6 +86,22 @@ impl<'a> Tables<'a> {
                 terms.add(op, &params, args)
             }
         }
+    }
+
+    /// A field of a datatype, with what the model says about values of other constructors.
+    fn field(
+        &mut self,
+        terms: &mut Terms,
+        field: Function,
+        place: usize,
+        args: &[Term],
+    ) -> Result<Term, String> {
+        self.sort(terms, terms.sort(args[0]))?;
+        let tester = terms.constructors(terms.sort(args[0]))[place].tester;
+        let has_field = terms.apply(tester, args)?;
+        let own = terms.apply(field, args)?;
+        let otherwise = self.table(terms, field)?.apply(terms, args);
+        Ok(terms.make(Op::Ite, &[has_field, own, otherwise]))
     }
 
     /// A division, with what the model says about the divisor zero.
@@ -128,7 +148,7 @@ impl<'a> Tables<'a> {
                 let last = terms.bits(&Bits::new(width, u64::from(size) - 1));
                 Ok(Some(terms.make(Op::BvUle, &[term, last])))
             }
-            SortKind::Array { .. } if has_elements(terms, sort) => {
+            SortKind::Array { .. } if terms.has_elements(sort) => {
                 Err("a quantifier over arrays with elements of an uninterpreted sort".into())
             }
             _ => Ok(None),
@@ -149,6 +169,9 @@ impl<'a> Tables<'a> {
             SortKind::Rounding | SortKind::Float(_) => {
                 Err("a quantifier about floating-point numbers".into())
             }
+            SortKind::Datatype { .. } if terms.has_elements(sort) => {
+                Err("a quantifier over datatypes with elements of an uninterpreted sort".into())
+            }
             _ => Ok(sort),
         }
     }
@@ -166,8 +189,8 @@ impl<'a> Tables<'a> {
                 terms.bits(&Bits::new(width, number.into()))
             }
             (Value::Array(array), SortKind::Array { index, element }) => {
-                let default = self.value(terms, element, &array.default)?;
-                let mut result = terms.make_indexed(Op::ConstArray, &[new.index()], &[default]);
+                let mut result = self.value(terms, element, &array.default)?;
+                result = terms.make_indexed(Op::ConstArray, &[new.index()], &[result]);
                 for (place, value) in &array.entries {
                     let place = self.value(terms, index, place)?;
                     let value = self.value(terms, element, value)?;
@@ -175,8 +198,32 @@ impl<'a> Tables<'a> {
                 }
                 result
             }
+            (Value::Data(place, args), SortKind::Datatype { .. }) => {
+                self.data(terms, terms.constructors(sort)[*place as usize].function, args)?
+            }
             (value, _) => return Err(format!("a quantifier with a value such as {value:?}")),
         })
+    }
+
+    fn data(
+        &self,
+        terms: &mut Terms,
+        constructor: Function,
+        args: &[Value],
+    ) -> Result<Term, String> {
+        let args = self.args(terms, constructor, args)?;
+        terms.apply(constructor, &args)
+    }
+
+    /// The terms for these arguments of a function.
+    fn args(
+        &self,
+        terms: &mut Terms,
+        function: Function,
+        args: &[Value],
+    ) -> Result<Vec<Term>, String> {
+        let params = terms.signature(function).params.clone();
+        params.iter().zip(args).map(|(&sort, arg)| self.value(terms, sort, arg)).collect()
     }
 
     fn table(&mut self, terms: &mut Terms, function: Function) -> Result<Rc<Table>, String> {
@@ -196,9 +243,7 @@ impl<'a> Tables<'a> {
         };
         let mut results: BTreeMap<Value, Vec<Vec<Term>>> = BTreeMap::new();
         for (args, result) in known.into_iter().flat_map(|value| value.entries) {
-            let args = args.iter().zip(&signature.params);
-            let args = args.map(|(arg, &sort)| self.value(terms, sort, arg));
-            let args = args.collect::<Result<Vec<Term>, String>>()?;
+            let args = self.args(terms, function, &args)?;
             if result != default || args.is_empty() {
                 results.entry(result).or_default().push(args);
             }
@@ -252,23 +297,12 @@ fn equal(terms: &mut Terms, args: &[Term], place: &[Term]) -> Option<Vec<Term>> 
     Some(equations)
 }
 
-/// Whether values of this sort have to do with elements of an uninterpreted one.
-fn has_elements(terms: &Terms, sort: Sort) -> bool {
-    match *terms.sort_kind(sort) {
-        SortKind::Uninterpreted { .. } => true,
-        SortKind::Array { index, element } => {
-            has_elements(terms, index) || has_elements(terms, element)
-        }
-        _ => false,
-    }
-}
-
 /// Whether an array of this sort has elements of an uninterpreted sort as its places. As
 /// numbers they are more, so two arrays could differ where there is no element.
 pub fn has_elements_as_places(terms: &Terms, sort: Sort) -> bool {
     match *terms.sort_kind(sort) {
         SortKind::Array { index, element } => {
-            has_elements(terms, index) || has_elements_as_places(terms, element)
+            terms.has_elements(index) || has_elements_as_places(terms, element)
         }
         _ => false,
     }
