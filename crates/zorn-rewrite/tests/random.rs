@@ -25,8 +25,12 @@ impl Random {
     }
 }
 
+/// The widths of a test: small ones, where numbers often meet, or those of real programs.
+const WIDTHS: [[u32; 5]; 2] = [[1, 2, 3, 5, 8], [1, 8, 31, 32, 64]];
+
 /// Terms to build others from, and the constants among them.
 struct Pool {
+    widths: [u32; 5],
     terms: Terms,
     pool: Vec<Term>,
     constants: Vec<Term>,
@@ -35,19 +39,20 @@ struct Pool {
 impl Pool {
     fn new(random: &mut Random) -> Pool {
         let mut terms = Terms::new();
-        let widths = [1, 2, 3, 5, 8].map(|width| terms.bit_vec_sort(width));
-        let array = terms.array_sort(widths[1], widths[2]);
+        let widths = random.pick(&WIDTHS);
+        let sorts = widths.map(|width| terms.bit_vec_sort(width));
+        let array = terms.array_sort(sorts[1], sorts[2]);
         let mut constants = Vec::new();
-        for (place, sort) in widths.into_iter().chain([Sort::BOOL, array]).enumerate() {
+        for (place, sort) in sorts.into_iter().chain([Sort::BOOL, array]).enumerate() {
             constants.push(terms.constant(&format!("x{place}"), sort));
             constants.push(terms.constant(&format!("y{place}"), sort));
         }
         let mut pool = constants.clone();
-        for width in [1, 2, 3, 5, 8] {
-            let interesting = [0, 1, (1 << width) - 1, 1 << (width - 1), random.next()];
+        for width in widths {
+            let interesting = [0, 1, u64::MAX, 1 << (width - 1), random.next()];
             pool.extend(interesting.map(|number| terms.bits(&Bits::new(width, number))));
         }
-        Pool { terms, pool, constants }
+        Pool { widths, terms, pool, constants }
     }
 
     /// Add a term with a random operator. Most attempts don't fit.
@@ -71,7 +76,8 @@ impl Pool {
                 .collect();
             if let Ok(term) = self.terms.add(op, &params, &args) {
                 let sort = self.terms.sort(term);
-                if !matches!(self.terms.sort_kind(sort), SortKind::BitVec(width) if *width > 16) {
+                if !matches!(self.terms.sort_kind(sort), SortKind::BitVec(width) if *width > 2 * self.widths[4])
+                {
                     self.pool.push(term);
                     return;
                 }
@@ -82,13 +88,19 @@ impl Pool {
     fn random_model(&self, random: &mut Random) -> Model {
         let mut model = Model::default();
         for &constant in &self.constants {
-            let mut bits = |width| Value::Bits(Bits::new(width, random.next()));
+            // Numbers near 0 and near the largest one find what others don't.
+            let mut bits = |width| {
+                let number = random.next() >> random.pick(&[0, 0, width - 1, 60]);
+                Value::Bits(Bits::new(width, if random.below(4) == 0 { !number } else { number }))
+            };
             let sort = self.terms.sort(constant);
             let value = match *self.terms.sort_kind(sort) {
                 SortKind::Bool => Value::Bool(bits(1).as_bits().is_one()),
                 SortKind::BitVec(width) => bits(width),
                 _ => (0..4).fold(zorn_term::default_value(&self.terms, sort), |array, _| {
-                    Value::Array(array.as_array().store(bits(2), bits(3)).into())
+                    Value::Array(
+                        array.as_array().store(bits(self.widths[1]), bits(self.widths[2])).into(),
+                    )
                 }),
             };
             let function = self.terms.function(constant).unwrap();
