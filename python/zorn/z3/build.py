@@ -21,6 +21,7 @@ from zorn.z3.terms import (
     BoolRef,
     BoolSortRef,
     ExprRef,
+    FPRef,
     FuncDeclRef,
     IntNumRef,
     RatNumRef,
@@ -447,6 +448,8 @@ def Abs(arg: Any) -> Any:
 def _all(op: str, meaning: Any, start: int, args: tuple[Any, ...]) -> Any:
     """Join numbers in one term. Bit-vectors go two at a time and after `start`, as in Z3."""
     args = get_args(args)
+    if any(isinstance(arg, FPRef) for arg in args):
+        refuse("the order of rounded sums and products counts, so write them with + and *")
     if not any(isinstance(arg, (ArithRef, BoolRef)) for arg in args):
         return reduce(meaning, args, start)
     terms = coerce(*args)

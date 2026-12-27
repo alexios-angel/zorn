@@ -745,3 +745,96 @@ i > j if False else (i + 100000 + j + 100000 + k + 100000 + i + 100000 + j + 100
     j +
     100000 >=
     k*100000 - 100000
+s + t, s - t, s * t, s / t, s % t, -s, +s, fpNeg(s), fpAbs(s)
+    (s + t, s - t, s * t, s / t, fpRem(s, t), -s, s, -s, fpAbs(s))
+s + 1, 1 + s, 2.5 * s, s * 0.1, 10 - s, 1 / s, s / 3, s % 2, 2 % s, s + True
+    (s + 1, 1 + s, 1.25*(2**1) * s, s * 1.60000002384185791015625*(2**-4), 1.25*(2**3) - s, 1 / s, s / 1.5*(2**1), fpRem(s, 1*(2**1)), fpRem(1*(2**1), s), s + 1)
+s + t + o, s + (t + o), s - t - o, s - (t - o), s * (t + o), (s + t) * o, s / (t * o), s * t + o, s - (t + o), (s * t) / o, s * (t / o)
+    (s + t + o, s + t + o, s - t - o, s - t - o, s * (t + o), (s + t) * o, s / t * o, s * t + o, s - t + o, s * t / o, s * t / o)
+-(s + t), -s + t, s - -t, -(-s), -(s * t), (-s) * t, s * -t, fpAbs(s + t), fpAbs(-s), -fpAbs(s)
+    (-s + t, -s + t, s - -t, --s, -s * t, -s * t, s * -t, fpAbs(s + t), fpAbs(-s), -fpAbs(s))
+s < t, s <= 3, s > t + 1, s >= 0, 3 < s, 0.5 >= s, fpLT(s, t), fpLEQ(s, 1), fpGT(2, s), fpGEQ(s, t)
+    (s < t, s <= 1.5*(2**1), s > t + 1, s >= +0.0, s > 1.5*(2**1), s <= 1*(2**-1), s < t, s <= 1, 1*(2**1) > s, s >= t)
+s == t, s != t, s == 1, s == 0.1, 1 == s, Distinct(s, t, o), s == t + 1, Not(s == t), Not(s < t)
+    (s == t, s != t, s == 1, s == 1.60000002384185791015625*(2**-4), s == 1, Distinct(s, t, o), s == t + 1, Not(s == t), Not(s < t))
+fpEQ(s, t), fpNEQ(s, t), fpEQ(s, 1), fpNEQ(1, s), fpEQ(s + t, o)
+    (fpEQ(s, t), Not(fpEQ(s, t)), fpEQ(s, 1), Not(fpEQ(1, s)), fpEQ(s + t, o))
+And(s < t, t < o), Or(s == 1, fpIsNaN(s)), Implies(s > 0, s + 1 > 0), If(p, s, t), If(s < t, s, t) + 1, If(p, s, 1), If(p, 1.5, s)
+    (And(s < t, t < o), Or(s == 1, fpIsNaN(s)), Implies(s > +0.0, s + 1 > +0.0), If(p, s, t), If(s < t, s, t) + 1, If(p, s, 1), If(p, 1.5, s))
+fpAdd(RNE(), s, t), fpAdd(RTZ(), s, t), fpSub(RTP(), s, 1), fpMul(RNA(), 2, s), fpDiv(RTN(), s, t), fpAdd(rm, s, t), fpAdd(RTZ(), s + t, o * s)
+    (s + t, fpAdd(RTZ(), s, t), fpSub(RTP(), s, 1), fpMul(RNA(), 1*(2**1), s), fpDiv(RTN(), s, t), fpAdd(rm, s, t), fpAdd(RTZ(), s + t, o * s))
+fpSqrt(RNE(), s), fpSqrt(RTZ(), s + t), fpRoundToIntegral(RNE(), s), fpRoundToIntegral(rm, s), fpFMA(RNE(), s, t, o), fpFMA(RTZ(), s, 1, 2), fpRem(s, t), fpMin(s, t), fpMax(s, 1), fpRem(s, 1), fpMin(s + t, o)
+    (fpSqrt(RNE(), s), fpSqrt(RTZ(), s + t), fpRoundToIntegral(RNE(), s), fpRoundToIntegral(rm, s), fpFMA(RNE(), s, t, o), fpFMA(RTZ(), s, 1, 1*(2**1)), fpRem(s, t), fpMin(s, t), fpMax(s, 1), fpRem(s, 1), fpMin(s + t, o))
+fpIsNaN(s), fpIsInf(s), fpIsZero(s), fpIsNormal(s), fpIsSubnormal(s), fpIsNegative(s), fpIsPositive(s), fpIsNaN(s + t), Not(fpIsNaN(s))
+    (fpIsNaN(s), fpIsInf(s), fpIsZero(s), fpIsNormal(s), fpIsSubnormal(s), fpIsNegative(s), fpIsPositive(s), fpIsNaN(s + t), Not(fpIsNaN(s)))
+fpFP(BitVecVal(1, 1), BitVecVal(127, 8), Extract(22, 0, Concat(x, y))), fpFP(Extract(0, 0, x), Extract(8, 1, x), Concat(x, Extract(6, 0, x)))
+    (fpFP(1, 127, Extract(22, 0, Concat(x, y))), fpFP(Extract(0, 0, x), Extract(8, 1, x), Concat(x,
+           Extract(6, 0, x))))
+fpToFP(Concat(x, y), Float32()), fpToFP(RNE(), s, Float64()), fpToFP(RTZ(), x, Float32()), fpToFP(RNE(), RealVal(1.5), Float32()), fpToFP(RNE(), c, Float32()), fpToFP(rm, e, Float16())
+    (fpToFP(Concat(x, y)), fpToFP(RNE(), s), fpToFP(RTZ(), x), fpToFP(RNE(), 3/2), fpToFP(RNE(), c), fpToFP(rm, e))
+fpBVToFP(BitVecVal(0x3F800000, 32), Float32()), fpFPToFP(RNE(), s, Float64()), fpRealToFP(RNE(), RealVal(1.5), Float32()), fpSignedToFP(RNE(), x, Float32()), fpUnsignedToFP(RNE(), x, Float32()), fpToFPUnsigned(RTZ(), x, Float32())
+    (fpToFP(1065353216), fpToFP(RNE(), s), fpToFP(RNE(), 3/2), fpToFP(RNE(), x), fpToFPUnsigned(RNE(), x), fpToFPUnsigned(RTZ(), x))
+fpToSBV(RTZ(), s, BitVecSort(16)), fpToUBV(RNE(), s, BitVecSort(8)), fpToReal(s), fpToIEEEBV(s), fpToSBV(RTZ(), s, BitVecSort(16)) + x, fpToReal(s) + c, fpToIEEEBV(s + t), fpToUBV(rm, s, BitVecSort(8)) == b
+    (fp.to_sbv(RTZ(), s), fp.to_ubv(RNE(), s), fp.to_real(s), fp.to_ieee_bv(s), fp.to_sbv(RTZ(), s) + x, fp.to_real(s) + c, fp.to_ieee_bv(s + t), fp.to_ubv(rm, s) == b)
+FPVal(20.0, Float32()), FPVal(2.25, Float32()), FPVal(-2.25, Float32()), FPVal(-0.0, Float32()), FPVal(0.0, Float32()), FPVal(1.0, 3, Float32()), FPVal(1, 3, Float32()), FPVal(0, Float32()), FPVal(True, Float32()), FPVal(False, Float32())
+    (1.25*(2**4), 1.125*(2**1), -1.125*(2**1), -0.0, +0.0, 1*(2**3), 1*(2**3), +0.0, 1, +0.0)
+FPVal("1.5", -2, Float32()), FPVal("1.25*(2**4)", 1, Float32()), FPVal("1.25*(2**4)", -4, Float32()), FPVal("1p2", 3, Float32()), FPVal("1P2", 3, Float32()), FPVal("1.5p-2", 2, Float32()), FPVal(1.5, 0, Float32()), FPVal(1.5, fps=Float32())
+    (1.5*(2**-2), 1.25*(2**5), 1.25, 1*(2**5), 1*(2**5), 1.5, 1.5, 1.5)
+[FPVal(value, 3, Float32()) for value in [float("nan"), float("inf"), float("-inf"), 0.0, -0.0]], [FPVal(value, -2, Float32()) for value in ["NaN", "+oo", "-oo", "+0.0", "-0.0", "0.0", "nan", "+inf", "-inf"]]
+    ([NaN, +oo, -oo, +0.0, -0.0], [NaN, +oo, -oo, +0.0, -0.0, +0.0, NaN, +oo, -oo])
+FPVal(0.1), FPVal(0.1, Float32()), FPVal("0.1", Float32()), FPVal("-0.1", Float16()), FPVal("1/3", Float32()), FPVal(3), FPVal(-7), FPVal("5"), FPVal(1e300), FPVal(1e300, Float32()), FPVal(-1e300, Float32())
+    (1.600000000000000088817841970012523233890533447265625*(2**-4), 1.60000002384185791015625*(2**-4), 1.60000002384185791015625*(2**-4), -1.599609375*(2**-4), 1.33333337306976318359375*(2**-2), 1.5*(2**1), -1.75*(2**2), 1.25*(2**2), 1.49322178960515028478539534262381494045257568359375*(2**996), +oo, -oo)
+FPVal(1e-40, Float32()), FPVal(5e-324), FPVal(1e-320), FPVal(2.0 ** -149, Float32()), FPVal(2.0 ** -126, Float32()), FPVal(3.4028234663852886e38, Float32()), FPVal(1.5, FPSort(3, 4)), FPVal(0.0625, FPSort(3, 4)), FPVal(100, FPSort(3, 4)), FPVal(0.1, Float128())
+    (0.0085070133209228515625*(2**-126), 0.0000000000000002220446049250313080847263336181640625*(2**-1022), 0.0000000000004494182803682633675634860992431640625*(2**-1022), 0.00000011920928955078125*(2**-126), 1*(2**-126), 1.99999988079071044921875*(2**127), 1.5, 0.25*(2**-2), +oo, 1.600000000000000088817841970012523233890533447265625*(2**-4))
+FPVal(1.5, 2), FPVal(3, 100, Float32()), FPVal(3, -100, Float32()), FPVal(1, 200, Float32()), FPVal(1, -200, Float32()), FPVal("-1.5p3"), FPVal("2.5*(2**-3)")
+    (1.5*(2**2), 1.5*(2**101), 1.5*(2**-99), +oo, +0.0, -1.5*(2**3), 1.25*(2**-2))
+fpNaN(Float32()), fpPlusInfinity(Float32()), fpMinusInfinity(Float32()), fpInfinity(Float32(), True), fpInfinity(Float32(), False), fpPlusZero(Float32()), fpMinusZero(Float32()), fpZero(Float32(), True), fpZero(Float32(), False)
+    (NaN, +oo, -oo, -oo, +oo, +0.0, -0.0, -0.0, +0.0)
+s + FPVal(0.5, Float32()), s * fpNaN(Float32()), s == fpPlusInfinity(Float32()), s < FPVal(-1.5, Float32()), -FPVal(1.5, Float32()), fpAbs(FPVal(-20.0, Float32())), fpAbs(-1.25 * (2 ** 4)), s - FPVal(-1.5, Float32())
+    (s + 1*(2**-1), s * NaN, +oo == s, -1.5 > s, -1.5, fpAbs(-1.25*(2**4)), fpAbs(-1.25*(2**4)), s - -1.5)
+RNE(), RNA(), RTP(), RTN(), RTZ(), RoundNearestTiesToEven(), RoundNearestTiesToAway(), RoundTowardPositive(), RoundTowardNegative(), RoundTowardZero(), rm, rm == RNE(), If(p, rm, RTZ()), Distinct(rm, RNE(), RTZ())
+    (RNE(), RNA(), RTP(), RTN(), RTZ(), RNE(), RNA(), RTP(), RTN(), RTZ(), rm, rm == RNE(), If(p, rm, RTZ()), Distinct(rm, RNE(), RTZ()))
+Float16(), Float32(), Float64(), Float128(), FloatHalf(), FloatSingle(), FloatDouble(), FloatQuadruple(), FPSort(3, 5), s.sort(), RNE().sort(), (s + t).sort(), (s < t).sort(), fpToFP(RNE(), s, Float64()).sort()
+    (FPSort(5, 11), FPSort(8, 24), FPSort(11, 53), FPSort(15, 113), FPSort(5, 11), FPSort(8, 24), FPSort(11, 53), FPSort(15, 113), FPSort(3, 5), FPSort(8, 24), RoundingMode, FPSort(8, 24), Bool, FPSort(11, 53))
+Float32() == FPSort(8, 24), Float32() == Float64(), Float32().ebits(), Float32().sbits(), s.ebits(), s.sbits(), Float32().name(), RNE().sort().name(), Float32().kind(), RNE().sort().kind(), Float32().cast(1.0), Float32().cast(s), Float32().subsort(Float64()), Float32().subsort(Float32())
+    (True, False, 8, 24, 8, 24, 'FloatingPoint', 'RoundingMode', 9, 10, 1, s, False, False)
+ArraySort(BitVecSort(8), Float32()), Array("fa", BitVecSort(8), Float32())[b], Array("fa", Float32(), Float32())[s], Function("fs", Float32(), Float32())(s), Function("fs", Float32(), Float32())(1), Function("fb", Float32(), RNE().sort(), BoolSort())(s, RTZ()), Function("fs", Float32(), Float32())(s) + 1
+    (Array(BitVec(8), FPSort(8, 24)), Select(fa, b), Select(fa, s), ?(s), ?(1), fb(s, RTZ()), ?(s) + 1)
+is_fp(s), is_fp(x), is_fp(FPVal(1)), is_fp_value(s), is_fp_value(FPVal(1)), is_fp_value(FPVal(1) + 1), is_fprm(RNE()), is_fprm(rm), is_fprm(s), is_fprm_value(RNE()), is_fprm_value(rm), is_fp_sort(Float32()), is_fp_sort(BitVecSort(32)), is_fprm_sort(RNE().sort()), is_fprm_sort(Float32()), is_fp(1.0)
+    (True, False, True, False, True, False, True, True, False, True, False, True, False, True, False, False)
+[v.sign() for v in fv[:9]], [v.significand() for v in fv[:9]], [v.exponent() for v in fv[:9]], [v.exponent(False) for v in fv[:9]], [v.exponent_as_long(False) for v in fv[:9]], [v.exponent_as_long() for v in fv[:9]], [v.significand_as_long() for v in fv[:9]]
+    ([False, True, False, False, False, False, True, False, True], ['1.5', '1.25', '0.0085070133209228515625', '1.60000002384185791015625', '1.5777218341827392578125', '1', '1', '0', '0'], ['127', '131', '0', '123', '226', '0', '0', '128', '128'], ['0', '4', '-126', '-4', '99', '0', '0', '128', '128'], [0, 4, -126, -4, 99, 0, 0, 128, 128], [127, 131, 0, 123, 226, 0, 0, 128, 128], [4194304, 2097152, 71362, 5033165, 4846282, 0, 0, 0, 0])
+[(v.isNaN(), v.isInf(), v.isZero(), v.isNormal(), v.isSubnormal(), v.isPositive(), v.isNegative()) for v in fv]
+    [(False, False, False, True, False, True, False), (False, False, False, True, False, False, True), (False, False, False, False, True, True, False), (False, False, False, True, False, True, False), (False, False, False, True, False, True, False), (False, False, True, False, False, True, False), (False, False, True, False, False, False, True), (False, True, False, False, False, True, False), (False, True, False, False, False, False, True), (True, False, False, False, False, False, False)]
+[(v.sign_as_bv(), v.significand_as_bv(), v.exponent_as_bv(), v.exponent_as_bv(False)) for v in fv[:9]], [v.sign_as_bv().sort() for v in fv[:1]], [v.exponent_as_bv(False).sort() for v in fv[:1]]
+    ([(0, 4194304, 127, 0), (1, 2097152, 131, 4), (0, 71362, 0, 130), (0, 5033165, 123, 252), (0, 4846282, 226, 99), (0, 0, 0, 0), (1, 0, 0, 0), (0, 0, 128, 128), (1, 0, 128, 128)], [BitVec(1)], [BitVec(8)])
+[v.as_string() for v in fv[:2] + fv[3:5]], s.as_string(), (s + t).as_string(), RNE().as_string(), (s + t).sexpr(), fpToSBV(RTZ(), s, BitVecSort(16)).sexpr(), fpToFP(RNE(), s, Float64()).sexpr()
+    (['FPVal(3/2, FPSort(8, 24))', 'FPVal(-20, FPSort(8, 24))', 'FPVal(13421773/134217728, FPSort(8, 24))', 'FPVal(1000000015047466219876688855040, FPSort(8, 24))'], 's', '(fp.add roundNearestTiesToEven s t)', 'roundNearestTiesToEven', '(fp.add roundNearestTiesToEven s t)', '((_ fp.to_sbv 16) roundTowardZero s)', '((_ to_fp 11 53) roundNearestTiesToEven s)')
+FPVal(1.5).py_value(), FPVal(-0.1).py_value(), FPVal(1e300).py_value(), fpPlusInfinity(Float64()).py_value(), FPVal(-0.0).py_value()
+    (1.5, -0.1, 1e+300, inf, -0.0)
+[t.decl().kind() for t in (s + t, s - t, -s, s * t, s / t, s % t, fpAbs(s), fpMin(s, t), fpMax(s, t), fpFMA(rm, s, t, o), fpSqrt(rm, s), fpRoundToIntegral(rm, s))]
+    [45067, 45068, 45069, 45070, 45071, 45072, 45073, 45074, 45075, 45076, 45077, 45078]
+[t.decl().kind() for t in (fpEQ(s, t), s < t, s > t, s <= t, s >= t, fpIsNaN(s), fpIsInf(s), fpIsZero(s), fpIsNormal(s), fpIsSubnormal(s), fpIsNegative(s), fpIsPositive(s))]
+    [45079, 45080, 45081, 45082, 45083, 45084, 45085, 45086, 45087, 45088, 45089, 45090]
+[t.decl().kind() for t in (RNE(), RNA(), RTP(), RTN(), RTZ(), rm, FPVal(1), fpNaN(Float32()), fpPlusInfinity(Float32()), fpMinusInfinity(Float32()), FPVal(0), FPVal(-0.0), s)]
+    [45056, 45057, 45058, 45059, 45060, 49167, 45061, 45064, 45062, 45063, 45065, 45066, 49167]
+[t.decl().kind() for t in (fpFP(BitVecVal(1, 1), Extract(7, 0, x), BitVecVal(0, 23)), fpToFP(Concat(x, y), Float32()), fpToFP(RNE(), s, Float64()), fpToFPUnsigned(RNE(), x, Float32()), fpToSBV(RNE(), s, BitVecSort(8)), fpToUBV(RNE(), s, BitVecSort(8)), fpToReal(s), fpToIEEEBV(s))]
+    [45091, 45092, 45092, 45093, 45095, 45094, 45096, 45097]
+(s + t).decl(), (s < t).decl(), (-s).decl(), fpEQ(s, t).decl(), fpSqrt(rm, s).decl(), s.decl(), (s + t).decl().name(), (s < t).decl().name(), fpToFP(RNE(), s, Float64()).decl().name(), fpToSBV(RNE(), s, BitVecSort(8)).decl().name(), fpToIEEEBV(s).decl().name(), fpIsNaN(s).decl().name()
+    (+, <, -, fpEQ, fp.sqrt, s, 'fp.add', 'fp.lt', 'to_fp', 'fp.to_sbv', 'fp.to_ieee_bv', 'fp.isNaN')
+(s + t).num_args(), (s + t).arg(0), (s + t).arg(1), (s + t).children(), (s < t).num_args(), fpToFP(RNE(), s, Float64()).num_args(), fpToFP(RNE(), s, Float64()).children(), FPVal(1).num_args()
+    (3, RNE(), s, [RNE(), s, t], 2, 2, [RNE(), s], 0)
+(s + t).decl()(RTZ(), s, o), substitute(s + t, (s, o)), substitute(s + 1, (s, FPVal(2, Float32()))), eq(s + t, s + t), eq(s + t, t + s), FPs("s1 s2", Float32()), FreshConst(Float32()).sort()
+    (fpAdd(RTZ(), s, o), o + t, 1*(2**1) + 1, True, False, [s1, s2], FPSort(8, 24))
+get_default_rounding_mode(), get_default_fp_sort()
+    (RNE(), FPSort(11, 53))
+simplify(FPVal(1.5, Float32()) + 1), simplify(fpToFP(RNE(), RealVal(1.5), Float32())), simplify(fpToIEEEBV(FPVal(1.0, Float32()))), simplify(fpToSBV(RTZ(), FPVal(-2.5, Float32()), BitVecSort(8))), simplify(FPVal(1) < 2), simplify(fpToReal(FPVal(0.5))), simplify(fpSqrt(RNE(), FPVal(2.0)))
+    (1.25*(2**1), 1.5, 1065353216, 254, True, 1/2, 1.4142135623730951454746218587388284504413604736328125)
+s + 100000 * t + 100000 * o < s * t * o * 100000 - 100000 * s * s * s, And(s + 100000 * t + 100000 * o < s * t * o * 100000 - 100000 * s, fpAbs(s + 100000 * t + 100000 * o + 100000 * s) == t)
+    (s + 1.52587890625*(2**16) * t + 1.52587890625*(2**16) * o <
+    s * t * o * 1.52587890625*(2**16) - 1.52587890625*(2**16) * s * s * s, And(s + 1.52587890625*(2**16) * t + 1.52587890625*(2**16) * o <
+        s * t * o * 1.52587890625*(2**16) - 1.52587890625*(2**16) * s,
+        fpAbs(s + 1.52587890625*(2**16) * t + 1.52587890625*(2**16) * o + 1.52587890625*(2**16) * s) ==
+        t))
+s % t + o, (s % t) * o, s * (t % o), -(s % t), s % (t + o)
+    (fpRem(s, t) + o, fpRem(s, t) * o, s * fpRem(t, o), -fpRem(s, t), fpRem(s, t + o))

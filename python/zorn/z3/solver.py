@@ -13,6 +13,7 @@ from zorn.z3.terms import (
     ArraySortRef,
     BoolSortRef,
     ExprRef,
+    FPRMSortRef,
     FuncDeclRef,
     SortRef,
     get_args,
@@ -173,7 +174,7 @@ class ModelRef(Shown):
             for place, held in value.known.items():
                 array = Update(array, self._value(index, place), self._value(element, held))
             return array
-        if isinstance(value, str):
+        if isinstance(value, str) and not isinstance(sort, FPRMSortRef):
             return self._element(sort, int(value.rpartition("_")[2]))
         return sort.cast(value)
 

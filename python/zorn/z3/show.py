@@ -27,6 +27,10 @@ options = {
     "rational_to_decimal": False,
 }
 
+# How floating-point numbers are rounded if nothing else is said, and the size of the exponent and
+# of the digits. `set_default_rounding_mode` and `set_default_fp_sort` change them.
+float_defaults = {"rounding": "roundNearestTiesToEven", "exponent": 11, "digits": 53}
+
 
 class Infix(NamedTuple):
     """How an operator is written between its arguments."""
@@ -66,9 +70,18 @@ INFIX = {
     "bvslt": Infix("<", 8),
     "bvsge": Infix(">=", 8),
     "bvsgt": Infix(">", 8),
+    "fp.mul": Infix("*", 2),
+    "fp.div": Infix("/", 2),
+    "fp.rem": Infix("%", 2),
+    "fp.add": Infix("+", 3),
+    "fp.sub": Infix("-", 3),
+    "fp.leq": Infix("<=", 8),
+    "fp.lt": Infix("<", 8),
+    "fp.geq": Infix(">=", 8),
+    "fp.gt": Infix(">", 8),
 }
 # SMT-LIB writes a sign and a difference with the same `-`. See `written`.
-UNARY = {"negative": "-", "bvneg": "-", "bvnot": "~"}
+UNARY = {"negative": "-", "bvneg": "-", "bvnot": "~", "fp.neg": "-"}
 UNARY_LEVEL = 1
 SUMS = {"bvadd", "+"}
 DIFFERENCES = {"bvsub", "-"}
@@ -103,6 +116,38 @@ PREFIX = {
     "select": "Select",
     "store": "Store",
     "const": "K",
+    "roundNearestTiesToEven": "RNE()",
+    "roundNearestTiesToAway": "RNA()",
+    "roundTowardPositive": "RTP()",
+    "roundTowardNegative": "RTN()",
+    "roundTowardZero": "RTZ()",
+    "fp.eq": "fpEQ",
+    "fp.isNaN": "fpIsNaN",
+    "fp.isInfinite": "fpIsInf",
+    "fp.isZero": "fpIsZero",
+    "fp.isNormal": "fpIsNormal",
+    "fp.isSubnormal": "fpIsSubnormal",
+    "fp.isNegative": "fpIsNegative",
+    "fp.isPositive": "fpIsPositive",
+}
+# The names in front of the arguments of a term that is a floating-point number.
+FLOATS = {
+    "fp.add": "fpAdd",
+    "fp.sub": "fpSub",
+    "fp.mul": "fpMul",
+    "fp.div": "fpDiv",
+    "fp.rem": "fpRem",
+    "fp.abs": "fpAbs",
+    "fp.min": "fpMin",
+    "fp.max": "fpMax",
+    "fp.fma": "fpFMA",
+    "fp.sqrt": "fpSqrt",
+    "fp.roundToIntegral": "fpRoundToIntegral",
+    "fp": "fpFP",
+    "to_fp": "fpToFP",
+    "to_fp_unsigned": "fpToFPUnsigned",
+    "ite": "If",
+    "select": "Select",
 }
 # These put the numbers that belong to the operator in front of the argument.
 NUMBERS_FIRST = {"sign_extend", "zero_extend", "repeat", "extract"}
@@ -248,6 +293,8 @@ class TermPrinter:
         op, args = written(expr), expr.children()
         if not args:
             return text(expr.leaf_name())
+        if expr.handle.sort.format is not None:
+            return self.floating(expr, depth)
         if op in INFIX or (op == "distinct" and len(args) == 2):
             return self.infix(expr, depth)
         if op in UNARY:
@@ -263,10 +310,28 @@ class TermPrinter:
         args = shorten(self.term(arg, depth + 1) for arg in expr.children())
         if op == "const":
             args.insert(0, expr.sort().domain().layout())
-        elif op != "apply":
+        elif op != "apply" and not op.startswith("fp."):
             numbers = [text(str(number)) for number in expr.params()]
             args = numbers + args if op in NUMBERS_FIRST else args + numbers
         return call(expr.decl().shown_name(), args)
+
+    def floating(self, expr: ExprRef, depth: int) -> Layout:
+        """Write a floating-point number. Z3 never breaks its line, leaves out brackets that change
+        the meaning, as in `x - (y - z)`, and has no name for functions. This is what it prints.
+        """
+        op = expr.op()
+        args = [self.term(arg, depth + 1) for arg in expr.children()]
+        if op == "fp.neg":
+            return text("-", *args)
+        if op in INFIX and len(args) == 3 and expr.arg(0).op() == float_defaults["rounding"]:
+            rule, inner = INFIX[op], [INFIX.get(arg.op(), INFIX[op]) for arg in expr.children()]
+            left, right = (
+                text("(", arg, ")") if inside.level > rule.level else arg
+                for arg, inside in zip(args[1:], inner[1:], strict=True)
+            )
+            return text(left, f" {rule.symbol} ", right)
+        parts = [part for arg in args for part in (", ", arg)]
+        return text(FLOATS.get(op, "?"), "(", *parts[1:], ")")
 
     def infix(self, expr: ExprRef, depth: int) -> Layout:
         """Write the operator between its arguments."""

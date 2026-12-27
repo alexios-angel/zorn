@@ -51,3 +51,7 @@ cache-keys = [
     { file = "crates/**/*.rs" },
     { file = "crates/**/Cargo.toml" },
 ]
+
+# These two hold names that Z3's Python module gives, such as `fpToFP`.
+[tool.kernel-style-hooks]
+exempt = { mixed-case = ["python/zorn/z3/floats.py", "python/zorn/z3/terms.py"] }

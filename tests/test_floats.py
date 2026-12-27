@@ -133,12 +133,13 @@ def test_a_number_has_to_fit_exactly():
 def test_formats():
     tiny = FloatSort(3, 4)
     assert repr(tiny) == "(_ FloatingPoint 3 4)"
+    assert (tiny.format, BitVec("w", 8).sort.format) == ((3, 4), None)
     assert Float("q", 128).sort == FloatSort(15, 113)
     third = FloatVal(Fraction(1, 3), 128).value
     assert type(third) is Fraction
     assert 0 < abs(third - Fraction(1, 3)) < Fraction(1, 2**113)
     assert FloatVal(100, tiny).value == math.inf
-    assert (FloatVal(1.5, tiny).op, x.op) == ("value", "apply")
+    assert (FloatVal(1.5, tiny).op, FloatVal(1.5, tiny).args) == ("value", ())
     with pytest.raises(ValueError, match="at least 2 bits"):
         FloatSort(1, 4)
     with pytest.raises(TypeError, match="16, 32, 64 and 128"):

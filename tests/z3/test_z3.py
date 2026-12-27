@@ -75,6 +75,75 @@ def test_examples_of_the_guide_that_print_statistics_and_hashes(capsys):
     assert len(capsys.readouterr().out.split()) == 3
 
 
+def test_models_with_floating_point_numbers():
+    s, n = z3.FP("s", z3.Float32()), z3.FP("n", z3.Float64())
+    rm = z3.Const("rm", z3.RNE().sort())
+    f = z3.Function("f", z3.Float32(), z3.RNE().sort())
+    solver = z3.Solver()
+    solver.add(z3.fpAdd(rm, s, z3.FPVal(2.0**-40, z3.Float32())) > s, s == 1, z3.fpIsNaN(n))
+    solver.add(f(s) == rm)
+    assert solver.check() == z3.sat
+    model = solver.model()
+    assert str([model[s], model[n], model[rm], model.eval(f(s))]) == "[1, NaN, RTP(), RTP()]"
+    assert str(model.eval(s + s)) == "1*(2**1)"
+    assert str(model.eval(z3.fpToSBV(z3.RTZ(), s, z3.BitVecSort(8)))) == "1"
+    wide = z3.FP("wide", z3.Float128())
+    solver.add(wide * 3 == 1, wide > 0)
+    assert solver.check() == z3.sat
+    third = solver.model()[wide]
+    assert (third.ebits(), third.exponent(False), third.py_value()) == (15, "-2", 1 / 3)
+
+
+def test_theorems_about_floating_point_numbers(capsys):
+    s, t = z3.FPs("s t", z3.Float32())
+    z3.prove(s + t == t + s)
+    z3.prove(z3.fpEQ(s, s))
+    z3.prove(z3.Implies(z3.And(s >= 0, s <= 1), s * s <= s))
+    assert capsys.readouterr().out == "proved\ncounterexample\n[s = NaN]\nproved\n"
+
+
+def test_defaults_of_floating_point_numbers():
+    s, t = z3.FPs("s t", z3.Float32())
+    try:
+        z3.set_default_rounding_mode(z3.RTZ())
+        z3.set_default_fp_sort(8, 24)
+        assert str((s + t, z3.fpAdd(z3.RNE(), s, t))) == "(s + t, fpAdd(RNE(), s, t))"
+        assert str(((s + t).arg(0), z3.get_default_rounding_mode())) == "(RTZ(), RTZ())"
+        assert z3.FPVal(0.1).sort() == z3.fpAbs(0.5).sort() == z3.Float32()
+        with pytest.raises(z3.Z3Exception, match="way to round"):
+            z3.set_default_rounding_mode(17)
+    finally:
+        z3.set_default_rounding_mode(z3.Z3_OP_FPA_RM_NEAREST_TIES_TO_EVEN)
+        z3.set_default_fp_sort(11, 53)
+
+
+# Each would build another term than the one that was meant, or none.
+REFUSED_FLOATS: list[Any] = [
+    lambda s: z3.fpAdd(s, s, s),
+    lambda s: z3.fpSqrt(1, s),
+    lambda s: z3.fpBVToFP(s, z3.Float32()),
+    lambda s: z3.fpToFP(z3.RNE(), True, z3.Float32()),
+    lambda s: z3.fpToFP(z3.RNE(), s, z3.BitVecSort(8)),
+    lambda s: z3.fpFPToFP(z3.RNE(), z3.BitVec("x", 8), z3.Float32()),
+    lambda s: z3.fpRealToFP(z3.RNE(), s, z3.Float32()),
+    lambda s: z3.fpSignedToFP(z3.RNE(), s, z3.Float32()),
+    lambda s: z3.fpUnsignedToFP(z3.RNE(), s, z3.Float32()),
+    lambda s: z3.fpToSBV(z3.RNE(), s, s.sort()),
+    lambda s: z3.fpToUBV(s, s, z3.BitVecSort(8)),
+    lambda s: s + z3.FP("other", z3.Float64()),
+    lambda s: s + z3.BitVec("x", 32),
+    lambda s: s == "one",
+    lambda s: z3.fpNaN(z3.Float32()).sign(),
+    lambda s: z3.Sum(s, s),
+]
+
+
+@pytest.mark.parametrize("build", REFUSED_FLOATS)
+def test_floating_point_terms_that_z3_refuses(build):
+    with pytest.raises(z3.Z3Exception):
+        build(z3.FP("s", z3.Float32()))
+
+
 def test_clauses_of_the_guide_mean_the_same():
     """Their order isn't fixed, because the program goes through sets of terms."""
     found = run_example("04-formula-simplification")

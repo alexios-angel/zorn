@@ -20,6 +20,11 @@ c, d = Reals("c d")
 h = Function("h", IntSort(), IntSort())
 w = Function("w", IntSort(), RealSort(), BoolSort())
 n = Array("n", IntSort(), IntSort())
+s, t, o = FPs("s t o", Float32())
+e = FP("e", Float64())
+rm = Const("rm", RNE().sort())
+special = [0.0, -0.0, float("inf"), float("-inf")]
+fv = [FPVal(value, Float32()) for value in [1.5, -20.0, 1e-40, 0.1, 1e30, *special, float("nan")]]
 """
 
 if __name__ == "__main__":

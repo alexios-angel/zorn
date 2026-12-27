@@ -7,6 +7,8 @@ as a truth value if it compares a term with itself.
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Callable
 from fractions import Fraction
 from functools import reduce
@@ -14,7 +16,16 @@ from typing import Any, NoReturn, TypeVar
 
 import zorn
 from zorn.z3 import kinds
-from zorn.z3.show import Layout, Shown, TermPrinter, call, options, shown_name, text
+from zorn.z3.show import (
+    Layout,
+    Shown,
+    TermPrinter,
+    call,
+    float_defaults,
+    options,
+    shown_name,
+    text,
+)
 
 R = TypeVar("R")
 
@@ -131,9 +142,9 @@ class SortRef(AstRef):
         """Return how Z3 prints it."""
         return text(self.name())
 
-    def subsort(self, other: SortRef) -> bool:
-        """Return whether each value of this sort is one of the other sort."""
-        return self.eq(other)
+    def subsort(self, other: SortRef) -> bool:  # noqa: ARG002
+        """Return whether each value of this sort is one of the other sort, too."""
+        return False
 
     def cast(self, value: Any) -> ExprRef:
         """Return a term of this sort for a Python value."""
@@ -261,6 +272,73 @@ class ArraySortRef(SortRef):
         return wrap_sort(self._parts()[1])
 
 
+# What Z3 takes for numbers that aren't fractions.
+_SPECIAL = {"nan": math.nan, "oo": math.inf, "inf": math.inf, "0.0": 0.0}
+
+
+def read_float(value: Any, exponent: int = 0) -> float | Fraction:
+    """Return the exact number `value * 2**exponent`. `value` is a number, or text such as "0.1",
+    "1/3", "1.5p3", "1.5*(2**3)" or "-oo".
+    """
+    if isinstance(value, str):
+        digits = value.lstrip("+-")
+        if digits.lower() in _SPECIAL:
+            return math.copysign(_SPECIAL[digits.lower()], -1 if value[0] == "-" else 1)
+        parts = re.fullmatch(r"(.*?)(?:\*\(2\*\*(-?\d+)\)|[pP](-?\d+))?", value)
+        assert parts is not None
+        value, exponent = parts[1], exponent + int(parts[2] or parts[3] or 0)
+    elif isinstance(value, float) and (value == 0 or not math.isfinite(value)):
+        return value
+    return guarded(Fraction, value) * Fraction(2) ** exponent
+
+
+class FPSortRef(SortRef):
+    """The sort of floating-point numbers with some size."""
+
+    def kind(self) -> int:
+        """Return Z3's number for this kind of sort."""
+        return kinds.Z3_FLOATING_POINT_SORT
+
+    def name(self) -> str:
+        """Return the name without the sizes."""
+        return "FloatingPoint"
+
+    def layout(self) -> Layout:
+        """Return how Z3 prints it."""
+        return text(f"FPSort({self.ebits()}, {self.sbits()})")
+
+    def _format(self) -> tuple[int, int]:
+        sizes = self.handle.format
+        assert sizes is not None
+        return sizes
+
+    def ebits(self) -> int:
+        """Return the number of bits of the exponent."""
+        return self._format()[0]
+
+    def sbits(self) -> int:
+        """Return the number of digits. The first one isn't stored."""
+        return self._format()[1]
+
+    def cast(self, value: Any) -> ExprRef:
+        """Return the number next to a Python number, or a term that fits."""
+        if isinstance(value, ExprRef):
+            return super().cast(value)
+        return FPNumRef(guarded(zorn.FloatVal, read_float(value), self.handle))
+
+
+class FPRMSortRef(SortRef):
+    """The sort of the ways to round."""
+
+    def kind(self) -> int:
+        """Return Z3's number for this kind of sort."""
+        return kinds.Z3_ROUNDING_MODE_SORT
+
+    def cast(self, value: Any) -> ExprRef:
+        """Return the way to round with this name in SMT-LIB, or a term that fits."""
+        return apply(value) if isinstance(value, str) else super().cast(value)
+
+
 def wrap_sort(handle: zorn.Sort) -> SortRef:
     """Return the class of Z3 that fits a sort."""
     if handle == zorn.BoolSort():
@@ -269,6 +347,10 @@ def wrap_sort(handle: zorn.Sort) -> SortRef:
         return ArithSortRef(handle)
     if handle.width is not None:
         return BitVecSortRef(handle)
+    if handle.format is not None:
+        return FPSortRef(handle)
+    if handle == zorn.RoundingSort():
+        return FPRMSortRef(handle)
     return ArraySortRef(handle) if handle.parts is not None else SortRef(handle)
 
 
@@ -731,6 +813,181 @@ class ArrayRef(ExprRef):
         return apply("select", self, self.domain().cast(index))
 
 
+def _rounded(op: str, meaning: str) -> tuple[Any, Any]:
+    """Return the methods for an operator that rounds as `set_default_rounding_mode` says."""
+
+    def left(self: ExprRef, other: Any) -> ExprRef:
+        return apply(op, apply(str(float_defaults["rounding"])), *coerce(self, other))
+
+    def right(self: ExprRef, other: Any) -> ExprRef:
+        return apply(op, apply(str(float_defaults["rounding"])), *coerce(other, self))
+
+    left.__doc__ = f"Return {meaning}, rounded."
+    right.__doc__ = left.__doc__
+    return left, right
+
+
+class FPRef(ExprRef):
+    """A floating-point number."""
+
+    def ebits(self) -> int:
+        """Return the number of bits of the exponent."""
+        return self.sort().ebits()
+
+    def sbits(self) -> int:
+        """Return the number of digits. The first one isn't stored."""
+        return self.sort().sbits()
+
+    def as_string(self) -> str:
+        """Return the text in SMT-LIB."""
+        return self.sexpr()
+
+    __add__, __radd__ = _rounded("fp.add", "the sum")
+    __sub__, __rsub__ = _rounded("fp.sub", "the difference")
+    __mul__, __rmul__ = _rounded("fp.mul", "the product")
+    __truediv__, __rtruediv__ = _rounded("fp.div", "the quotient")
+    __mod__, __rmod__ = _binary("fp.rem", "the rest after the nearest multiple")
+    __lt__, _ = _binary("fp.lt", "whether it is less")
+    __le__, _ = _binary("fp.leq", "whether it is less or the same number")
+    __gt__, _ = _binary("fp.gt", "whether it is greater")
+    __ge__, _ = _binary("fp.geq", "whether it is greater or the same number")
+
+    def __neg__(self) -> ExprRef:
+        """Return the number with the other sign."""
+        return apply("fp.neg", self)
+
+    def __pos__(self) -> ExprRef:
+        """Return the number itself."""
+        return self
+
+
+def _decimal(value: Fraction) -> str:
+    """Return all digits of a number that a power of two turns into an integer."""
+    places = value.denominator.bit_length() - 1
+    whole, part = divmod(value.numerator * 5**places, 10**places)
+    return f"{whole}.{part:0{places}d}" if places else str(whole)
+
+
+class FPNumRef(FPRef):
+    """A floating-point number whose value is known."""
+
+    def leaf_name(self) -> str:
+        """Return what is printed: the digits and a power of two."""
+        if self.isNaN():
+            return "NaN"
+        sign = "-" * self.sign()
+        if self.isInf() or self.isZero():
+            return (sign or "+") + ("oo" if self.isInf() else "0.0")
+        power = self.exponent_as_long(False)
+        return sign + self.significand() + (f"*(2**{power})" if power else "")
+
+    def decl(self) -> FuncDeclRef:
+        """Return the declaration, which tells the special numbers from the others."""
+        special = {"NaN": "NaN", "+oo": "+oo", "-oo": "-oo", "+0.0": "+zero", "-0.0": "-zero"}
+        op = special.get(self.leaf_name(), "fp.numeral")
+        return FuncDeclRef(op, (), (self.handle.sort,), None)
+
+    def _value(self) -> float | Fraction:
+        value = self.handle.value
+        assert value is not None
+        return value
+
+    def _parts(self) -> tuple[int, int, int]:
+        """Return the sign, the exponent and the digits as they are stored."""
+        if self.isNaN():
+            refuse("NaN has no sign, exponent or digits")
+        bits = zorn.simplify(self.handle.to_bits()).value
+        assert isinstance(bits, int)
+        rest, digits = divmod(bits, 2 ** (self.sbits() - 1))
+        return (*divmod(rest, 2 ** self.ebits()), digits)
+
+    def sign(self) -> bool:
+        """Return whether there is a minus."""
+        return self._parts()[0] == 1
+
+    def sign_as_bv(self) -> ExprRef:
+        """Return the bit of the sign."""
+        return BitVecNumRef(zorn.BitVecVal(self._parts()[0], 1))
+
+    def significand(self) -> str:
+        """Return the digits as a number, which is less than 2."""
+        _, exponent, digits = self._parts()
+        # Z3 gives these two as well.
+        if self.isInf() or self.isZero():
+            return "0" if self.isInf() else "1"
+        return _decimal((exponent > 0) + Fraction(digits, 2 ** (self.sbits() - 1)))
+
+    def significand_as_long(self) -> int:
+        """Return the digits that are stored, without the first one."""
+        return self._parts()[2]
+
+    def significand_as_bv(self) -> ExprRef:
+        """Return the digits that are stored, without the first one."""
+        return BitVecNumRef(zorn.BitVecVal(self._parts()[2], self.sbits() - 1))
+
+    def exponent_as_long(self, biased: bool = True) -> int:
+        """Return the exponent as it is stored, or as it is meant."""
+        stored, bias = self._parts()[1], 2 ** (self.ebits() - 1) - 1
+        # Z3 gives the same for these, whatever is asked.
+        if self.isInf() or self.isZero():
+            return bias + 1 if self.isInf() else 0
+        return stored if biased else max(stored, 1) - bias
+
+    def exponent(self, biased: bool = True) -> str:
+        """Return the exponent as text."""
+        return str(self.exponent_as_long(biased))
+
+    def exponent_as_bv(self, biased: bool = True) -> ExprRef:
+        """Return the exponent as a bit-vector."""
+        value = self.exponent_as_long(biased) % 2 ** self.ebits()
+        return BitVecNumRef(zorn.BitVecVal(value, self.ebits()))
+
+    def isNaN(self) -> bool:
+        """Return whether it isn't a number."""
+        return math.isnan(self._value())
+
+    def isInf(self) -> bool:
+        """Return whether it is infinite."""
+        return math.isinf(self._value())
+
+    def isZero(self) -> bool:
+        """Return whether it is 0 or -0."""
+        return self._value() == 0
+
+    def isNormal(self) -> bool:
+        """Return whether it is finite and has all its digits."""
+        return math.isfinite(self._value()) and self._parts()[1] > 0
+
+    def isSubnormal(self) -> bool:
+        """Return whether it is so small that it has fewer digits."""
+        return not self.isNaN() and not self.isZero() and self._parts()[1] == 0
+
+    def isPositive(self) -> bool:
+        """Return whether it is a number without a minus."""
+        return not self.isNaN() and not self.sign()
+
+    def isNegative(self) -> bool:
+        """Return whether it is a number with a minus."""
+        return not self.isNaN() and self.sign()
+
+    def as_string(self) -> str:
+        """Return the call that builds it, with the exact value."""
+        value = self._value()
+        return f"FPVal({Fraction(value) if math.isfinite(value) else self}, {self.sort()})"
+
+    def py_value(self) -> float:
+        """Return the nearest `float`."""
+        return float(self._value())
+
+
+class FPRMRef(ExprRef):
+    """A way to round."""
+
+    def as_string(self) -> str:
+        """Return the text in SMT-LIB."""
+        return self.sexpr()
+
+
 def wrap(handle: zorn.Term) -> ExprRef:
     """Return the class of Z3 that fits a term."""
     sort = handle.sort
@@ -742,6 +999,10 @@ def wrap(handle: zorn.Term) -> ExprRef:
         return RatNumRef(handle) if handle.op == "value" else ArithRef(handle)
     if sort.width is not None:
         return BitVecNumRef(handle) if handle.op == "value" else BitVecRef(handle)
+    if sort.format is not None:
+        return FPNumRef(handle) if handle.op == "value" else FPRef(handle)
+    if sort == zorn.RoundingSort():
+        return FPRMRef(handle)
     return ArrayRef(handle) if sort.parts is not None else ExprRef(handle)
 
 

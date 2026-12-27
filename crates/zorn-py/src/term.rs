@@ -36,6 +36,15 @@ impl PySort {
         })
     }
 
+    /// How many bits a floating-point number of this sort has for its exponent and its digits.
+    #[getter]
+    fn format(&self, py: Python<'_>) -> Option<(u32, u32)> {
+        with_store(py, |store| match store.terms.sort_kind(self.0) {
+            SortKind::Float(format) => Some((format.exponent, format.digits)),
+            _ => None,
+        })
+    }
+
     /// The sorts of the index and of the element, if this is a sort of arrays.
     #[getter]
     fn parts(&self, py: Python<'_>) -> Option<(PySort, PySort)> {
@@ -350,10 +359,14 @@ impl PyTerm {
         }
     }
 
-    /// The arguments of the operator.
+    /// The arguments of the operator. A number has none, although a floating-point one is kept
+    /// as its three parts.
     #[getter]
     fn args<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        let args = with_store(py, |store| store.terms.args(self.0).to_vec());
+        let args = with_store(py, |store| match store.terms.float_of(self.0) {
+            Some(_) => Vec::new(),
+            None => store.terms.args(self.0).to_vec(),
+        });
         PyTuple::new(py, args.into_iter().map(PyTerm))
     }
 
