@@ -7,10 +7,11 @@ simplified term. What isn't supported raises a `Z3Exception` or isn't there.
 
 from types import ModuleType
 
-from zorn.z3 import build, datatypes, floats, kinds, optimize, solver, terms
+from zorn.z3 import build, datatypes, floats, horn, kinds, optimize, solver, terms
 from zorn.z3.build import *  # noqa: F403
 from zorn.z3.datatypes import *  # noqa: F403
 from zorn.z3.floats import *  # noqa: F403
+from zorn.z3.horn import *  # noqa: F403
 from zorn.z3.kinds import *  # noqa: F403
 from zorn.z3.optimize import *  # noqa: F403
 from zorn.z3.solver import *  # noqa: F403
@@ -18,13 +19,13 @@ from zorn.z3.terms import *  # noqa: F403
 
 _HELPERS = (
     *("KINDS", "LIMITS", "R", "apply", "coerce", "declarations", "declare_datatypes"),
-    *("float_defaults", "get_args", "guarded", "wrap_function"),
-    *("options", "read_float", "refuse", "quoted"),
+    *("SEARCH_OPTIONS", "float_defaults", "get_args", "guarded", "wrap_function"),
+    *("options", "read_float", "refuse", "declare_sorts", "find_declared", "quoted"),
 )
 # Everything that these files define themselves, and no helper that they only use.
 __all__ = [
     name
-    for module in (kinds, terms, build, datatypes, floats, solver, optimize)
+    for module in (kinds, terms, build, datatypes, floats, solver, optimize, horn)
     for name, value in vars(module).items()
     if not name.startswith("_")
     and name not in _HELPERS

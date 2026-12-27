@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import zorn
 from zorn.z3.build import Bool, Const, Implies, K, Not, Or, Update, is_const, is_var, simplify
@@ -238,8 +238,11 @@ class ModelRef(Shown):
             refuse(f"a declaration or a constant is expected here, not {decl!r}")
         if decl.function not in self._known:
             return None
-        if decl.arity() == 0:
-            return self.eval(decl())
+        return self._table(decl) if decl.arity() else self.eval(decl())
+
+    def _table(self, decl: FuncDeclRef) -> FuncInterp:
+        """Return the results of a function."""
+        assert decl.function is not None
         table = self._model[decl.function]
         entries = []
         for args, result in table.known.items():
@@ -333,6 +336,8 @@ LIMITS = {"timeout": ("seconds", 1000), "rlimit": ("steps", 1), "max_memory": ("
 class Solver(Shown):
     """Formulas that have to be true together."""
 
+    _options: ClassVar[dict[str, Any]] = {}
+
     def __init__(self) -> None:
         """Start without a formula."""
         self._limits: dict[str, Any] = {}
@@ -340,7 +345,7 @@ class Solver(Shown):
 
     def reset(self) -> None:
         """Forget all formulas and levels."""
-        self._solver = zorn.Solver(**self._limits)
+        self._solver = zorn.Solver(**self._options, **self._limits)
         self._answer: zorn.Answer | None = None
         # The names of the tracked formulas, and how many there were at each level.
         self._names: list[ExprRef] = []
@@ -485,14 +490,18 @@ class Solver(Shown):
 
 def declarations(formulas: Sequence[ExprRef]) -> list[str]:
     """Return the commands that declare what formulas use."""
-    sorts, functions = _declared(formulas)
+    sorts, functions = find_declared(formulas)
+    return declare_sorts(sorts) + [decl.sexpr() for decl in functions]
+
+
+def declare_sorts(sorts: Sequence[SortRef]) -> list[str]:
+    """Return the commands that declare sorts."""
     datatypes = [sort for sort in sorts if isinstance(sort, DatatypeSortRef)]
     lines = [f"(declare-sort {sort} 0)" for sort in sorts if sort not in datatypes]
-    lines += [declare_datatypes(datatypes)] * bool(datatypes)
-    return lines + [decl.sexpr() for decl in functions]
+    return lines + [declare_datatypes(datatypes)] * bool(datatypes)
 
 
-def _declared(formulas: Sequence[ExprRef]) -> tuple[list[SortRef], list[FuncDeclRef]]:
+def find_declared(formulas: Sequence[ExprRef]) -> tuple[list[SortRef], list[FuncDeclRef]]:
     """Return the declared sorts and functions that formulas use."""
     open_terms, seen = [*formulas], {formula.get_id() for formula in formulas}
     sorts: dict[SortRef, None] = {}
@@ -522,12 +531,6 @@ def _add_parts(found: dict[SortRef, None], sorts: Iterable[zorn.Sort]) -> None:
 
 def SimpleSolver() -> Solver:
     """Return a solver. There is only one kind."""
-    return Solver()
-
-
-def SolverFor(logic: str) -> Solver:
-    """Return a solver. It needs no hint about the logic, which only has to be a name."""
-    guarded(zorn.parse, f"(set-logic {logic})")
     return Solver()
 
 
@@ -610,6 +613,8 @@ def print_matrix(m: Any) -> None:
 def set_option(*args: Any, **kws: Any) -> None:
     """Change how much is printed, such as `max_depth`."""
     for name, value in (dict(zip(args[::2], args[1::2], strict=True)) | kws).items():
+        if name in ("verbose", "relevancy"):
+            continue  # What Z3 says about its work, and how it searches.
         if name not in options:
             refuse(f"there is no option {name!r} here. There are: {', '.join(options)}")
         options[name] = int(value)

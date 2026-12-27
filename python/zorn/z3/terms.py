@@ -445,10 +445,13 @@ class FuncDeclRef(AstRef):
             return "is"
         return self.function.name if self.function is not None else self.op
 
+    def signature(self) -> str:
+        """Return the name and the sorts of the arguments, as a declaration has them."""
+        return f"{quoted(self.name())} ({' '.join(map(str, self.sorts[:-1]))})"
+
     def sexpr(self) -> str:
         """Return the declaration in SMT-LIB."""
-        sorts = " ".join(map(str, self.sorts[:-1]))
-        return f"(declare-fun {quoted(self.name())} ({sorts}) {self.sorts[-1]})"
+        return f"(declare-fun {self.signature()} {self.sorts[-1]})"
 
     def kind(self) -> int:
         """Return Z3's number for the operator."""
