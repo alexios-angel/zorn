@@ -10,6 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::bits::Bits;
 use crate::model::{ArrayValue, Value, default_value, small_sort};
+use crate::op::Op;
 use crate::sort::{Sort, SortKind};
 use crate::terms::{Function, Signature, Term, Terms};
 
@@ -328,12 +329,16 @@ impl Terms {
     }
 
     /// The term that always has a value of this sort. There is none if elements of an
-    /// uninterpreted sort are in it, and none is made for arrays.
+    /// uninterpreted sort are in it.
     pub fn value_term(&mut self, sort: Sort, value: &Value) -> Option<Term> {
         match value {
             Value::Bool(value) => Some(self.bool(*value)),
             Value::Bits(bits) => Some(self.bits(bits)),
             Value::Number(number) => Some(self.number(sort, number)),
+            Value::Float(float) => Some(self.float(float)),
+            Value::Rounding(mode) => Some(self.rounding(*mode)),
+            Value::Element(_) => None,
+            Value::Array(array) => self.array_term(sort, array),
             Value::Data(place, args) => {
                 let function = self.constructors(sort)[*place as usize].function;
                 let params = self.signature(function).params.clone();
@@ -342,8 +347,18 @@ impl Terms {
                 let args = args.collect::<Option<Vec<Term>>>()?;
                 self.apply(function, &args).ok()
             }
-            _ => None,
         }
+    }
+
+    fn array_term(&mut self, sort: Sort, array: &ArrayValue) -> Option<Term> {
+        let SortKind::Array { index, element } = *self.sort_kind(sort) else { return None };
+        let default = self.value_term(element, &array.default)?;
+        let mut result = self.make_indexed(Op::ConstArray, &[sort.index()], &[default]);
+        for (place, value) in &array.entries {
+            let args = [result, self.value_term(index, place)?, self.value_term(element, value)?];
+            result = self.make(Op::Store, &args);
+        }
+        Some(result)
     }
 
     /// Values of a datatype whose arguments are all among the known ones.
@@ -469,6 +484,24 @@ mod tests {
     fn cons_and_nil(terms: &mut Terms) -> [Constructor; 2] {
         let sort = list(terms);
         [0, 1].map(|place| terms.constructors(sort)[place].clone())
+    }
+
+    /// An array from bytes to lists, with elements for two places.
+    #[test]
+    fn a_value_is_that_of_its_term() {
+        let mut terms = Terms::new();
+        let (list, byte) = (list(&mut terms), terms.bit_vec_sort(8));
+        let nil = Value::Data(1, [].into());
+        let one = |number: i64| Value::Data(0, [Value::Number(number.into()), nil.clone()].into());
+        let array = ArrayValue::constant(one(5))
+            .store(Value::Bits(Bits::new(8, 3)), one(4))
+            .store(Value::Bits(Bits::new(8, 9)), nil.clone());
+        let (sort, value) = (terms.array_sort(byte, list), Value::Array(array.into()));
+        let term = terms.value_term(sort, &value).unwrap();
+        assert_eq!((terms.sort(term), terms.op(term)), (sort, Op::Store));
+        assert_eq!(Evaluator::new(&terms, &Model::default()).value(term), value);
+        let set = terms.uninterpreted_sort("Set", &[]);
+        assert_eq!(terms.value_term(set, &Value::Element(0)), None);
     }
 
     #[test]
