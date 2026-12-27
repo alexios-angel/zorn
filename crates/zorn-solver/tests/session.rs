@@ -1,6 +1,7 @@
 //! Limits, and definitions that random sessions don't reach.
 
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -45,7 +46,9 @@ fn every_limit_stops_a_hard_question() {
 #[test]
 fn another_thread_can_cancel_a_question() {
     let mut solver = hard_question();
-    let flag = solver.cancel_flag();
+    let flag = Arc::new(AtomicBool::new(false));
+    let is_over = Arc::clone(&flag);
+    solver.set_interrupt(move || is_over.load(Ordering::Relaxed));
     thread::scope(|scope| {
         scope.spawn(|| {
             thread::sleep(Duration::from_millis(100));

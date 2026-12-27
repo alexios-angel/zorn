@@ -4,7 +4,6 @@
 use std::fs::File;
 use std::io::{BufRead, BufWriter, Write};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::time::Instant;
 
 use zorn_sat::{Lit, NoTheory, Outcome, Solver, parse_dimacs};
@@ -33,7 +32,7 @@ pub(crate) fn run(
         solver.add_clause(clause);
     }
     let start = Instant::now();
-    let outcome = solver.solve(&[], &mut NoTheory, &mut limits.budget(Arc::default()));
+    let outcome = solver.solve(&[], &mut NoTheory, &mut limits.budget());
     println!("c {:?}", solver.statistics());
     println!("c {:.2} seconds", start.elapsed().as_secs_f64());
     match outcome {

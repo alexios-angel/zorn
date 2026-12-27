@@ -1,7 +1,6 @@
-//! Limits on a question: steps, time, memory, and a flag to stop from outside.
+//! Limits on a question: steps, time, memory, and a way to stop it from outside.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 /// Why work stopped before there was an answer.
@@ -13,9 +12,13 @@ pub enum Stop {
     Time,
     /// The memory limit was reached.
     Memory,
-    /// Someone set the flag from [`Budget::cancel_flag`].
+    /// The [`Interrupt`] said so.
     Cancelled,
 }
+
+/// Tells whether to stop, for a reason that has nothing to do with the work, such as a flag
+/// that another thread has set.
+pub type Interrupt = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// The clock is only read once in this many steps, because reading it is slow.
 const STEPS_BETWEEN_CHECKS: u64 = 20_000;
@@ -31,7 +34,7 @@ pub struct Budget {
     deadline: Option<Instant>,
     max_bytes: Option<usize>,
     bytes_elsewhere: usize,
-    cancelled: Arc<AtomicBool>,
+    interrupt: Option<Interrupt>,
     next_check: u64,
 }
 
@@ -59,15 +62,10 @@ impl Budget {
         self
     }
 
-    /// Stop when this flag is set.
-    pub fn with_cancel_flag(mut self, flag: Arc<AtomicBool>) -> Budget {
-        self.cancelled = flag;
+    /// Ask this function now and then, and stop if the answer is yes. The work waits for it.
+    pub fn with_interrupt(mut self, interrupt: Interrupt) -> Budget {
+        self.interrupt = Some(interrupt);
         self
-    }
-
-    /// Setting this flag to true stops the work, from any thread.
-    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.cancelled)
     }
 
     /// How many bytes are taken by tables that the next steps don't count.
@@ -91,7 +89,7 @@ impl Budget {
             return Ok(());
         }
         self.next_check = self.steps + STEPS_BETWEEN_CHECKS;
-        if self.cancelled.load(Ordering::Relaxed) {
+        if self.interrupt.as_ref().is_some_and(|interrupt| interrupt()) {
             Err(Stop::Cancelled)
         } else if self.deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             Err(Stop::Time)
@@ -120,8 +118,7 @@ mod tests {
         bytes.set_bytes_elsewhere(4);
         assert_eq!(bytes.spend(1, || 2), Err(Stop::Memory));
 
-        let mut cancelled = Budget::unlimited();
-        cancelled.cancel_flag().store(true, Ordering::Relaxed);
-        assert_eq!(cancelled.spend(1, || 0), Err(Stop::Cancelled));
+        let mut interrupted = Budget::unlimited().with_interrupt(Arc::new(|| true));
+        assert_eq!(interrupted.spend(1, || 0), Err(Stop::Cancelled));
     }
 }

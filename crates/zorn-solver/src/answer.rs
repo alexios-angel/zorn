@@ -1,8 +1,6 @@
 //! Questions' limits and answers.
 
 use std::fmt;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use zorn_sat::{Budget, Stop};
@@ -19,9 +17,9 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// The limits for a search that starts now, and stops when the flag is set.
-    pub fn budget(&self, cancelled: Arc<AtomicBool>) -> Budget {
-        let mut budget = Budget::unlimited().with_cancel_flag(cancelled);
+    /// The limits for work that starts now.
+    pub fn budget(&self) -> Budget {
+        let mut budget = Budget::unlimited();
         if let Some(steps) = self.steps {
             budget = budget.with_steps(steps);
         }

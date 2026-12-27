@@ -1,12 +1,11 @@
 //! A session: formulas that come and go, and questions about them.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use zorn_bv::Circuits;
 use zorn_proof::{Context, Proof};
 use zorn_rewrite::Rewriter;
-use zorn_sat::{Budget, Lit};
+use zorn_sat::{Budget, Interrupt, Lit};
 use zorn_term::{Evaluator, Model, Term, Terms};
 
 use crate::answer::{Answer, Limits, Reason};
@@ -33,7 +32,7 @@ pub struct Solver {
     entered: usize,
     /// Whether the engine has circuits that the open levels don't need.
     has_leftovers: bool,
-    cancelled: Arc<AtomicBool>,
+    interrupt: Option<Interrupt>,
     model: Option<Model>,
     core: Core,
 }
@@ -79,10 +78,17 @@ impl Solver {
         &mut self.terms
     }
 
-    /// Setting this flag stops a question from any thread. It has to be cleared
-    /// before the next one.
-    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.cancelled)
+    /// While a question runs, ask this function now and then whether to stop. The answer is
+    /// [`Stop::Cancelled`](zorn_sat::Stop::Cancelled) then.
+    pub fn set_interrupt(&mut self, is_over: impl Fn() -> bool + Send + Sync + 'static) {
+        self.interrupt = Some(Arc::new(is_over));
+    }
+
+    fn budget(&self, limits: &Limits) -> Budget {
+        match &self.interrupt {
+            Some(interrupt) => limits.budget().with_interrupt(Arc::clone(interrupt)),
+            None => limits.budget(),
+        }
     }
 
     /// Assert that a formula is true until its level closes.
@@ -163,7 +169,7 @@ impl Solver {
     pub fn check(&mut self, assumptions: &[Term], limits: &Limits) -> Answer {
         self.model = None;
         self.core = Core::default();
-        let budget = &mut limits.budget(Arc::clone(&self.cancelled));
+        let budget = &mut self.budget(limits);
         match self.find_model(assumptions, budget) {
             Ok(Some(model)) => {
                 self.model = Some(model);
@@ -212,7 +218,7 @@ impl Solver {
         let assumptions = core.assumptions.iter().map(|&place| assumptions[place]);
         let formulas: Vec<Term> =
             assertions.map(|(_, assertion)| assertion.formula).chain(assumptions).collect();
-        let budget = &mut limits.budget(Arc::clone(&self.cancelled));
+        let budget = &mut self.budget(limits);
         let cx = &mut Context { terms: &mut self.terms, rewriter: &mut self.rewriter, budget };
         Engine::prove(cx, &formulas)
     }
