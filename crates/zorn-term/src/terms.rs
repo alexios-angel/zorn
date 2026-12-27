@@ -273,6 +273,20 @@ impl Terms {
         ShowSort { terms: self, sort }
     }
 
+    /// `x` and `y` if the term is `x + -1 * y`, which is how rewriting leaves `x - y`.
+    pub fn difference(&self, term: Term) -> Option<(Term, Term)> {
+        let (Op::BvAdd, &[a, b]) = (self.op(term), self.args(term)) else { return None };
+        let negated = |term: Term| {
+            let (Op::BvMul, &[x, factor]) = (self.op(term), self.args(term)) else { return None };
+            self.bits_of(factor).is_some_and(|factor| factor.is_ones()).then_some(x)
+        };
+        match (negated(a), negated(b)) {
+            (None, Some(b)) => Some((a, b)),
+            (Some(a), None) => Some((b, a)),
+            _ => None,
+        }
+    }
+
     /// Replace terms by others of the same sort, wherever they occur.
     pub fn substitute(&mut self, root: Term, replaced: &FxHashMap<Term, Term>) -> Term {
         let mut results = replaced.clone();

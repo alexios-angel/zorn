@@ -111,7 +111,7 @@ impl Circuits {
             Op::Ite => graph.choose(bit(0), bits(1), bits(2)),
             Op::BvAnd => bits(0).iter().zip(bits(1)).map(|(&a, &b)| graph.and(a, b)).collect(),
             Op::BvXor => bits(0).iter().zip(bits(1)).map(|(&a, &b)| graph.xor(a, b)).collect(),
-            Op::BvAdd if difference(terms, term).is_some() => graph.subtract(bits(0), bits(1)),
+            Op::BvAdd if terms.difference(term).is_some() => graph.subtract(bits(0), bits(1)),
             Op::BvAdd => graph.add(bits(0), bits(1), Wire::FALSE),
             Op::BvMul => graph.multiply(bits(0), bits(1)),
             Op::BvUdiv => graph.divide(bits(0), bits(1)).0,
@@ -172,26 +172,11 @@ fn is_leaf(terms: &Terms, term: Term) -> bool {
     }
 }
 
-/// `x` and `y` if the term is `x + -1 * y`, which is how rewriting leaves `x - y`.
-fn difference(terms: &Terms, term: Term) -> Option<(Term, Term)> {
-    let &[a, b] = terms.args(term) else { return None };
-    let negated = |term: Term| {
-        let &[factor, value] = terms.args(term) else { return None };
-        let is_minus_one = terms.bits_of(value).is_some_and(|value| value.is_ones());
-        (terms.op(term) == Op::BvMul && is_minus_one).then_some(factor)
-    };
-    match (negated(a), negated(b)) {
-        (None, Some(b)) => Some((a, b)),
-        (Some(a), None) => Some((b, a)),
-        _ => None,
-    }
-}
-
 /// The terms whose bits go into the circuit of this one.
 fn parts(terms: &Terms, term: Term) -> Vec<Term> {
     match terms.op(term) {
         _ if is_leaf(terms, term) => Vec::new(),
-        Op::BvAdd => match difference(terms, term) {
+        Op::BvAdd => match terms.difference(term) {
             Some((a, b)) => vec![a, b],
             None => terms.args(term).to_vec(),
         },

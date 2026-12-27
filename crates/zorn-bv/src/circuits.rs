@@ -101,18 +101,12 @@ impl Graph {
 
     /// Multiply by a known number, with as few additions as its digits allow.
     fn multiply_by_value(&mut self, a: &[Wire], factor: &Bits) -> Vec<Wire> {
-        let ones: Vec<(usize, bool)> = (0..a.len())
-            .filter(|&place| factor.bit(place as u32))
-            .map(|place| (place, false))
-            .collect();
-        let mut digits = signed_digits(factor);
-        if digits.len() >= ones.len() {
-            digits = ones;
-        }
+        let mut digits = factor.digits();
         // The first addition is to zero, which costs nothing. A subtraction does.
         digits.sort_by_key(|&(place, negative)| (negative, place));
         let mut sum = vec![Wire::FALSE; a.len()];
         for (place, negative) in digits {
+            let place = place as usize;
             self.add_shifted(&mut sum, &a[..a.len() - place], place, negative);
         }
         sum
@@ -166,41 +160,5 @@ impl Graph {
         let mut result = self.shift_right(&reversed, amount, Wire::FALSE);
         result.reverse();
         result
-    }
-}
-
-/// The places of a number's digits 1 and -1, with whether they are negative. No two
-/// are neighbours, so there are as few as possible: 7 is `8 - 1`.
-fn signed_digits(number: &Bits) -> Vec<(usize, bool)> {
-    let bit = |place: u32| place < number.width() && number.bit(place);
-    let mut digits = Vec::new();
-    let mut carry = false;
-    for place in 0..number.width() {
-        if bit(place) != carry {
-            // Another one follows, so this one starts a block.
-            carry = bit(place + 1);
-            digits.push((place as usize, carry));
-        }
-    }
-    digits
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn signed_digits_are_few_and_add_up() {
-        for number in 0..256u64 {
-            let digits = signed_digits(&Bits::new(8, number));
-            let sum = digits.iter().fold(0i64, |sum, &(place, negative)| {
-                if negative { sum - (1 << place) } else { sum + (1 << place) }
-            });
-            assert_eq!(sum.rem_euclid(256), number as i64);
-            assert!(
-                digits.windows(2).all(|pair| pair[0].0 + 1 < pair[1].0),
-                "{number}: {digits:?}"
-            );
-        }
     }
 }

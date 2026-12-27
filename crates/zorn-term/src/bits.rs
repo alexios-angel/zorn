@@ -129,6 +129,26 @@ impl Bits {
         (0..self.width).find(|&place| !self.bit(place)).unwrap_or(self.width)
     }
 
+    /// The powers of two that add up to the number, given by their exponents, and whether
+    /// each is subtracted instead. That is done if it takes fewer: 7 is `8 - 1`.
+    pub fn digits(&self) -> Vec<(u32, bool)> {
+        let bit = |place: u32| place < self.width() && self.bit(place);
+        let ones: Vec<_> = (0..self.width()).filter(|&place| bit(place)).collect();
+        let (mut digits, mut carry) = (Vec::new(), false);
+        for place in 0..self.width() {
+            if bit(place) != carry {
+                // Another one follows, so this one starts a block.
+                carry = bit(place + 1);
+                digits.push((place, carry));
+            }
+        }
+        if digits.len() < ones.len() {
+            digits
+        } else {
+            ones.into_iter().map(|place| (place, false)).collect()
+        }
+    }
+
     /// If the number is 2^k, this is k.
     pub fn power_of_two(&self) -> Option<u32> {
         let ones = match &self.number {
@@ -525,6 +545,20 @@ mod tests {
                 assert_eq!(long.extract(63, 0), operation(&short_a, &short_b), "{name} {a} {b}");
             }
         }
+    }
+
+    #[test]
+    fn digits_are_few_and_add_up() {
+        for number in 0..256u64 {
+            let digits = Bits::new(8, number).digits();
+            let sum = digits.iter().fold(0i64, |sum, &(place, is_negative)| {
+                if is_negative { sum - (1 << place) } else { sum + (1 << place) }
+            });
+            assert_eq!(sum.rem_euclid(256), number as i64);
+            assert!(digits.len() <= number.count_ones() as usize, "{number}: {digits:?}");
+        }
+        assert_eq!(Bits::new(8, 7).digits(), [(0, true), (3, false)]);
+        assert_eq!(Bits::ones(8).digits(), [(0, true)]);
     }
 
     #[test]
