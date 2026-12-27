@@ -268,8 +268,7 @@ impl Solver {
         vars.into_iter().for_each(|var| self.make_relevant(var));
     }
 
-    /// Add one variable to those that the next questions depend on.
-    pub fn make_relevant(&mut self, var: Var) {
+    fn make_relevant(&mut self, var: Var) {
         self.relevant[var.index()] = true;
         let free = self.values[var.positive().index()] == 0;
         // Relevant variables come before all others in the queue. So the search
