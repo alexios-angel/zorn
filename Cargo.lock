@@ -69,6 +69,10 @@ dependencies = [
 [[package]]
 name = "zorn-check"
 version = "0.1.0"
+dependencies = [
+ "zorn-smtlib",
+ "zorn-term",
+]
 
 [[package]]
 name = "zorn-cli"

@@ -52,7 +52,7 @@ pre-commit install
 | `zorn-euf` | equality and unknown functions |
 | `zorn-array` | lemmas for functions, added when a model needs them |
 | `zorn-solver` | sessions that bring all of these together |
-| `zorn-check` | checks proofs, and shares no code with the solver |
+| `zorn-check` | checks models and proofs. It shares only the terms with the solver: how they are stored, read and worked out |
 | `zorn-cli` | the `zorn` command |
 
 No theory knows another, and nothing compiles or links C.
