@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import random
+import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from itertools import permutations, product
@@ -256,6 +257,92 @@ def float_conversions(
         yield Operation(f"(_ fp.to_sbv {width})", (ROUNDING, sort), word)
 
 
+class Datatype(NamedTuple):
+    """A sort with constructors. A and B in a text stand for the sorts that it is about."""
+
+    sort: str
+    # The fields of each constructor, with their sorts.
+    constructors: dict[str, dict[str, str]]
+
+
+DATATYPES = [
+    Datatype("Color", {"red": {}, "green": {}, "blue": {}}),
+    Datatype("(Maybe A)", {"none": {}, "some": {"inner": "A"}}),
+    Datatype("(Both A B)", {"both": {"one": "A", "two": "B"}}),
+    Datatype("(Chain A)", {"empty": {}, "link": {"item": "A", "rest": "(Chain A)"}}),
+    Datatype("Tree", {"leaf": {"mark": BOOL}, "node": {"left": "Tree", "others": "Wood"}}),
+    Datatype("Wood", {"bare": {}, "grow": {"tree": "Tree", "wood": "Wood"}}),
+]
+MATCHES = [
+    ("(match {} ((none {}) ((some y1) y1)))", "(Maybe A)", "A"),
+    ("(match {} ((empty {}) ((link y1 y2) y1)))", "(Chain A)", "A"),
+    ("(match {} (((link y1 y2) y2) (y3 {})))", "(Chain A)", "(Chain A)"),
+    ("(match {} ((red {}) (y1 (= y1 blue))))", "Color", BOOL),
+]
+
+
+def with_sorts(text: str, sorts: Iterable[str]) -> str:
+    """Put sorts in the place of A and B."""
+    places = dict(zip("AB", sorts, strict=False))
+    return re.sub(r"\b[AB]\b", lambda letter: places[letter[0]], text)
+
+
+def declare_datatypes() -> str:
+    """Declare all datatypes in one command, because some are about each other."""
+    names, bodies = [], []
+    for sort, constructors in DATATYPES:
+        name, *params = sort.strip("()").split()
+        names.append(f"({name} {len(params)})")
+        rows = [
+            f"({' '.join([head, *(f'({field} {of})' for field, of in fields.items())])})"
+            for head, fields in constructors.items()
+        ]
+        body = f"({' '.join(rows)})"
+        bodies.append(f"(par ({' '.join(params)}) {body})" if params else body)
+    return f"(declare-datatypes ({' '.join(names)}) ({' '.join(bodies)}))"
+
+
+def data_sorts(rng: random.Random, sorts: list[str]) -> list[str]:
+    """Choose datatypes. Some hold values of the other sorts, or of an earlier datatype."""
+    chosen: list[str] = []
+    for datatype in rng.sample(DATATYPES, rng.choice([1, 2, 2, 3])):
+        chosen.append(with_sorts(datatype.sort, rng.choices([*sorts, *chosen], k=2)))
+    if "Tree" in chosen or "Wood" in chosen:
+        chosen += ["Tree", "Wood"]
+    return list(dict.fromkeys(chosen))
+
+
+def datatypes(_: random.Random, sorts: list[str]) -> Iterator[Operation]:
+    """Give constructors, fields, testers and choices by constructor."""
+    for datatype, args in product(DATATYPES, product(sorts, repeat=2)):
+        sort = with_sorts(datatype.sort, args)
+        # A sort about fewer than two others comes up once for each choice of the unused ones.
+        used = datatype.sort.count(" ")
+        if sort in sorts and all(arg == sorts[0] for arg in args[used:]):
+            yield from about_datatype(datatype, args)
+
+
+def about_datatype(datatype: Datatype, args: tuple[str, ...]) -> Iterator[Operation]:
+    """Give the operations on one datatype for these arguments."""
+    sort = with_sorts(datatype.sort, args)
+    for head, fields in datatype.constructors.items():
+        params = {field: with_sorts(of, args) for field, of in fields.items()}
+        is_open = " " in datatype.sort and not fields
+        name = f"(as {head} {sort})" if is_open else head
+        yield from [Operation(name, tuple(params.values()), sort)] * 2
+        yield Operation(f"(_ is {head})", (sort,), BOOL)
+        yield from (Operation(field, (sort,), of) for field, of in params.items())
+    for text, of, result in MATCHES:
+        if of == datatype.sort:
+            result = with_sorts(result, args)
+            yield Operation(text, (sort, result), result)
+
+
+def is_data(sort: str) -> bool:
+    """Say whether a sort is a datatype."""
+    return sort.strip("()").split()[0] in {one.sort.strip("()").split()[0] for one in DATATYPES}
+
+
 def declared_sorts(rng: random.Random, _: list[str]) -> list[str]:
     """Choose how many sorts the script declares."""
     return ["U", "V"][: rng.choice([0, 1, 1, 2])]
@@ -284,7 +371,7 @@ def arrays(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
         known = {BOOL: "false", "Int": "1", "Real": "1.5", ROUNDING: "RTZ"}
         known |= {float_sort(*one): f"(_ -zero {one[0]} {one[1]})" for one in formats(sorts)}
         literal = known.get(element, element.replace("(_ BitVec", "(_ bv1"))
-        if element not in ("U", "V") and not element.startswith("(Array"):
+        if not (element in ("U", "V") or element.startswith("(Array") or is_data(element)):
             yield Operation(f"((as const {sort}) {literal})", (), sort)
         if rng.random() < 0.1:
             yield Operation(f"(as const {sort})", (element,), sort)
@@ -298,6 +385,8 @@ THEORIES = {
     "uf": Theory(declared_sorts, lambda _rng, _sorts: iter(())),
     # Any sort can be that of a variable. See Writer.quantified.
     "quant": Theory(lambda _rng, _sorts: [], lambda _rng, _sorts: iter(())),
+    # What datatypes hold, and what arrays hold after them, has the sorts so far.
+    "data": Theory(data_sorts, datatypes),
     # This comes last, because its places and elements have the other sorts.
     "arrays": Theory(array_sorts, arrays),
 }
@@ -339,6 +428,7 @@ class Writer:
             self.sorts = list(dict.fromkeys(self.sorts))
         self.commands = [*OPTIONS[: 1 + self.has_names], "(set-logic ALL)"]
         self.commands += [f"(declare-sort {sort} 0)" for sort in self.sorts if sort in "UV"]
+        self.commands += [declare_datatypes()] * ("data" in names)
         tables = [core, *(THEORIES[name].operations for name in names)]
         self.scopes = [Scope(table(rng, self.sorts)) for table in tables]
         self.scopes.append(Scope())
