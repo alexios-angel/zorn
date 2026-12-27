@@ -96,6 +96,7 @@ pre-commit install
 | `zorn-py` | the compiled half of the Python package |
 
 No theory knows another, and nothing compiles or links C, apart from what the Python package needs.
+[A test](tests/test_crates.py) sees to that.
 
 ### Add a rewrite rule
 
