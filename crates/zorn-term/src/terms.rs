@@ -69,6 +69,7 @@ pub struct Terms {
     functions: Vec<Signature>,
     declared: FxHashMap<Signature, Function>,
     has_floats: bool,
+    has_quantifiers: bool,
 }
 
 impl Terms {
@@ -135,7 +136,7 @@ impl Terms {
     /// Build a term. An error says which sorts don't fit.
     pub fn add(&mut self, op: Op, params: &[u32], args: &[Term]) -> Result<Term, String> {
         let sort = self.result_sort(op, params, args)?;
-        Ok(self.store(op, sort, params, args))
+        Ok(self.store_any(op, sort, params, args))
     }
 
     /// Build a term from an operator without parameters. The arguments must fit.
@@ -146,6 +147,15 @@ impl Terms {
     /// Build a term. The parameters and the arguments must fit.
     pub fn make_indexed(&mut self, op: Op, params: &[u32], args: &[Term]) -> Term {
         self.add(op, params, args).unwrap_or_else(|error| panic!("an ill-formed term: {error}"))
+    }
+
+    fn store_any(&mut self, op: Op, sort: Sort, params: &[u32], args: &[Term]) -> Term {
+        if matches!(op, Op::Forall | Op::Exists)
+            && let Some(args) = self.with_larger_variables(params[0] as usize, args)
+        {
+            return self.store(op, sort, params, &args);
+        }
+        self.store(op, sort, params, args)
     }
 
     fn store(&mut self, op: Op, sort: Sort, params: &[u32], args: &[Term]) -> Term {
@@ -318,6 +328,15 @@ impl Terms {
         self.has_floats
     }
 
+    /// Whether anybody has asked for a quantifier.
+    pub fn has_quantifiers(&self) -> bool {
+        self.has_quantifiers
+    }
+
+    pub(crate) fn meet_quantifier(&mut self) {
+        self.has_quantifiers = true;
+    }
+
     /// The sort of floating-point numbers of a format.
     pub fn float_sort(&mut self, format: Format) -> Sort {
         self.has_floats = true;
@@ -416,7 +435,7 @@ impl Terms {
     /// The same operator with other arguments, which must have the same sorts.
     pub fn with_args(&mut self, term: Term, args: &[Term]) -> Term {
         let params: Vec<u32> = self.params(term).collect();
-        self.store(self.op(term), self.sort(term), &params, args)
+        self.store_any(self.op(term), self.sort(term), &params, args)
     }
 
     /// Visit all terms that the roots are made of, arguments before the terms that

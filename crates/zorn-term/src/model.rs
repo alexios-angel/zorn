@@ -167,6 +167,8 @@ pub struct FunctionValue {
 #[derive(Clone, Default, Debug)]
 pub struct Model {
     functions: FxHashMap<Function, FunctionValue>,
+    /// How many elements the uninterpreted sorts have.
+    sizes: FxHashMap<Sort, u32>,
 }
 
 impl Model {
@@ -180,6 +182,43 @@ impl Model {
             })
             .entries
             .insert(args, result);
+    }
+
+    /// Say how many elements an uninterpreted sort has. Their numbers start with 0.
+    pub fn set_size(&mut self, sort: Sort, size: u32) {
+        self.sizes.insert(sort, size);
+    }
+
+    /// How many elements an uninterpreted sort has. No sort is empty.
+    pub fn size(&self, sort: Sort) -> u32 {
+        self.sizes.get(&sort).copied().unwrap_or(1)
+    }
+
+    /// The uninterpreted sorts with a size, in the order of their declaration.
+    pub fn sizes(&self) -> impl Iterator<Item = (Sort, u32)> {
+        let mut sizes: Vec<(Sort, u32)> =
+            self.sizes.iter().map(|(&sort, &size)| (sort, size)).collect();
+        sizes.sort_unstable();
+        sizes.into_iter()
+    }
+
+    /// The same sorts, but no functions.
+    pub fn without_functions(&self) -> Model {
+        Model { functions: FxHashMap::default(), sizes: self.sizes.clone() }
+    }
+
+    /// Let each function with arguments give its most common result wherever it has no entry.
+    pub fn use_common_defaults(&mut self) {
+        for value in self.functions.values_mut() {
+            let mut counts: BTreeMap<&Value, usize> = BTreeMap::new();
+            for result in value.entries.iter().filter(|(args, _)| !args.is_empty()) {
+                *counts.entry(result.1).or_default() += 1;
+            }
+            let common = counts.into_iter().rev().max_by_key(|&(_, count)| count);
+            if let Some((result, _)) = common {
+                value.default = result.clone();
+            }
+        }
     }
 
     /// Replace the whole meaning of a function.

@@ -59,6 +59,39 @@ impl Terms {
         self.add(op, &[constants.len() as u32], &args)
     }
 
+    /// The arguments of a quantifier with larger numbers for its variables, if one further in
+    /// binds the same or a larger one. A formula that was put into another can bring those.
+    pub(crate) fn with_larger_variables(
+        &mut self,
+        count: usize,
+        args: &[Term],
+    ) -> Option<Vec<Term>> {
+        let (vars, roots) = args.split_at(count);
+        let own = vars.iter().map(|&var| self.param(var, 0)).min()?;
+        let (mut seen, mut inner) = (FxHashSet::default(), Vec::new());
+        self.visit(
+            roots,
+            |term| seen.insert(term),
+            |term| {
+                if self.is_quantifier(term) {
+                    inner.extend(self.quantifier(term).0.iter().map(|&var| self.param(var, 0)));
+                }
+            },
+        );
+        if inner.iter().all(|&number| number < own) {
+            return None;
+        }
+        let first = self.first_free_number(args);
+        let new = (first..).zip(vars).map(|(number, &var)| {
+            let name = self.param(var, 1);
+            self.make_indexed(Op::Var, &[number, name], &[])
+        });
+        let mut new: Vec<Term> = new.collect();
+        let replaced = vars.iter().copied().zip(new.iter().copied()).collect();
+        new.extend(self.substitute_all(roots, &replaced));
+        Some(new)
+    }
+
     /// A number that is larger than those of all variables in these terms.
     fn first_free_number(&self, roots: &[Term]) -> u32 {
         let (mut seen, mut first) = (FxHashSet::default(), 0);
@@ -174,6 +207,19 @@ mod tests {
         let (_, body, patterns) = terms.quantifier(result);
         assert_eq!(body, less);
         assert_eq!(terms.args(terms.args(patterns[0])[0]), [var, five]);
+    }
+
+    #[test]
+    fn a_formula_inside_of_itself_has_other_variables() {
+        let mut terms = Terms::new();
+        let [a, x] = ["a", "x"].map(|name| terms.constant(name, Sort::BOOL));
+        let same = terms.make(Op::Eq, &[x, a]);
+        let inner = terms.quantify(Op::Forall, &[x], same, &[]).unwrap();
+        // The variables of both had the same number.
+        let outer = terms.substitute(inner, &[(a, inner)].into_iter().collect());
+        let (&[var], body, _) = terms.quantifier(outer) else { panic!("one variable") };
+        assert_eq!(terms.args(body), [var, inner]);
+        assert!(terms.param(var, 0) > terms.param(terms.quantifier(inner).0[0], 0));
     }
 
     #[test]

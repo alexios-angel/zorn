@@ -44,7 +44,10 @@ impl Terms {
                 self.takes(op, args, 0, 0)?;
                 self.applied_sort(params[1], &[])
             }
-            Forall | Exists => self.binds(op, params[0], args).map(|()| Sort::BOOL),
+            Forall | Exists => {
+                self.meet_quantifier();
+                self.binds(op, params[0], args).map(|()| Sort::BOOL)
+            }
             Pattern => self.takes(op, args, 1, usize::MAX).map(|()| Sort::BOOL),
             Add | Sub | Mul | Div | IntDiv | Mod | Abs | Le | Lt | Ge | Gt | ToReal | ToInt
             | IsInt | Divisible => self.number_result(op, args),
