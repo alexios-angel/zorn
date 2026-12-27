@@ -268,3 +268,37 @@ fn equate(terms: &mut Terms, a: Term, b: Term) -> Term {
     let sides = [sum.build(terms, sort), terms.number(sort, &value)];
     terms.make(Op::Eq, &sides)
 }
+
+/// A long sum would make every sum longer that the unknown occurs in.
+const MAX_PARTS: usize = 12;
+
+/// Solve an equation of numbers for each of its unknowns. For whole numbers, the result has
+/// to be whole for all values of the others.
+pub fn solve_equation(
+    terms: &mut Terms,
+    a: Term,
+    b: Term,
+    is_unknown: impl Fn(&Terms, Term) -> bool,
+) -> Vec<(Term, Term)> {
+    let sort = terms.sort(a);
+    let mut sum = Linear::of(terms, a);
+    sum.add(terms, b, &Rational::from(-1));
+    sum.tidy();
+    let mut found = Vec::new();
+    if sum.parts.len() > MAX_PARTS {
+        return found;
+    }
+    for place in 0..sum.parts.len() {
+        let mut rest = sum.clone();
+        let (unknown, factor) = rest.parts.remove(place);
+        if !is_unknown(terms, unknown) {
+            continue;
+        }
+        // The factors of whole numbers have no common divisor, so all others aren't whole then.
+        if sort == Sort::REAL || factor.abs() == Rational::ONE {
+            rest.scale(&-&(&Rational::ONE / &factor));
+            found.push((unknown, rest.build(terms, sort)));
+        }
+    }
+    found
+}

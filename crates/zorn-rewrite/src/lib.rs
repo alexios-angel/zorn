@@ -19,10 +19,12 @@ mod facts;
 mod linear;
 mod matching;
 mod pattern;
+mod quantifier;
 mod rewriter;
 mod rules;
 mod sum;
 
 pub use facts::Facts;
+pub use linear::solve_equation;
 pub use rewriter::{Reason, Rewriter, letters};
 pub use rules::{RULES, RuleText};

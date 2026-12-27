@@ -6,6 +6,7 @@ use zorn_term::{Evaluator, Model, Op, Term, Terms, Value};
 
 use crate::linear::{divides_by_zero, is_about_numbers, simplify_number};
 use crate::pattern::Rule;
+use crate::quantifier::simplify_quantifier;
 use crate::rules::RULES;
 use crate::sum::{simplify_equation, simplify_product, simplify_sum};
 
@@ -49,6 +50,8 @@ pub enum Reason {
     Product,
     /// The two arguments changed places.
     Order,
+    /// A quantifier became simpler, or went away.
+    Quantifier,
 }
 
 /// Simplifies terms, and remembers how.
@@ -143,6 +146,14 @@ impl Rewriter {
         if args.iter().any(|arg| simplest(arg) != *arg) {
             let args: Vec<Term> = args.iter().map(simplest).collect();
             return Some((Reason::Arguments, terms.with_args(term, &args)));
+        }
+        match terms.op(term) {
+            Op::Forall | Op::Exists => {
+                let result = simplify_quantifier(terms, term);
+                return result.map(|result| (Reason::Quantifier, result));
+            }
+            Op::Pattern => return None,
+            _ => {}
         }
         if let Some(value) = evaluate(terms, term) {
             return Some((Reason::Value, value));
