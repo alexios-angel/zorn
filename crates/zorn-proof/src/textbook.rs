@@ -1,6 +1,6 @@
 //! Formulas as clauses, in the simplest way, with a step of a proof for each clause.
 
-use std::mem;
+use std::{mem, slice};
 
 use rustc_hash::FxHashMap;
 use zorn_rewrite::Rewriter;
@@ -11,6 +11,7 @@ use crate::circuits::circuit;
 use crate::equality::{explain, signed};
 use crate::gates::{RESOLUTION, gates};
 use crate::proof::{Arg, Proof, Step, StepId};
+use crate::sums::with_small_circuit;
 
 /// What every part of the solver needs while it works on a question.
 pub struct Context<'a> {
@@ -226,16 +227,23 @@ impl Textbook {
                 open.pop();
                 continue;
             }
+            let other = with_small_circuit(cx.terms, term);
+            let needed = match &other {
+                Some(other) => slice::from_ref(other),
+                None if is_leaf(cx.terms, term) => &[],
+                None => cx.terms.args(term),
+            };
+            let is_missing =
+                |&&part: &&Term| !cx.terms.is_bool(part) && !self.circuits.contains_key(&part);
             let before = open.len();
-            if !is_leaf(cx.terms, term) {
-                let is_missing =
-                    |&&arg: &&Term| !cx.terms.is_bool(arg) && !self.circuits.contains_key(&arg);
-                open.extend(cx.terms.args(term).iter().filter(is_missing));
-            }
+            open.extend(needed.iter().filter(is_missing));
             if open.len() == before {
-                let gates = cost(cx.terms, term);
+                let gates = if other.is_some() { 1 } else { cost(cx.terms, term) };
                 cx.budget.spend(gates, || self.bytes() + cx.terms.bytes())?;
-                let circuit = self.build_circuit(cx.terms, term);
+                let circuit = match other {
+                    Some(other) => self.copy_circuit(cx.terms, term, other),
+                    None => self.build_circuit(cx, term),
+                };
                 self.circuits.insert(term, circuit);
                 open.pop();
             }
@@ -243,23 +251,30 @@ impl Textbook {
         Ok(self.circuits[&root])
     }
 
+    /// The circuit of a term with the same value as another one.
+    fn copy_circuit(&mut self, terms: &mut Terms, term: Term, other: Term) -> (Term, StepId) {
+        let (bits, second) = self.circuits[&other];
+        let first = self.equation(terms, "polynomial", (term, other), Vec::new());
+        (bits, self.equation(terms, "trans", (term, bits), vec![first, second]))
+    }
+
     /// The circuit of a term whose arguments have theirs.
-    fn build_circuit(&mut self, terms: &mut Terms, term: Term) -> (Term, StepId) {
-        let is_value = terms.op(term) == Op::BvValue;
-        if is_value || is_leaf(terms, term) {
-            let bits: Vec<Term> = (0..terms.width(term))
-                .map(|place| match terms.bits_of(term) {
-                    Some(value) => terms.bool(value.bit(place)),
-                    None => terms.make_indexed(Op::BitOf, &[place], &[term]),
-                })
-                .collect();
-            if !is_value {
-                self.new_leaves.push(term);
-            }
-            let bits = terms.make(Op::FromBits, &bits);
-            let rule = if is_value { "bitblast_const" } else { "bitblast_var" };
-            return (bits, self.equation(terms, rule, (term, bits), Vec::new()));
+    fn build_circuit(&mut self, cx: &mut Context<'_>, term: Term) -> (Term, StepId) {
+        if cx.terms.op(term) == Op::BvValue || is_leaf(cx.terms, term) {
+            return self.build_bits(cx.terms, term);
         }
+        let (opened, first) = self.open_args(cx.terms, term);
+        let (rule, circuit) = circuit(cx.terms, opened).expect("other operators are rewritten");
+        let second = self.equation(cx.terms, rule, (opened, circuit), Vec::new());
+        let (result, last) = self.simplify_circuit(cx, circuit);
+        let steps = [Some(first), Some(second), last];
+        let equation = self.chain(cx.terms, (term, result), &steps);
+        (result, equation.expect("there are at least two steps"))
+    }
+
+    /// A term with the bits of its arguments in their place, and the step that says that
+    /// both are equal.
+    fn open_args(&mut self, terms: &mut Terms, term: Term) -> (Term, StepId) {
         let mut args = terms.args(term).to_vec();
         let mut premises = Vec::new();
         for arg in &mut args {
@@ -269,10 +284,41 @@ impl Textbook {
             }
         }
         let opened = terms.with_args(term, &args);
-        let (rule, result) = circuit(terms, opened).expect("other operators are rewritten");
-        let first = self.equation(terms, "cong", (term, opened), premises);
-        let second = self.equation(terms, rule, (opened, result), Vec::new());
-        (result, self.equation(terms, "trans", (term, result), vec![first, second]))
+        (opened, self.equation(terms, "cong", (term, opened), premises))
+    }
+
+    /// The bits of a value, or of a term that can have any value.
+    fn build_bits(&mut self, terms: &mut Terms, term: Term) -> (Term, StepId) {
+        let value = terms.bits_of(term);
+        if value.is_none() {
+            self.new_leaves.push(term);
+        }
+        let bits: Vec<Term> = (0..terms.width(term))
+            .map(|place| match &value {
+                Some(value) => terms.bool(value.bit(place)),
+                None => terms.make_indexed(Op::BitOf, &[place], &[term]),
+            })
+            .collect();
+        let bits = terms.make(Op::FromBits, &bits);
+        let rule = if value.is_some() { "bitblast_const" } else { "bitblast_var" };
+        (bits, self.equation(terms, rule, (term, bits), Vec::new()))
+    }
+
+    /// A circuit with simplified formulas, and the step that says that both are equal. That
+    /// leaves much less for the search.
+    fn simplify_circuit(&mut self, cx: &mut Context<'_>, circuit: Term) -> (Term, Option<StepId>) {
+        if cx.terms.op(circuit) != Op::FromBits {
+            return (cx.rewriter.rewrite(cx.terms, circuit), self.simplest(cx, circuit));
+        }
+        let bits = cx.terms.args(circuit).to_vec();
+        let changed: Vec<StepId> = bits.iter().filter_map(|&bit| self.simplest(cx, bit)).collect();
+        if changed.is_empty() {
+            return (circuit, None);
+        }
+        let bits: Vec<Term> =
+            bits.into_iter().map(|bit| cx.rewriter.rewrite(cx.terms, bit)).collect();
+        let result = cx.terms.make(Op::FromBits, &bits);
+        (result, Some(self.equation(cx.terms, "cong", (circuit, result), changed)))
     }
 
     /// A step that says that two terms are equal.

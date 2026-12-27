@@ -23,6 +23,7 @@ mod facts;
 mod gates;
 mod proof;
 mod rewriting;
+mod sums;
 mod textbook;
 
 pub use circuits::circuit;
