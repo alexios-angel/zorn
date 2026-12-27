@@ -44,6 +44,18 @@ pub(crate) fn facts_without_floats(
     Ok(results)
 }
 
+const OPEN_QUANTIFIER: &str = "a proof about a quantifier between floating-point numbers";
+
+/// Refuse to use instances of these quantifiers in a proof if there are floating-point numbers
+/// inside.
+pub(crate) fn refuse_floats(terms: &Terms, quantifiers: &[Term]) -> Result<(), Reason> {
+    let (mut seen, mut is_found) = (FxHashSet::default(), false);
+    let is_float =
+        |term| matches!(terms.sort_kind(terms.sort(term)), SortKind::Rounding | SortKind::Float(_));
+    terms.visit_all(quantifiers, |term| seen.insert(term), |term| is_found |= is_float(term));
+    if is_found { Err(Reason::Unsupported(OPEN_QUANTIFIER.into())) } else { Ok(()) }
+}
+
 /// The formulas in these that aren't made of others, inside of quantifiers too.
 fn smallest_formulas(terms: &Terms, roots: &[Term]) -> Vec<Term> {
     let (mut seen, mut found) = (FxHashSet::default(), Vec::new());
@@ -76,8 +88,7 @@ fn explain(
     terms.visit(&formulas, |term| seen.insert(term), |term| parts.push(term));
     // The checker takes any truth value for a quantifier. That has to be the same one afterwards.
     if parts.iter().any(|&term| terms.is_quantifier(term) && floats.bits(term) != Some(term)) {
-        let what = "a proof about a quantifier between floating-point numbers";
-        return Err(Reason::Unsupported(what.into()));
+        return Err(Reason::Unsupported(OPEN_QUANTIFIER.into()));
     }
     // The steps for a term, or for its arguments if it has none itself.
     let mut steps: FxHashMap<Term, Vec<StepId>> = FxHashMap::default();

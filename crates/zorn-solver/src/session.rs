@@ -244,6 +244,29 @@ impl Solver {
         Engine::prove(cx, &formulas)
     }
 
+    /// Prove that the assertions have no model, with these instances of their quantifiers: each
+    /// a `forall` with a term for every variable.
+    pub fn prove_from_instances(
+        &mut self,
+        instances: &[(Term, Vec<Term>)],
+        limits: &Limits,
+    ) -> Result<Proof, Reason> {
+        let formulas: Vec<Term> = self.assertions().collect();
+        let budget = &mut self.budget(limits);
+        let cx = &mut Context { terms: &mut self.terms, rewriter: &mut self.rewriter, budget };
+        Engine::prove_from_instances(cx, &formulas, instances)
+    }
+
+    /// Run something in another solver, which has no formulas, but the terms of this one. It
+    /// can be interrupted in the same way.
+    pub fn aside<T>(&mut self, run: impl FnOnce(&mut Solver) -> T) -> T {
+        let mut other = Solver { interrupt: self.interrupt.clone(), ..Solver::default() };
+        std::mem::swap(&mut self.terms, &mut other.terms);
+        let result = run(&mut other);
+        std::mem::swap(&mut self.terms, &mut other.terms);
+        result
+    }
+
     fn find_model(
         &mut self,
         assumptions: &[Term],

@@ -107,12 +107,31 @@ impl Simplifier {
         cx: &mut Context<'_>,
         formulas: &[Term],
     ) -> Result<(Vec<Term>, Textbook), Reason> {
+        let mut simplifier = Simplifier::with_reasons(formulas);
+        let facts = simplifier.add(cx, formulas)?;
+        simplifier.finish(cx, &facts)
+    }
+
+    /// The same without using what the formulas define. That could change a quantifier, and then
+    /// an instance of it wouldn't fit any more.
+    pub(crate) fn rewrite_with_reasons(
+        cx: &mut Context<'_>,
+        formulas: &[Term],
+    ) -> Result<(Vec<Term>, Textbook), Reason> {
+        let mut simplifier = Simplifier::with_reasons(formulas);
+        let facts = simplifier.simplify_facts(cx, formulas)?;
+        simplifier.finish(cx, &facts)
+    }
+
+    fn with_reasons(formulas: &[Term]) -> Simplifier {
         let mut proof = Textbook::default();
         formulas.iter().for_each(|&formula| proof.assume(formula));
-        let mut simplifier = Simplifier { proof: Some(proof), ..Simplifier::default() };
-        let facts = simplifier.add(cx, formulas)?;
-        let mut proof = simplifier.proof.expect("it was just set");
-        Ok((facts_without_floats(cx, &mut proof, &facts)?, proof))
+        Simplifier { proof: Some(proof), ..Simplifier::default() }
+    }
+
+    fn finish(self, cx: &mut Context<'_>, facts: &[Term]) -> Result<(Vec<Term>, Textbook), Reason> {
+        let mut proof = self.proof.expect("it has reasons");
+        Ok((facts_without_floats(cx, &mut proof, facts)?, proof))
     }
 
     fn find_facts(

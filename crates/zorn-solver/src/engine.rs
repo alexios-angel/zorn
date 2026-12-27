@@ -23,6 +23,7 @@ use zorn_term::{
 
 use crate::answer::Reason;
 use crate::encoder::Encoder;
+use crate::floats::refuse_floats;
 use crate::numbers::{NumberTerms, definition, is_unknown_number, sides};
 use crate::simplify::Simplifier;
 use crate::theories::Theories;
@@ -707,9 +708,31 @@ impl Engine<Textbook> {
     pub(crate) fn prove(cx: &mut Context<'_>, formulas: &[Term]) -> Result<Proof, Reason> {
         let (facts, encoder) = Simplifier::add_with_reasons(cx, formulas)?;
         let (needed, instances) = Engine::<Circuits>::contradiction(cx, &facts)?;
+        Engine::prove_from(cx, encoder, needed, instances)
+    }
+
+    /// Prove that these formulas have no model, with these instances of their quantifiers.
+    pub(crate) fn prove_from_instances(
+        cx: &mut Context<'_>,
+        formulas: &[Term],
+        instances: &[(Term, Vec<Term>)],
+    ) -> Result<Proof, Reason> {
+        let quantifiers: Vec<Term> = instances.iter().map(|(term, _)| *term).collect();
+        refuse_floats(cx.terms, &quantifiers)?;
+        let (facts, encoder) = Simplifier::rewrite_with_reasons(cx, formulas)?;
+        let instances = instances.iter().map(|(term, chosen)| (*term, chosen.clone(), false));
+        Engine::prove_from(cx, encoder, facts, instances.collect())
+    }
+
+    fn prove_from(
+        cx: &mut Context<'_>,
+        encoder: Textbook,
+        facts: Vec<Term>,
+        instances: Vec<(Term, Vec<Term>, bool)>,
+    ) -> Result<Proof, Reason> {
         let mut engine = Engine { encoder, ..Engine::default() };
         engine.sat.record_proof();
-        for fact in needed {
+        for fact in facts {
             engine.count_bytes(cx);
             engine.encoder.assert(cx, &mut engine.sat, fact)?;
             engine.meet_leaves(cx)?;

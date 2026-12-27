@@ -64,6 +64,23 @@ fn another_thread_can_cancel_a_question() {
     assert_eq!(solver.check(&[], &Limits::default()), Answer::Sat);
 }
 
+#[test]
+fn a_solver_aside_knows_the_terms_and_can_be_cancelled() {
+    let mut solver = hard_question();
+    let formulas: Vec<Term> = solver.assertions().collect();
+    let ask = |solver: &mut Solver| {
+        solver.aside(|other| {
+            assert_eq!(other.assertions().len(), 0);
+            let first = other.check(&formulas[1..2], &Limits::default());
+            (first, other.check(&formulas, &Limits { steps: Some(20_000), ..Limits::default() }))
+        })
+    };
+    assert_eq!(ask(&mut solver), (Answer::Sat, STOPPED(Stop::Steps)));
+    solver.set_interrupt(|| true);
+    assert_eq!(ask(&mut solver).1, STOPPED(Stop::Cancelled));
+    assert!(solver.assertions().eq(formulas) && !solver.terms().is_empty());
+}
+
 /// If a product is 12, then functions have to agree on the product and on 12.
 fn question_about_functions() -> Solver {
     let mut solver = Solver::new();
