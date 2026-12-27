@@ -310,18 +310,41 @@ impl Textbook {
             let step = match found.origin {
                 Origin::Input => continue,
                 Origin::Theory => self.equality(terms, clause),
-                Origin::Derived => {
-                    // The search starts with what is known, and a resolution with the
-                    // clause that has nothing left.
-                    let hints = found.hints.iter().rev();
-                    let premises: Vec<StepId> = hints.map(|hint| self.clauses[hint]).collect();
-                    let rule = if premises.len() == 1 { "contraction" } else { "resolution" };
-                    self.step(rule, clause, premises)
-                }
+                Origin::Derived => self.resolution(terms, clause, found.hints),
             };
             self.clauses.insert(found.id, step);
         }
         self.proof.needed()
+    }
+
+    /// The step for a clause that follows from others, given by their numbers.
+    fn resolution(&mut self, terms: &mut Terms, clause: Vec<Term>, hints: &[u32]) -> StepId {
+        // The search starts with what is known, and a resolution with the clause that has
+        // nothing left.
+        let mut premises: Vec<StepId> = hints.iter().rev().map(|hint| self.clauses[hint]).collect();
+        if let &[premise] = &premises[..] {
+            premises.extend(self.double_negations(terms, premise));
+        }
+        let rule = if premises.len() == 1 { "contraction" } else { "resolution" };
+        self.step(rule, clause, premises)
+    }
+
+    /// A step `(cl (not (not (not x))) x)` for each formula `(not (not x))` of a clause. A
+    /// contraction only drops repeated formulas, so it needs these to change the others.
+    fn double_negations(&mut self, terms: &mut Terms, step: StepId) -> Vec<StepId> {
+        let mut open = self.proof.steps()[step as usize].clause.clone();
+        open.sort_unstable();
+        open.dedup();
+        let mut steps = Vec::new();
+        while let Some(formula) = open.pop() {
+            let not = |term| (terms.op(term) == Op::Not).then(|| terms.args(term)[0]);
+            if let Some(inner) = not(formula).and_then(not) {
+                let not_formula = terms.make(Op::Not, &[formula]);
+                steps.push(self.step("not_not", vec![not_formula, inner], Vec::new()));
+                open.push(inner);
+            }
+        }
+        steps
     }
 
     /// The step for a clause that the congruence closure gave.
