@@ -122,6 +122,7 @@ impl Proof {
 mod tests {
     use super::*;
     use crate::lit::Var;
+    use crate::solver::Solver;
 
     #[test]
     fn only_needed_steps_are_written_and_inputs_come_first() {
@@ -135,5 +136,14 @@ mod tests {
         let mut text = Vec::new();
         proof.write_lrat(4, &mut text).unwrap();
         assert_eq!(String::from_utf8(text).unwrap(), "4 2 0 1 2 0\n");
+    }
+
+    #[test]
+    fn a_theory_clause_has_each_literal_once() {
+        let mut solver = Solver::new();
+        solver.record_proof();
+        let [a, b] = [0, 1].map(|_| solver.new_var().positive());
+        solver.add_theory_clause(&[b, !a, b]);
+        assert_eq!(solver.proof().unwrap().step(1).lits, [!a, b]);
     }
 }

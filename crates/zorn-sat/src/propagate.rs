@@ -216,9 +216,12 @@ impl Solver {
     /// Store a clause that the theory gave, so that analysis can use it like any
     /// other. It counts as learned, and goes away when it stops being useful.
     pub(crate) fn add_theory_clause(&mut self, lits: &[Lit]) -> ClauseRef {
-        let id = self.new_id();
-        self.log(id, crate::proof::Origin::Theory, lits, &[]);
         let mut lits = lits.to_vec();
+        // Two terms of the theory can have the same literal.
+        lits.sort_unstable();
+        lits.dedup();
+        let id = self.new_id();
+        self.log(id, crate::proof::Origin::Theory, &lits, &[]);
         // The watched literals must be the last ones to lose their values.
         lits.sort_by_key(|&lit| match self.raw_value(lit) {
             -1 => std::cmp::Reverse(self.assigned[lit.var().index()].level),
