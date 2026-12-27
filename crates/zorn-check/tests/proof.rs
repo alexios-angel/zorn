@@ -284,6 +284,14 @@ fn sums_are_compared_by_what_they_mean() {
 }
 
 #[test]
+fn a_conjunction_can_contradict_an_inner_one() {
+    let is_false =
+        |formula: &str| is_right(&format!("(step s0 (cl (= {formula} false)) :rule conjunction)"));
+    assert!(is_false("(and (and p q) (and r (not (and p q))))"));
+    assert!(!is_false("(and p (and r (not (and p q))))"));
+}
+
+#[test]
 fn rewriting_follows_the_table() {
     let is_rewrite = |args: &str, equation: &str| {
         is_right(&format!("(step s0 (cl {equation}) :rule rewrite :args ({args}))"))

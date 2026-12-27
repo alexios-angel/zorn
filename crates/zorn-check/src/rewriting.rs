@@ -188,15 +188,17 @@ pub(crate) fn is_evaluation(terms: &Terms, a: Term, b: Term) -> bool {
 /// Whether two conjunctions have the same parts, or the second one is false because the
 /// first one contradicts itself.
 pub(crate) fn is_same_conjunction(terms: &Terms, a: Term, b: Term) -> bool {
-    let (left, right) = (parts_of_and(terms, a), parts_of_and(terms, b));
+    let ((left, implied), (right, _)) = (parts_of_and(terms, a), parts_of_and(terms, b));
     let is_contradiction = |&part: &Term| {
         terms.op(part) == Op::False
-            || terms.op(part) == Op::Not && left.contains(&terms.args(part)[0])
+            || terms.op(part) == Op::Not && implied.contains(&terms.args(part)[0])
     };
     left == right || terms.op(b) == Op::False && left.iter().any(is_contradiction)
 }
 
-fn parts_of_and(terms: &Terms, root: Term) -> HashSet<Term> {
+/// The parts of a conjunction that aren't conjunctions themselves, and all that it says is
+/// true, inner conjunctions included.
+fn parts_of_and(terms: &Terms, root: Term) -> (HashSet<Term>, HashSet<Term>) {
     let (mut seen, mut parts, mut open) = (HashSet::new(), HashSet::new(), vec![root]);
     while let Some(term) = open.pop() {
         match terms.op(term) {
@@ -206,7 +208,7 @@ fn parts_of_and(terms: &Terms, root: Term) -> HashSet<Term> {
             _ => _ = parts.insert(term),
         }
     }
-    parts
+    (parts, seen)
 }
 
 /// Whether the second term is what an operator with one argument, or with more than two,
