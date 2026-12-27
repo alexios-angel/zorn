@@ -25,7 +25,18 @@ THEORIES = ["zorn-array", "zorn-bv", "zorn-euf"]
 
 # Crates that run a program while they are built, and what it does. It has to be read before
 # a crate is added here.
-BUILD_SCRIPTS = {"num-traits": "asks the compiler what it can do"}
+BUILD_SCRIPTS = {
+    "num-traits": "asks the compiler what it can do",
+    # These only come with criterion, for benchmarks.
+    "crunchy": "writes a macro",
+    "serde": "writes a module, and asks the compiler for its version",
+    "serde_core": "writes a module, and asks the compiler for its version",
+    "serde_json": "writes a module",
+    "proc-macro2": "tries out whether the compiler takes some lines of Rust",
+    "quote": "asks the compiler for its version",
+    "zerocopy": "asks the compiler for its version",
+    "zmij": "asks the compiler for its version",
+}
 C_BUILDERS = {"autotools", "bindgen", "cc", "cmake", "cxx-build", "nasm-rs", "pkg-config", "vcpkg"}
 
 

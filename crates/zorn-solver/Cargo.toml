@@ -22,5 +22,10 @@ zorn-sat.workspace = true
 zorn-term.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
 zorn-check.workspace = true
 zorn-smtlib.workspace = true
+
+[[bench]]
+name = "parts"
+harness = false

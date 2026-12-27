@@ -157,6 +157,9 @@ tools/bench.py run zorn zorn.jsonl QF_BV QF_UF --files ~/smt-lib
 tools/bench.py table zorn.jsonl
 ```
 
+`cargo bench` times the small parts: reading, rewriting, circuits, the search and one more question
+in a session. Run it before and after a change to one of them.
+
 ## Licence
 
 [Apache-2.0 WITH LLVM-exception](LICENSE). Zorn continues

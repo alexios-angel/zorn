@@ -22,6 +22,8 @@ zorn-sat.path = "crates/zorn-sat"
 zorn-smtlib.path = "crates/zorn-smtlib"
 zorn-solver.path = "crates/zorn-solver"
 zorn-term.path = "crates/zorn-term"
+# Only for benchmarks. From 0.8 on, it compiles C.
+criterion = { version = "=0.7.0", default-features = false }
 hashbrown = { version = "0.16", default-features = false }
 num-bigint = "0.4"
 num-integer = "0.1"
