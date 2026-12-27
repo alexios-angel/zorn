@@ -117,6 +117,21 @@ pub const RULES: &[RuleText] = &[
     ("bvsdivo", "(bvsdivo x y)", "(and (bvnego x) (= y -1))", ""),
     // Truth values.
     ("not-not", "(not (not a))", "a", ""),
+    // One bit of a sum or of a comparison, as the usual circuits have it. A choice implies
+    // more, and the next bit is easier to compare with others.
+    ("carry", "(not (and (not (and a b)) (not (and (not (= a b)) c))))", "(ite (= a b) a c)", ""),
+    (
+        "carry-nots",
+        "(not (and (not (and (not a) (not b))) (not (and (not (= a b)) c))))",
+        "(ite (= a b) (not a) c)",
+        "",
+    ),
+    (
+        "carry-differ",
+        "(not (and (not (and (not a) b)) (not (and (= a b) c))))",
+        "(ite (= a b) c b)",
+        "",
+    ),
     ("eq-true", "(= a true)", "a", ""),
     ("eq-false", "(= a false)", "(not a)", ""),
     ("eq-not", "(= (not a) b)", "(not (= a b))", ""),
