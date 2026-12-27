@@ -67,6 +67,21 @@ Python does. A number that the format can't hold is refused, and `FloatVal(0.1, 
 from SMT-LIB. `ForAll([x, y], formula)` and `Exists(x, formula)` speak of all values of constants,
 and `patterns=[f(x)]` says which terms to look for. `help(zorn)` explains the rest.
 
+A `Datatype` has constructors, and values that are built by them:
+
+```python
+from zorn import Const, Datatype, IntSort, Solver
+
+lists = Datatype("List", {"nil": {}, "cons": {"head": IntSort(), "tail": "List"}})
+x = Const("x", lists.sort)
+solver = Solver()
+solver.add(lists.is_cons(x), lists.head(x) == 3, lists.tail(x) == lists.nil)
+print(solver.check().model[x])  # cons(3, nil)
+```
+
+`Datatype("Color", ["red", "green"])` has two values, and `Datatype.together` declares datatypes that
+are about each other. In a model, `value.constructor` is a name and `value["head"]` a field.
+
 ### Use a program that was written for Z3
 
 Change its import from `from z3 import *` to:

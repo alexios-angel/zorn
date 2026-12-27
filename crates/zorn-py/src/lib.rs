@@ -22,9 +22,9 @@ mod _native {
     #[pymodule_export]
     use crate::build::{
         and, apply, array, array_sort, bit_vec, bit_vec_sort, bit_vec_value, bool_constant,
-        bool_sort, bool_value, concat, const_array, constant, declare_sort, distinct, exists,
-        for_all, implies, int, int_sort, int_value, ite, not, or, parse, real, real_sort,
-        real_value, simplify, substitute, xor,
+        bool_sort, bool_value, concat, const_array, constant, declare_datatypes, declare_sort,
+        distinct, exists, for_all, implies, int, int_sort, int_value, ite, not, or, parse, real,
+        real_sort, real_value, simplify, substitute, xor,
     };
     #[pymodule_export]
     use crate::float::{float, float_sort, float_value, rounding_sort};

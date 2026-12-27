@@ -54,6 +54,7 @@ from zorn._native import (
     simplify,
     substitute,
 )
+from zorn.datatype import Data, Datatype
 from zorn.table import Table
 
 # The ways to round: to the nearest number, where half of the way goes to the even one or away
@@ -83,6 +84,8 @@ __all__ = [
     "Concat",
     "Const",
     "ConstArray",
+    "Data",
+    "Datatype",
     "DeclareSort",
     "Distinct",
     "Exists",

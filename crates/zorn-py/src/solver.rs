@@ -111,7 +111,8 @@ impl Session {
         let found = self.solver.model().expect("the answer is sat");
         let terms = self.solver.terms();
         let mut model = Model::default();
-        for (function, copy) in self.copies.functions() {
+        let open = self.copies.functions().filter(|&(_, copy)| !terms.is_defined(copy));
+        for (function, copy) in open {
             let default = || FunctionValue {
                 entries: Default::default(),
                 default: default_value(terms, terms.signature(copy).result),

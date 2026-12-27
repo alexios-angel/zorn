@@ -5,7 +5,7 @@ use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyTuple};
 use zorn_smtlib::show_term;
-use zorn_term::{Function, Op, Rational, Rounding, Sort, SortKind, Term, Terms};
+use zorn_term::{Constructor, Function, Op, Rational, Role, Rounding, Sort, SortKind, Term, Terms};
 
 use crate::float::{self, FormatArg};
 use crate::number;
@@ -27,12 +27,25 @@ impl PySort {
         })
     }
 
-    /// The name of a declared sort. Other sorts have none.
+    /// The name of a declared sort or a datatype. Other sorts have none.
     #[getter]
     fn name(&self, py: Python<'_>) -> Option<String> {
-        with_store(py, |store| match store.terms.sort_kind(self.0) {
-            SortKind::Uninterpreted { .. } => Some(store.terms.show_sort(self.0).to_string()),
-            _ => None,
+        with_store(py, |store| {
+            let has_name = store.terms.has_classes(self.0);
+            has_name.then(|| store.terms.show_sort(self.0).to_string())
+        })
+    }
+
+    /// The constructors of a datatype, each with the functions for its fields and the one that
+    /// tells whether a value was built by it. Other sorts have none.
+    #[getter]
+    fn constructors(&self, py: Python<'_>) -> Vec<(PyFunction, Vec<PyFunction>, PyFunction)> {
+        with_store(py, |store| {
+            let functions = |one: &Constructor| {
+                let fields = one.fields.iter().copied().map(PyFunction).collect();
+                (PyFunction(one.function), fields, PyFunction(one.tester))
+            };
+            store.terms.constructors(self.0).iter().map(functions).collect()
         })
     }
 
@@ -89,6 +102,16 @@ impl PyFunction {
         with_store(py, |store| {
             let signature = store.terms.signature(self.0);
             signature.params.iter().copied().chain([signature.result]).map(PySort).collect()
+        })
+    }
+
+    /// What the function is for a datatype: "constructor", "field" or "tester". Others have none.
+    #[getter]
+    fn role(&self, py: Python<'_>) -> Option<&'static str> {
+        with_store(py, |store| store.terms.role(self.0)).map(|role| match role {
+            Role::Constructor(_) => "constructor",
+            Role::Field(..) => "field",
+            Role::Tester(_) => "tester",
         })
     }
 

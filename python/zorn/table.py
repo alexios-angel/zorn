@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, TypeAlias
 
 # What a model says about a term: an `int`, a `Fraction` for a real number, a `bool`, a `Table` for
-# an array, or the name of an element if nothing is known about the sort.
+# an array, a `Data` for a datatype, or the name of an element if nothing is known about the sort.
 Value: TypeAlias = Any
 
 

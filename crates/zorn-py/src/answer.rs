@@ -9,8 +9,8 @@ use pyo3::types::{PyBool, PyDict, PyString, PyTuple};
 use rustc_hash::FxHashSet;
 use zorn_smtlib::{show_model, show_rounding};
 use zorn_term::{
-    ArrayValue, Evaluator, Float, Function, FunctionValue, Model, Rational, Sort, SortKind, Term,
-    Terms, Value,
+    ArrayValue, Constructor, Evaluator, Float, Function, FunctionValue, Model, Rational, Signature,
+    Sort, SortKind, Term, Terms, Value,
 };
 
 use crate::solver::PySolver;
@@ -182,10 +182,12 @@ impl PyModel {
         with_store(py, |store| {
             let terms = &store.terms;
             let (mut open, mut seen) = (vec![term.0], FxHashSet::from_iter([term.0]));
+            let is_missing = |&function: &Function| {
+                self.0.function(function).is_none() && !terms.is_defined(function)
+            };
             let mut missing = Vec::new();
             while let Some(term) = open.pop() {
-                let function = terms.function(term);
-                missing.extend(function.filter(|&function| self.0.function(function).is_none()));
+                missing.extend(terms.function(term).filter(is_missing));
                 open.extend(terms.args(term).iter().filter(|&&arg| seen.insert(arg)));
             }
             missing.into_iter().map(PyFunction).collect()
@@ -254,6 +256,8 @@ enum Plain {
     Rounding(&'static str),
     /// An element of a sort of which nothing is known. Different names are different ones.
     Element(String),
+    /// The name of a constructor, and its fields with their names.
+    Data(String, Vec<(String, Plain)>),
     /// Arguments with their results, and the result for all others.
     Table(Vec<(Vec<Plain>, Plain)>, Box<Plain>),
 }
@@ -269,14 +273,26 @@ impl Plain {
             (Value::Element(number), SortKind::Uninterpreted { name, .. }) => {
                 Plain::Element(format!("@{name}_{number}"))
             }
-            (Value::Array(array), &SortKind::Array { index, element }) => {
-                Plain::array(terms, index, element, array)
+            (Value::Array(array), &SortKind::Array { index: place, element }) => {
+                Plain::array(terms, [place, element], array)
+            }
+            (Value::Data(place, args), SortKind::Datatype { .. }) => {
+                Plain::data(terms, &terms.constructors(sort)[*place as usize], args)
             }
             (value, kind) => unreachable!("{value:?} isn't a value of {kind:?}"),
         }
     }
 
-    fn array(terms: &Terms, index: Sort, element: Sort, array: &ArrayValue) -> Plain {
+    fn data(terms: &Terms, constructor: &Constructor, args: &[Value]) -> Plain {
+        let field = |(&field, arg): (&Function, &Value)| {
+            let Signature { name, result, .. } = terms.signature(field);
+            (name.to_string(), Plain::new(terms, *result, arg))
+        };
+        let name = terms.signature(constructor.function).name.to_string();
+        Plain::Data(name, constructor.fields.iter().zip(args).map(field).collect())
+    }
+
+    fn array(terms: &Terms, [index, element]: [Sort; 2], array: &ArrayValue) -> Plain {
         let entry = |(place, held): (&Value, &Value)| {
             (vec![Plain::new(terms, index, place)], Plain::new(terms, element, held))
         };
@@ -300,13 +316,19 @@ impl Plain {
             Plain::Float(float) => float::write(py, &float),
             Plain::Rounding(name) => Ok(PyString::new(py, name).into_any()),
             Plain::Element(name) => Ok(PyString::new(py, &name).into_any()),
+            Plain::Data(name, args) => {
+                let fields = PyDict::new(py);
+                for (name, value) in args {
+                    fields.set_item(name, value.into_python(py)?)?;
+                }
+                py.import("zorn")?.getattr("Data")?.call1((name, fields))
+            }
             Plain::Table(entries, default) => {
                 let known = PyDict::new(py);
                 for (args, result) in entries {
                     known.set_item(Plain::key(py, args)?, result.into_python(py)?)?;
                 }
-                let class = py.import("zorn")?.getattr("Table")?;
-                class.call1((known, default.into_python(py)?))
+                py.import("zorn")?.getattr("Table")?.call1((known, default.into_python(py)?))
             }
         }
     }

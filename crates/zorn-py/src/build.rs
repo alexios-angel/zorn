@@ -50,6 +50,65 @@ pub(crate) fn declare_sort(py: Python<'_>, name: &str) -> PySort {
 }
 
 /// A constant of any sort. The same name and sort give the same constant.
+/// The sort of a field, or the name of a datatype that is declared together with it.
+#[derive(FromPyObject)]
+pub(crate) enum FieldSort<'py> {
+    Sort(PyRef<'py, PySort>),
+    Name(String),
+}
+
+/// The name of a datatype, and its constructors with the names and the sorts of their fields.
+type NewDatatype<'py> = (String, Vec<(String, Vec<(String, FieldSort<'py>)>)>);
+
+/// Declare datatypes that can be about each other. Each call gives new sorts.
+#[pyfunction]
+pub(crate) fn declare_datatypes(
+    py: Python<'_>,
+    datatypes: Vec<NewDatatype<'_>>,
+) -> PyResult<Vec<PySort>> {
+    if let Some((name, _)) = datatypes.iter().find(|(_, constructors)| constructors.is_empty()) {
+        let message = format!("the datatype {name} needs a constructor, or it has no values");
+        return Err(PyValueError::new_err(message));
+    }
+    with_store(py, |store| {
+        let terms = &mut store.terms;
+        let new = datatypes.iter().map(|(name, _)| terms.new_datatype(name, &[]));
+        let sorts: Vec<Sort> = new.collect();
+        let names = datatypes.iter().map(|(name, _)| name.as_str()).zip(sorts.iter().copied());
+        let names: FxHashMap<&str, Sort> = names.collect();
+        let finished = set_constructors(terms, &datatypes, &names);
+        finished.and_then(|()| terms.finish_datatypes()).map_err(|error| {
+            terms.forget_unfinished_datatypes();
+            PyValueError::new_err(error)
+        })?;
+        Ok(sorts.into_iter().map(PySort).collect())
+    })
+}
+
+fn set_constructors(
+    terms: &mut Terms,
+    datatypes: &[NewDatatype<'_>],
+    names: &FxHashMap<&str, Sort>,
+) -> Result<(), String> {
+    let sort_of = |sort: &FieldSort<'_>| match sort {
+        FieldSort::Sort(sort) => Ok(sort.0),
+        FieldSort::Name(name) => names.get(name.as_str()).copied().ok_or_else(|| {
+            format!("no datatype {name} is declared here. Give the sort itself, such as IntSort()")
+        }),
+    };
+    for (name, constructors) in datatypes {
+        let mut new = Vec::new();
+        for (constructor, fields) in constructors {
+            let field = |(name, sort): &(String, _)| Ok((name.clone(), sort_of(sort)?));
+            let fields = fields.iter().map(field).collect::<Result<_, String>>()?;
+            new.push((constructor.clone(), fields));
+        }
+        terms.set_constructors(names[name.as_str()], &new);
+    }
+    Ok(())
+}
+
+/// A constant of any sort.
 #[pyfunction(name = "Const")]
 pub(crate) fn constant(py: Python<'_>, name: &str, sort: &PySort) -> PyTerm {
     PyTerm(with_store(py, |store| store.terms.constant(name, sort.0)))
