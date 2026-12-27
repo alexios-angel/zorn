@@ -5,7 +5,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use rustc_hash::FxHashMap;
 use zorn_smtlib::{Command, Reader, Script};
-use zorn_term::{Op, Sort, Term, Terms};
+use zorn_term::{Op, Sort, SortKind, Term, Terms};
 
 use crate::store::{Store, with_store, with_store_detached};
 use crate::term::{Arg, PySort, PyTerm, build, fit};
@@ -24,6 +24,12 @@ pub(crate) fn bit_vec_sort(py: Python<'_>, width: u32) -> PyResult<PySort> {
         return Err(PyValueError::new_err(message));
     }
     Ok(PySort(with_store(py, |store| store.terms.bit_vec_sort(width))))
+}
+
+/// The sort of arrays that hold an element at each index.
+#[pyfunction(name = "ArraySort")]
+pub(crate) fn array_sort(py: Python<'_>, index: &PySort, element: &PySort) -> PySort {
+    PySort(with_store(py, |store| store.terms.array_sort(index.0, element.0)))
 }
 
 /// A sort of which nothing is known but its name.
@@ -48,6 +54,28 @@ pub(crate) fn bool_constant(py: Python<'_>, name: &str) -> PyTerm {
 #[pyfunction(name = "BitVec")]
 pub(crate) fn bit_vec(py: Python<'_>, name: &str, width: u32) -> PyResult<PyTerm> {
     Ok(constant(py, name, &bit_vec_sort(py, width)?))
+}
+
+/// An array, such as the memory of a machine. `a[i]` is its element at an index, and
+/// `a.store(i, value)` is the same array with another element there.
+#[pyfunction(name = "Array")]
+pub(crate) fn array(py: Python<'_>, name: &str, index: &PySort, element: &PySort) -> PyTerm {
+    constant(py, name, &array_sort(py, index, element))
+}
+
+/// The array of this sort that has the same element everywhere.
+#[pyfunction(name = "ConstArray")]
+pub(crate) fn const_array(py: Python<'_>, sort: &PySort, element: Arg) -> PyResult<PyTerm> {
+    with_store(py, |store| {
+        let terms = &mut store.terms;
+        let SortKind::Array { element: held, .. } = *terms.sort_kind(sort.0) else {
+            let message = format!("{} isn't a sort of arrays", terms.show_sort(sort.0));
+            return Err(PyTypeError::new_err(message));
+        };
+        let element = fit(terms, &[element], &[Some(held)])?;
+        let array = terms.add(Op::ConstArray, &[sort.0.index()], &element);
+        array.map(PyTerm).map_err(PyTypeError::new_err)
+    })
 }
 
 /// `True` or `False` as a term.

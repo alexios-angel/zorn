@@ -1,12 +1,12 @@
-"""What a model says about a function."""
+"""What a model says about a function or an array."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, TypeAlias
 
-# What a model says about a term: an `int`, a `bool`, or the name of an element if nothing is
-# known about the sort.
+# What a model says about a term: an `int`, a `bool`, a `Table` for an array, or the name of an
+# element if nothing is known about the sort.
 Value: TypeAlias = Any
 
 
@@ -14,8 +14,8 @@ Value: TypeAlias = Any
 class Table:
     """The results of a function: `known` for some arguments, and `default` for all others.
 
-    `table[1]` is the result for 1, and `table[1, 2]` the one for two arguments. Numbers are
-    without a sign.
+    `table[1]` is the result for 1, and `table[1, 2]` the one for two arguments. For an array,
+    it's the element at that index. Numbers are without a sign.
     """
 
     known: dict[Value, Value]
@@ -24,3 +24,7 @@ class Table:
     def __getitem__(self, args: Value) -> Value:
         """Return the result for these arguments."""
         return self.known.get(args, self.default)
+
+    def __hash__(self) -> int:
+        """Let an array be the argument of a function, and so a key in another table."""
+        return hash((frozenset(self.known.items()), self.default))

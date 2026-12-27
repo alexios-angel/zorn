@@ -5,6 +5,8 @@ import operator
 import pytest
 from zorn import (
     And,
+    Array,
+    ArraySort,
     BitVec,
     BitVecSort,
     BitVecVal,
@@ -13,6 +15,7 @@ from zorn import (
     BoolVal,
     Concat,
     Const,
+    ConstArray,
     DeclareSort,
     Distinct,
     Function,
@@ -177,3 +180,22 @@ def test_unknown_operators_are_refused():
     for name in ["bvfoo", "#sum", ""]:
         with pytest.raises(ValueError, match="no operator"):
             apply(name, X)
+
+
+def test_arrays_are_read_and_written():
+    byte = BitVecSort(8)
+    memory = Array("memory", byte, BoolSort())
+    assert memory.sort == ArraySort(byte, BoolSort())
+    assert memory[X].same(apply("select", memory, X)) and memory[3].same(memory[BitVecVal(3, 8)])
+    assert memory.store(3, True).same(apply("store", memory, BitVecVal(3, 8), BoolVal(True)))
+    assert str(ConstArray(memory.sort, False)) == "((as const (Array (_ BitVec 8) Bool)) false)"
+    with pytest.raises(TypeError, match=r"only arrays .* x\.extract"):
+        X[0]
+    with pytest.raises(TypeError, match="no parts"):
+        list(memory)
+    with pytest.raises(TypeError, match="isn't a sort of arrays"):
+        ConstArray(byte, 0)
+    with pytest.raises(TypeError):
+        memory.store(P, True)
+    with pytest.raises(ValueError, match="doesn't fit"):
+        memory[256]

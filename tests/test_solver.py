@@ -7,7 +7,20 @@ import threading
 from pathlib import Path
 
 import pytest
-from zorn import And, BitVec, BitVecSort, Bool, Const, DeclareSort, Function, Solver, Table, parse
+from zorn import (
+    And,
+    Array,
+    BitVec,
+    BitVecSort,
+    Bool,
+    Const,
+    ConstArray,
+    DeclareSort,
+    Function,
+    Solver,
+    Table,
+    parse,
+)
 
 X, Y = BitVec("x", 8), BitVec("y", 8)
 P, Q = Bool("p"), Bool("q")
@@ -80,6 +93,25 @@ def test_values_of_all_sorts():
     assert "(define-fun x () (_ BitVec 8)\n    #x05)" in str(model)
     with pytest.raises(TypeError, match="str"):
         model["x"]  # ty: ignore[invalid-argument-type]
+
+
+def test_arrays():
+    byte = BitVecSort(8)
+    memory = Array("memory", byte, byte)
+    f = Function("f", memory.sort, byte)
+    solver = Solver()
+    solver.add(memory[X] == 3, memory[Y] == 4, f(memory) == 5, f(memory.store(X, 4)) == 6)
+    model = solver.check().model
+    assert isinstance(model[memory], Table)
+    assert (model[memory][model[X]], model[memory][model[Y]]) == (3, 4)
+    assert model[f][model[memory]] == 5 and model[f][model[memory.store(X, 4)]] == 6
+    assert solver.check(X == Y).unsat
+    # Writing back what was read changes nothing.
+    assert solver.check(memory.store(X, memory[X]) != memory).unsat
+    zeros = ConstArray(memory.sort, 0)
+    assert solver.check(memory == zeros).unsat and Solver().check(memory == zeros).sat
+    proof = solver.check(X == Y).proof()
+    assert proof.count("assume") >= 1
 
 
 def test_a_model_stays_when_the_solver_goes_on():

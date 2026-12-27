@@ -120,8 +120,8 @@ impl PyAnswer {
 
 /// A value for every constant, and a meaning for every function.
 ///
-/// `model[x]` is the value of any term, and `model[f]` is a `Table` for a function. What
-/// the formulas don't mention is zero or false.
+/// `model[x]` is the value of any term, and `model[f]` is a `Table` for a function. The
+/// value of an array is a `Table` too. What the formulas don't mention is zero or false.
 #[pyclass(frozen, name = "Model", module = "zorn")]
 pub(crate) struct PyModel(Arc<Model>);
 
@@ -186,6 +186,13 @@ impl Plain {
             (Value::Bits(bits), _) => Plain::Number(bits.to_biguint()),
             (Value::Element(number), SortKind::Uninterpreted { name, .. }) => {
                 Plain::Element(format!("@{name}_{number}"))
+            }
+            (Value::Array(array), &SortKind::Array { index, element }) => {
+                let entry = |(place, held): (&Value, &Value)| {
+                    (vec![Plain::new(terms, index, place)], Plain::new(terms, element, held))
+                };
+                let default = Plain::new(terms, element, &array.default);
+                Plain::Table(array.entries.iter().map(entry).collect(), Box::new(default))
             }
             (value, kind) => unreachable!("{value:?} isn't a value of {kind:?}"),
         }

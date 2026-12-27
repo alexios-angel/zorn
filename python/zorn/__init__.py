@@ -13,6 +13,8 @@ if answer.sat:
 from zorn._native import (
     And,
     Answer,
+    Array,
+    ArraySort,
     BitVec,
     BitVecSort,
     BitVecVal,
@@ -21,6 +23,7 @@ from zorn._native import (
     BoolVal,
     Concat,
     Const,
+    ConstArray,
     DeclareSort,
     Distinct,
     Function,
@@ -44,6 +47,8 @@ from zorn.table import Table
 __all__ = [
     "And",
     "Answer",
+    "Array",
+    "ArraySort",
     "BitVec",
     "BitVecSort",
     "BitVecVal",
@@ -52,6 +57,7 @@ __all__ = [
     "BoolVal",
     "Concat",
     "Const",
+    "ConstArray",
     "DeclareSort",
     "Distinct",
     "Function",

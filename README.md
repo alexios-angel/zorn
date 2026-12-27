@@ -43,7 +43,8 @@ later.
 Operators build terms. `<`, `>>`, `/` and `%` are refused, because they don't say whether numbers have
 a sign: `x.ult(y)` compares without one, and `x.slt(y)` with one. `with solver.scope():` takes back
 what was added inside. Ctrl-C stops a question, and so does `solver.cancel()` in another thread.
-`parse(text)` reads formulas from SMT-LIB. `help(zorn)` explains the rest.
+`memory[i]` reads from an array and `memory.store(i, x)` writes to it. `parse(text)` reads formulas
+from SMT-LIB. `help(zorn)` explains the rest.
 
 ## What it can do
 

@@ -394,6 +394,41 @@ impl PyTerm {
         unclear("%", "x.urem(y), x.srem(y) or x.smod(y)")
     }
 
+    /// The element of an array at an index.
+    fn __getitem__(&self, py: Python<'_>, index: Arg) -> PyResult<PyTerm> {
+        with_store(py, |store| {
+            let terms = &mut store.terms;
+            let SortKind::Array { index: place, .. } = *terms.sort_kind(terms.sort(self.0)) else {
+                let sort = terms.show_sort(terms.sort(self.0));
+                return Err(PyTypeError::new_err(format!(
+                    "only arrays have an element at an index, not terms of sort {sort}. For the \
+                     bits of a number, use x.extract(high, low)"
+                )));
+            };
+            let index = fit(terms, &[index], &[Some(place)])?[0];
+            terms.add(Op::Select, &[], &[self.0, index]).map(PyTerm).map_err(PyTypeError::new_err)
+        })
+    }
+
+    /// Python would ask for one element after the other here, without an end.
+    fn __iter__(&self) -> PyResult<PyTerm> {
+        Err(PyTypeError::new_err("a term has no parts to go through. Its arguments are in args"))
+    }
+
+    /// The same array with another element at one index.
+    fn store(&self, py: Python<'_>, index: Arg, element: Arg) -> PyResult<PyTerm> {
+        with_store(py, |store| {
+            let terms = &mut store.terms;
+            let sorts = match *terms.sort_kind(terms.sort(self.0)) {
+                SortKind::Array { index, element } => [Some(index), Some(element)],
+                _ => [None, None],
+            };
+            let args = fit(terms, &[index, element], &sorts)?;
+            let args = [self.0, args[0], args[1]];
+            terms.add(Op::Store, &[], &args).map(PyTerm).map_err(PyTypeError::new_err)
+        })
+    }
+
     /// `x < y` for numbers without a sign.
     fn ult(&self, py: Python<'_>, other: Arg) -> PyResult<PyTerm> {
         self.before(py, Op::BvUlt, other)

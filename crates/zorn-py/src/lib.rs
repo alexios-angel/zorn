@@ -19,9 +19,9 @@ mod _native {
     use crate::answer::{PyAnswer, PyModel};
     #[pymodule_export]
     use crate::build::{
-        and, apply, bit_vec, bit_vec_sort, bit_vec_value, bool_constant, bool_sort, bool_value,
-        concat, constant, declare_sort, distinct, implies, ite, not, or, parse, simplify,
-        substitute, xor,
+        and, apply, array, array_sort, bit_vec, bit_vec_sort, bit_vec_value, bool_constant,
+        bool_sort, bool_value, concat, const_array, constant, declare_sort, distinct, implies, ite,
+        not, or, parse, simplify, substitute, xor,
     };
     #[pymodule_export]
     use crate::solver::{PyScope, PySolver};
