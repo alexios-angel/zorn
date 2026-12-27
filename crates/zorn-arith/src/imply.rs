@@ -70,13 +70,16 @@ impl Numbers {
                 return;
             }
         }
+        let places = free.map_or(0..parts.len(), |place| place..place + 1);
+        if !parts[places.clone()].iter().any(|part| self.has_open_atom(Unknown(part.column))) {
+            return;
+        }
         let mut total = Point::ZERO;
         for part in parts {
             if let Some(bound) = self.part_bound(part, side) {
                 total.add_multiple(&part.factor, &bound.point);
             }
         }
-        let places = free.map_or(0..parts.len(), |place| place..place + 1);
         for place in places {
             self.look_at_part(row, place, side, &total, implied);
         }
@@ -93,7 +96,7 @@ impl Numbers {
     ) {
         let part = &self.table.rows[row as usize][place];
         let unknown = Unknown(part.column);
-        if self.entry(unknown).atoms.iter().all(|atom| !self.is_undecided(atom.lit)) {
+        if !self.has_open_atom(unknown) {
             return;
         }
         // What the others leave for this part, and then for its number.
@@ -117,6 +120,10 @@ impl Numbers {
                 self.reasons.push(bound.expect("it is part of the total").reason);
             }
         }
+    }
+
+    fn has_open_atom(&self, unknown: Unknown) -> bool {
+        self.entry(unknown).atoms.iter().any(|atom| self.is_undecided(atom.lit))
     }
 
     /// Whether the search doesn't know yet if a literal is true.
