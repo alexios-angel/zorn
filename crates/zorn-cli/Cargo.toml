@@ -16,6 +16,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+zorn-opt.workspace = true
 zorn-sat.workspace = true
 zorn-smtlib.workspace = true
 zorn-solver.workspace = true

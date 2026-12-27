@@ -4,14 +4,16 @@ use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::time::Duration;
 
+use zorn_opt::{Goal, Optimizer, Optimum, Priority};
 use zorn_smtlib::{Command, Error, Reader, Script, Written, show_model, show_term, show_value};
 use zorn_solver::{Answer, Limits, Solver};
-use zorn_term::{Evaluator, Model, Term, quoted};
+use zorn_term::{Evaluator, Model, Rational, Sort, Term, Value, quoted};
 
 /// What a script can set with `set-option`.
 #[derive(Clone)]
 pub(crate) struct Settings {
     pub(crate) limits: Limits,
+    priority: Priority,
     prints_success: bool,
     /// Whether assertions with a name can be part of an unsat core. That has a price:
     /// they can't be used to simplify the others.
@@ -26,6 +28,7 @@ impl Default for Settings {
             ("diagnostic-output-channel", "\"stderr\""),
             ("global-declarations", "false"),
             ("interactive-mode", "true"),
+            ("opt.priority", "lex"),
             ("print-success", "false"),
             ("produce-assertions", "true"),
             ("produce-assignments", "true"),
@@ -40,6 +43,7 @@ impl Default for Settings {
         ];
         Settings {
             limits: Limits::default(),
+            priority: Priority::default(),
             prints_success: false,
             tracks_names: false,
             written: written.map(|(name, value)| (name.into(), value.into())).into(),
@@ -64,6 +68,14 @@ impl Settings {
             Err(_) => Err(format!("{name} is a number, not {value}")),
         };
         match name {
+            "opt.priority" => {
+                self.priority = match value {
+                    "lex" => Priority::Lexicographic,
+                    "box" => Priority::Box,
+                    "pareto" => Priority::Pareto,
+                    _ => return Err(format!("{name} is lex, box or pareto, not {value}")),
+                }
+            }
             "print-success" => self.prints_success = is_on()?,
             "produce-unsat-cores" => self.tracks_names = is_on()?,
             "reproducible-resource-limit" | "rlimit" => self.limits.steps = limit()?,
@@ -96,6 +108,9 @@ pub(crate) struct Session<W> {
     out: W,
     script: Script,
     solver: Solver,
+    optimizer: Optimizer,
+    /// How the script wrote the terms that it wants to be large or small.
+    goals: BTreeMap<Term, String>,
     /// The settings from the command line. A reset goes back to them.
     initial: Settings,
     settings: Settings,
@@ -113,6 +128,8 @@ impl<W: Write> Session<W> {
             out,
             script: Script::new(),
             solver: Solver::new(),
+            optimizer: Optimizer::default(),
+            goals: BTreeMap::new(),
             initial: settings.clone(),
             settings,
             last: Last::None,
@@ -161,15 +178,29 @@ impl<W: Write> Session<W> {
                     return Err(format!("{name} has to be set before the first assertion"));
                 }
                 self.settings.set(&name, &value)?;
+                self.optimizer.set_priority(self.settings.priority);
             }
             Command::Assert { .. }
             | Command::Push(_)
             | Command::Pop(_)
             | Command::Reset
             | Command::ResetAssertions => self.change(command),
+            Command::Maximize(written) => self.add_goal(written, Goal::Maximize)?,
+            Command::Minimize(written) => self.add_goal(written, Goal::Minimize)?,
+            Command::AssertSoft { formula, weight, name } => {
+                self.last = Last::None;
+                self.optimizer.add_soft(self.solver.terms(), formula, weight, &name)?;
+            }
             _ => return self.reply(command).map(Some),
         }
         Ok(None)
+    }
+
+    fn add_goal(&mut self, written: Written, goal: fn(Term) -> Goal) -> Result<(), String> {
+        self.last = Last::None;
+        self.optimizer.add(self.solver.terms(), goal(written.term))?;
+        self.goals.insert(written.term, written.text);
+        Ok(())
     }
 
     /// Reply to a command that asks for something.
@@ -186,6 +217,7 @@ impl<W: Write> Session<W> {
             Command::GetAssignment => self.assignment()?,
             Command::GetInfo(name) => self.info(&name),
             Command::GetModel => show_model(terms, self.model()?, self.script.functions()),
+            Command::GetObjectives => self.objectives()?,
             Command::GetOption(name) => {
                 self.settings.written.get(&name).map_or("unsupported", |value| value).to_string()
             }
@@ -211,29 +243,41 @@ impl<W: Write> Session<W> {
     /// Run a command that changes what the next question is about.
     fn change(&mut self, command: Command) {
         self.last = Last::None;
+        self.optimizer.changed();
         match command {
             Command::Assert { formula, name: Some(name) } if self.settings.tracks_names => {
                 let number = self.solver.assert_tracked(formula);
                 self.names.push((number, name));
             }
             Command::Assert { formula, .. } => self.solver.assert(formula),
-            Command::Push(levels) => (0..levels).for_each(|_| self.solver.push()),
+            Command::Push(levels) => (0..levels).for_each(|_| {
+                self.solver.push();
+                self.optimizer.push();
+            }),
             Command::Pop(levels) => {
                 self.solver.pop(levels);
+                self.optimizer.pop(levels);
                 let left = self.solver.assertions().len();
                 self.names.retain(|&(number, _)| number < left);
             }
             Command::Reset => {
                 self.solver = Solver::new();
                 self.settings = self.initial.clone();
-                self.names.clear();
+                self.forget_goals();
             }
             Command::ResetAssertions => {
                 self.solver.clear();
-                self.names.clear();
+                self.forget_goals();
             }
             _ => unreachable!("the caller knows these commands"),
         }
+    }
+
+    fn forget_goals(&mut self) {
+        self.names.clear();
+        self.goals.clear();
+        self.optimizer = Optimizer::default();
+        self.optimizer.set_priority(self.settings.priority);
     }
 
     fn check(&mut self, assumptions: Vec<Written>) -> String {
@@ -243,7 +287,14 @@ impl<W: Write> Session<W> {
         let (last, reply) = if let Some(error) = self.script.refused() {
             (Last::Unknown(self.place(error)), "unknown")
         } else {
-            match self.solver.check(&terms, &self.settings.limits) {
+            let limits = &self.settings.limits;
+            let answer = match self.optimizer.goals() {
+                [] => self.solver.check(&terms, limits),
+                _ => self.optimizer.check(&mut self.solver, &terms, limits),
+            };
+            match answer {
+                // This has no core, because it isn't about the assertions alone.
+                Answer::Unsat if self.optimizer.has_given_all() => (Last::None, "unsat"),
                 Answer::Sat => (Last::Sat, "sat"),
                 Answer::Unsat => (Last::Unsat, "unsat"),
                 Answer::Unknown(reason) => (Last::Unknown(reason.to_string()), "unknown"),
@@ -254,9 +305,49 @@ impl<W: Write> Session<W> {
     }
 
     fn model(&self) -> Result<&Model, String> {
-        match (&self.last, self.solver.model()) {
+        let model = match self.optimizer.goals() {
+            [] => self.solver.model(),
+            _ => self.optimizer.model(),
+        };
+        match (&self.last, model) {
             (Last::Sat, Some(model)) => Ok(model),
             _ => Err("there is no model, because the last answer isn't sat".into()),
+        }
+    }
+
+    /// The optima as Z3 shows them.
+    fn objectives(&self) -> Result<String, String> {
+        if !matches!(self.last, Last::Sat) {
+            return Err("there are no optima, because the last answer isn't sat".into());
+        }
+        let pairs = self.optimizer.goals().iter().zip(self.optimizer.optima());
+        let lines = pairs.map(|(goal, optimum)| {
+            let name = match goal {
+                Goal::Maximize(term) | Goal::Minimize(term) => self.goals[term].clone(),
+                Goal::Soft(name) if name.is_empty() => String::new(),
+                Goal::Soft(name) => quoted(name).to_string(),
+            };
+            format!(" ({name} {})\n", self.show_optimum(optimum))
+        });
+        Ok(format!("(objectives\n{})", lines.collect::<String>()))
+    }
+
+    fn show_optimum(&self, optimum: &Optimum) -> String {
+        let show = |sort, number: &Rational| {
+            show_value(self.solver.terms(), sort, &Value::Number(number.clone()))
+        };
+        let near = |number: &Rational, step: &str| match number.is_zero() {
+            true => step.to_string(),
+            false => format!("(+ {} {step})", show(Sort::REAL, number)),
+        };
+        match optimum {
+            Optimum::Bits(bits) => bits.to_biguint().to_string(),
+            Optimum::Number(number) if number.is_integer() => show(Sort::INT, number),
+            Optimum::Number(number) => show(Sort::REAL, number),
+            Optimum::Below(number) => near(number, "(* (- 1.0) epsilon)"),
+            Optimum::Above(number) => near(number, "epsilon"),
+            Optimum::Infinity => "oo".into(),
+            Optimum::MinusInfinity => "(* (- 1) oo)".into(),
         }
     }
 

@@ -3,12 +3,12 @@
 use std::fmt;
 use std::rc::Rc;
 
-use zorn_term::{Function, Op, Sort, Term, Terms};
+use zorn_term::{Function, Op, Rational, Sort, Term, Terms};
 
 use crate::lexer::{Lexer, Result, Token};
 use crate::names::{Macro, Meaning, Names, SortMacro, SortMeaning};
 use crate::reader::Chunk;
-use crate::term::{TermReader, to_real};
+use crate::term::{TermReader, decimal, to_real};
 
 /// One command of a script.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -37,6 +37,21 @@ pub enum Command {
         /// The name from `(assert (! formula :named name))`.
         name: Option<String>,
     },
+    /// `(maximize term)`, which SMT-LIB doesn't have. Z3 and others do.
+    Maximize(Written),
+    /// `(minimize term)`, which isn't in SMT-LIB either.
+    Minimize(Written),
+    /// `(assert-soft formula :weight number :id name)`, which isn't in SMT-LIB either.
+    AssertSoft {
+        /// The formula, which can be false.
+        formula: Term,
+        /// What it costs then.
+        weight: Rational,
+        /// Formulas with the same name count together. The name can be empty.
+        name: String,
+    },
+    /// `(get-objectives)`
+    GetObjectives,
     /// `(check-sat)`
     CheckSat,
     /// `(check-sat-assuming (formulas))`
@@ -185,10 +200,9 @@ impl Script {
 
     fn read(&mut self, terms: &mut Terms, lexer: &mut Lexer<'_>) -> Result<Command> {
         lexer.open()?;
-        let simple = |command| Ok(command);
         let command = match lexer.symbol()? {
             "assert" => return self.assert(terms, lexer),
-            "check-sat" => simple(Command::CheckSat),
+            "assert-soft" => return self.assert_soft(terms, lexer),
             "check-sat-assuming" => self.assumptions(terms, lexer).map(Command::CheckSatAssuming),
             "declare-const" | "declare-fun" | "declare-sort" | "define-const" | "define-fun"
             | "define-sort" => return self.declaration(terms, lexer),
@@ -199,16 +213,11 @@ impl Script {
                 _ => lexer.wrong("expected a string"),
             },
             "eval" => self.term(terms, lexer).map(Command::Eval),
-            "exit" => simple(Command::Exit),
-            "get-assertions" => simple(Command::GetAssertions),
-            "get-assignment" => simple(Command::GetAssignment),
             "get-info" => keyword(lexer).map(Command::GetInfo),
-            "get-model" => simple(Command::GetModel),
             "get-option" => keyword(lexer).map(Command::GetOption),
-            "get-proof" => simple(Command::GetProof),
-            "get-unsat-assumptions" => simple(Command::GetUnsatAssumptions),
-            "get-unsat-core" => simple(Command::GetUnsatCore),
             "get-value" => self.written_terms(terms, lexer).map(Command::GetValue),
+            "maximize" => self.written_term(terms, lexer).map(Command::Maximize),
+            "minimize" => self.written_term(terms, lexer).map(Command::Minimize),
             "pop" => return self.pop(lexer),
             "push" => return self.push(lexer),
             "reset" => {
@@ -225,7 +234,10 @@ impl Script {
             "set-logic" => Ok(Command::SetLogic(lexer.symbol()?.to_string())),
             "set-option" => return self.set_option(lexer),
             "simplify" => self.term(terms, lexer).map(Command::Simplify),
-            other => lexer.wrong(format!("the command {other} isn't supported")),
+            other => match plain(other) {
+                Some(command) => Ok(command),
+                None => lexer.wrong(format!("the command {other} isn't supported")),
+            },
         }?;
         lexer.close()?;
         Ok(command)
@@ -289,10 +301,39 @@ impl Script {
         lexer.open()?;
         let mut written = Vec::new();
         while !lexer.skip_if(Token::Close)? {
-            let text = lexer.clone().skip_expression()?.to_string();
-            written.push(Written { term: self.term(terms, lexer)?, text });
+            written.push(self.written_term(terms, lexer)?);
         }
         Ok(written)
+    }
+
+    fn written_term(&mut self, terms: &mut Terms, lexer: &mut Lexer<'_>) -> Result<Written> {
+        let text = lexer.clone().skip_expression()?.to_string();
+        Ok(Written { term: self.term(terms, lexer)?, text })
+    }
+
+    fn assert_soft(&mut self, terms: &mut Terms, lexer: &mut Lexer<'_>) -> Result<Command> {
+        let written = self.written_term(terms, lexer)?;
+        let (mut weight, mut name) = (Rational::ONE, String::new());
+        while !lexer.skip_if(Token::Close)? {
+            match keyword(lexer)?.as_str() {
+                "weight" => {
+                    let text = lexer.skip_expression()?;
+                    let number = weight_of(text);
+                    weight = match number {
+                        Some(number) => number,
+                        None => return lexer.wrong(format!("{text} is not a weight")),
+                    };
+                }
+                "id" => name = lexer.symbol()?.to_string(),
+                other => {
+                    return lexer.wrong(format!("the attribute :{other} isn't supported here"));
+                }
+            }
+        }
+        if !terms.is_bool(written.term) {
+            return lexer.wrong(format!("{} is not a formula", written.text));
+        }
+        Ok(Command::AssertSoft { formula: written.term, weight, name })
     }
 
     fn assumptions(&mut self, terms: &mut Terms, lexer: &mut Lexer<'_>) -> Result<Vec<Written>> {
@@ -510,6 +551,38 @@ impl Script {
         lexer.close()?;
         Ok(Command::SetOption { name, value })
     }
+}
+
+/// A number like `2`, `0.5`, `-2`, `(- 2)` or `(/ 1 3)`.
+fn weight_of(text: &str) -> Option<Rational> {
+    if let Some(parts) = text.strip_prefix("(/").and_then(|rest| rest.strip_suffix(')')) {
+        let (numer, denom) = parts.trim().split_once(' ')?;
+        let denom = weight_of(denom.trim()).filter(|denom| !denom.is_zero())?;
+        return Some(&weight_of(numer)? / &denom);
+    }
+    let inside = text.strip_prefix("(-").and_then(|rest| rest.strip_suffix(')'));
+    if let Some(rest) = inside.or_else(|| text.strip_prefix('-')) {
+        return weight_of(rest.trim()).map(|number| -&number);
+    }
+    let (whole, part) = text.split_once('.').unwrap_or((text, ""));
+    let is_number = |digits: &str| digits.bytes().all(|digit| digit.is_ascii_digit());
+    (!whole.is_empty() && is_number(whole) && is_number(part)).then(|| decimal(whole, part))
+}
+
+/// The commands that are only a name.
+fn plain(name: &str) -> Option<Command> {
+    Some(match name {
+        "check-sat" => Command::CheckSat,
+        "exit" => Command::Exit,
+        "get-assertions" => Command::GetAssertions,
+        "get-assignment" => Command::GetAssignment,
+        "get-model" => Command::GetModel,
+        "get-objectives" => Command::GetObjectives,
+        "get-proof" => Command::GetProof,
+        "get-unsat-assumptions" => Command::GetUnsatAssumptions,
+        "get-unsat-core" => Command::GetUnsatCore,
+        _ => return None,
+    })
 }
 
 /// `:name value)`, or `:name)`.

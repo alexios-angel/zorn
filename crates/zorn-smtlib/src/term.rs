@@ -675,7 +675,7 @@ impl<'t> TermReader<'_, 't> {
 }
 
 /// The number `whole.part`.
-fn decimal(whole: &str, part: &str) -> Rational {
+pub(crate) fn decimal(whole: &str, part: &str) -> Rational {
     let digits = [whole, part].concat();
     let numer = BigInt::parse_bytes(digits.as_bytes(), 10).expect("checked digits");
     Rational::new(numer, BigInt::from(10).pow(part.len() as u32))

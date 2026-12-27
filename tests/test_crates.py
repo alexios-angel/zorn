@@ -23,7 +23,7 @@ USES = {
     "zorn-opt": "sat solver term",
     "zorn-solver": "arith array bv data euf fp proof quant rewrite sat term",
     "zorn-check": "proof rewrite smtlib term",
-    "zorn-cli": "sat smtlib solver term",
+    "zorn-cli": "opt sat smtlib solver term",
     "zorn-py": "rewrite smtlib solver term",
 }
 THEORIES = ["zorn-arith", "zorn-array", "zorn-bv", "zorn-data", "zorn-euf", "zorn-fp", "zorn-quant"]

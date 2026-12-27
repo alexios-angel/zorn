@@ -104,6 +104,10 @@ numbers, arrays, datatypes and unknown functions, with `push`, `pop`, assumption
 cores, proofs, and limits on steps, time and memory. `forall` and `exists` work for all of these but
 floating-point numbers.
 
+`maximize`, `minimize` and `assert-soft` set goals, and `(get-objectives)` prints how far they got. The
+option `:opt.priority` is `lex`, `box` or `pareto`, as in Z3. If a goal has no end, those after it are
+about models in which it's at least 2^40.
+
 - An array can hold other arrays, but they can't be its indices yet.
 - Unknown integers and reals can't be multiplied or divided by each other.
 - Floating-point numbers can't be turned into reals or back unless they are known, and arrays of them

@@ -280,7 +280,7 @@ fn errors_say_where_and_what() {
         ),
         ("(assert x)", "1:9: only a formula can be asserted, not a term of sort (_ BitVec 8)"),
         ("(declare-const r RegLan)", "1:18: the sort RegLan isn't supported yet"),
-        ("(maximize x)", "1:2: the command maximize isn't supported"),
+        ("(check-allsat x)", "1:2: the command check-allsat isn't supported"),
         ("(declare-const x Bool)", "1:16: x has a meaning already"),
         ("(define-fun g () Bool x)", "1:23: the definition has the sort (_ BitVec 8), not Bool"),
         ("(assert (f s))", "1:9: f takes (S (_ BitVec 8)), not (S)"),
@@ -344,7 +344,7 @@ fn a_refused_assertion_is_remembered() {
     session.read(DECLARATIONS);
     session.read("(get-value (z)) (set-option 5) (push)");
     assert_eq!(session.script.refused(), None);
-    session.read("(assert z) (minimize x)");
+    session.read("(assert z) (check-allsat x)");
     assert!(session.script.refused().unwrap().message.contains("function z"));
     session.read("(pop)");
     assert_eq!(session.script.refused(), None);
