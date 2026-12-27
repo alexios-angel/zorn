@@ -5,6 +5,9 @@
 
 use std::io::{self, BufRead};
 
+use crate::command::Error;
+use crate::lexer::Lexer;
+
 /// Reads one command after the other.
 pub struct Reader<R> {
     input: R,
@@ -29,6 +32,14 @@ pub struct Chunk {
 }
 
 impl Chunk {
+    /// What is wrong with the command as a whole.
+    pub fn error(&self, message: String) -> Error {
+        let mut lexer = Lexer::new(&self.text);
+        let at = lexer.open().map_or(0, |()| lexer.at);
+        let (line, column) = self.position(at);
+        Error { line, column, message }
+    }
+
     /// The line and the column of a byte of the text.
     pub(crate) fn position(&self, at: usize) -> (usize, usize) {
         advance((self.line, self.column), &self.text[..at])
@@ -90,7 +101,7 @@ impl<R: BufRead> Reader<R> {
             // Only here, so that a long line with many commands is moved once.
             self.buffer.drain(..self.start);
             at -= std::mem::take(&mut self.start);
-            if self.input.read_line(&mut self.buffer)? == 0 {
+            if self.read_line()? == 0 {
                 let is_blank = self.buffer.lines().all(|line| {
                     let line = line.trim_start();
                     line.is_empty() || line.starts_with(';')
@@ -99,6 +110,20 @@ impl<R: BufRead> Reader<R> {
                 return Ok((!is_blank).then_some(rest));
             }
         }
+    }
+
+    /// Read one more line. Returns the number of its bytes.
+    fn read_line(&mut self) -> io::Result<usize> {
+        let mut line = Vec::new();
+        let len = self.input.read_until(b'\n', &mut line)?;
+        for part in line.utf8_chunks() {
+            self.buffer.push_str(part.valid());
+            // Old files have comments and names in other encodings. Each byte becomes a
+            // character that is free for private use, so different names stay different.
+            let private = |&byte: &u8| char::from_u32(0xF700 + u32::from(byte));
+            self.buffer.extend(part.invalid().iter().filter_map(private));
+        }
+        Ok(len)
     }
 
     fn cut(&mut self, end: usize) -> Chunk {
@@ -128,6 +153,21 @@ mod tests {
             ("\n  (d)".to_string(), 2, 20),
         ];
         assert_eq!(chunks, expected);
+    }
+
+    #[test]
+    fn an_error_points_at_the_parenthesis() {
+        let mut reader = Reader::new("(a)\n; comment\n  (b)".as_bytes());
+        reader.next_chunk().unwrap();
+        let error = reader.next_chunk().unwrap().unwrap().error("wrong".into());
+        assert_eq!(error.to_string(), "3:3: wrong");
+    }
+
+    #[test]
+    fn bytes_that_are_not_utf_8_stay_different() {
+        let mut reader = Reader::new(&b"(a |\xe9| |\xe8| \xc3\xa9)"[..]);
+        let text = reader.next_chunk().unwrap().unwrap().text;
+        assert_eq!(text, "(a |\u{f7e9}| |\u{f7e8}| \u{e9})");
     }
 
     #[test]
