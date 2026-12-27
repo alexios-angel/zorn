@@ -50,6 +50,39 @@ impl ArrayValue {
         }
         array
     }
+
+    /// The array with this element at every place.
+    pub fn constant(default: Value) -> ArrayValue {
+        ArrayValue { entries: Default::default(), default }
+    }
+
+    /// The same array in the one form that all equal arrays of this sort share: the default
+    /// is the most common element. Only arrays with few places can have more than one form.
+    pub fn canonical(self, terms: &Terms, sort: Sort) -> ArrayValue {
+        let SortKind::Array { index, .. } = *terms.sort_kind(sort) else { return self };
+        let Some(places) = small_sort(terms, index, 2 * self.entries.len()) else { return self };
+        let mut counts: BTreeMap<&Value, usize> = BTreeMap::new();
+        for place in &places {
+            *counts.entry(self.select(place)).or_default() += 1;
+        }
+        let most = counts.values().copied().max().expect("a sort has a value");
+        let common = counts.into_iter().find(|&(_, count)| count == most);
+        let default = common.expect("there is a largest count").0.clone();
+        let elements = places.into_iter().map(|place| (place.clone(), self.select(&place).clone()));
+        let entries = elements.filter(|(_, element)| *element != default).collect();
+        ArrayValue { entries, default }
+    }
+}
+
+/// All values of a sort, if there are at most this many.
+fn small_sort(terms: &Terms, sort: Sort, most: usize) -> Option<Vec<Value>> {
+    match *terms.sort_kind(sort) {
+        SortKind::Bool if most >= 2 => Some(vec![Value::Bool(false), Value::Bool(true)]),
+        SortKind::BitVec(width) if width < 32 && most >= 1 << width => {
+            Some((0..1u64 << width).map(|bits| Value::Bits(Bits::new(width, bits))).collect())
+        }
+        _ => None,
+    }
 }
 
 impl Value {

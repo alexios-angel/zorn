@@ -145,12 +145,9 @@ impl<'a> Evaluator<'a> {
             Select => value(0).as_array().select(value(1)).clone(),
             Store => {
                 let array = value(0).as_array().store(value(1).clone(), value(2).clone());
-                Value::Array(Arc::new(array))
+                Value::Array(Arc::new(array.canonical(terms, terms.sort(term))))
             }
-            ConstArray => {
-                let default = value(0).clone();
-                Value::Array(Arc::new(ArrayValue { entries: Default::default(), default }))
-            }
+            ConstArray => Value::Array(Arc::new(ArrayValue::constant(value(0).clone()))),
             BitOf => Value::Bool(bits(0).bit(terms.param(term, 0))),
             FromBits => Value::Bits(Bits::from_bits(&bools().collect::<Vec<bool>>())),
         }
@@ -209,27 +206,33 @@ mod tests {
     }
 
     #[test]
-    fn functions_and_arrays_have_the_values_of_the_model() {
+    fn functions_have_the_values_of_the_model() {
         let mut terms = Terms::new();
         let bit = terms.bit_vec_sort(1);
-        let array = terms.array_sort(bit, Sort::BOOL);
         let f = terms.declare("f", &[bit], bit);
-        let (zero, one) = (number(&mut terms, 1, 0), number(&mut terms, 1, 1));
+        let zero = number(&mut terms, 1, 0);
         let f_of_zero = terms.apply(f, &[zero]).unwrap();
         let mut model = Model::default();
         model.set(&terms, f, vec![Value::Bits(Bits::zero(1))], Value::Bits(Bits::one(1)));
         assert_eq!(Evaluator::new(&terms, &model).value(f_of_zero), Value::Bits(Bits::one(1)));
+    }
 
-        // Two arrays with other defaults, but the same elements in both places.
-        let (yes, no) = (terms.bool(true), terms.bool(false));
-        let all_true = terms.make_indexed(Op::ConstArray, &[array.0], &[yes]);
-        let all_false = terms.make_indexed(Op::ConstArray, &[array.0], &[no]);
-        let once = terms.make(Op::Store, &[all_true, zero, no]);
-        let twice = terms.make(Op::Store, &[once, one, no]);
-        let equal = terms.make(Op::Eq, &[twice, all_false]);
-        assert!(holds(&terms, equal));
-        let almost = terms.make(Op::Eq, &[once, all_false]);
-        assert!(!holds(&terms, almost));
+    /// These have other defaults, but the same elements in both places.
+    #[test]
+    fn equal_arrays_are_one_value() {
+        let mut terms = Terms::new();
+        let places = [0, 1].map(|place| number(&mut terms, 1, place));
+        let sort = terms.array_sort(terms.sort(places[0]), Sort::BOOL);
+        let elements = [false, true].map(|element| terms.bool(element));
+        let [none, all] =
+            elements.map(|element| terms.make_indexed(Op::ConstArray, &[sort.0], &[element]));
+        let once = terms.make(Op::Store, &[all, places[0], elements[0]]);
+        let twice = terms.make(Op::Store, &[once, places[1], elements[0]]);
+        let equations = [twice, once].map(|array| terms.make(Op::Eq, &[array, none]));
+        assert_eq!(equations.map(|equation| holds(&terms, equation)), [true, false]);
+        // A function can't tell them apart.
+        let value = |term| Evaluator::new(&terms, &Model::default()).value(term);
+        assert_eq!(value(twice), value(none));
     }
 
     #[test]
