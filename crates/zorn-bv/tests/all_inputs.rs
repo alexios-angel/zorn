@@ -87,7 +87,7 @@ fn assumptions(
 fn check_width(width: u32) {
     let mut terms = Terms::new();
     let (examples, inputs) = examples(&mut terms, width);
-    let (mut circuits, mut solver) = (Circuits::default(), Solver::new());
+    let (mut circuits, mut solver) = (Circuits::with_products(), Solver::new());
     for &example in examples.iter().chain(&inputs) {
         circuits.build(&terms, example, &mut Budget::unlimited()).unwrap();
         for wire in circuits.wires(&terms, example).unwrap().to_vec() {
@@ -150,7 +150,7 @@ fn an_asserted_formula_is_true() {
 }
 
 fn check_assertion(terms: &Terms, inputs: &[Term; 3], asserted: Term) {
-    let (mut circuits, mut solver) = (Circuits::default(), Solver::new());
+    let (mut circuits, mut solver) = (Circuits::with_products(), Solver::new());
     let mut budget = Budget::unlimited();
     for &input in inputs {
         circuits.build(terms, input, &mut budget).unwrap();

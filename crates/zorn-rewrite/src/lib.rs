@@ -15,11 +15,13 @@
 #[cfg(test)]
 mod check;
 mod expand;
+mod facts;
 mod matching;
 mod pattern;
 mod rewriter;
 mod rules;
 mod sum;
 
+pub use facts::Facts;
 pub use rewriter::{Reason, Rewriter, letters};
 pub use rules::{RULES, RuleText};

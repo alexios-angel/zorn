@@ -12,4 +12,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
 zorn-term.workspace = true

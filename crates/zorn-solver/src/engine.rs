@@ -9,8 +9,9 @@ use zorn_array::{Clash, Lemma, Parts, check_arrays, congruence, difference, wron
 use zorn_bv::Circuits;
 use zorn_euf::{Congruence, shared_equations};
 use zorn_proof::{Context, Proof, Textbook};
+use zorn_rewrite::Facts;
 use zorn_sat::{Lit, Outcome, Theory};
-use zorn_term::{Evaluator, Function, Model, Op, Sort, SortKind, Term, Terms, Value};
+use zorn_term::{Bits, Evaluator, Function, Model, Op, Sort, SortKind, Term, Terms, Value};
 
 use crate::answer::Reason;
 use crate::encoder::Encoder;
@@ -35,6 +36,10 @@ pub(crate) struct Engine<E> {
     applications: Vec<Term>,
     /// All that lemmas for arrays speak about.
     parts: Parts,
+    /// The products and quotients that are unknowns at first, and how often a model had to
+    /// be told the right result. There is no number any more once a circuit defines them.
+    products: Vec<(Term, Option<u32>)>,
+    facts: Facts,
     /// For each equation between arrays, the formula that says that they have the same
     /// element at the place where they differ, if they do.
     witnesses: FxHashMap<Term, Term>,
@@ -120,6 +125,12 @@ impl<E: Encoder> Engine<E> {
             _ if belongs_to_classes(cx.terms, leaf) => self.add_to_classes(cx, leaf),
             Op::Apply => self.meet_application(cx, leaf),
             Op::Eq => self.meet_equation(cx, leaf),
+            Op::BvMul | Op::BvUdiv | Op::BvUrem => {
+                self.products.push((leaf, Some(0)));
+                let args = cx.terms.args(leaf).to_vec();
+                args.into_iter()
+                    .try_for_each(|arg| Ok(self.encoder.build(cx, &mut self.sat, arg)?))
+            }
             _ => self.meet_read(cx, leaf),
         }
     }
@@ -352,6 +363,34 @@ impl<E: Encoder> Engine<E> {
     }
 }
 
+/// After one result for each of this many bits, a product gets its circuit. The number is
+/// that of Bitwuzla.
+const MAX_RESULTS: u32 = 8;
+
+/// The right value of a product or quotient. The third number is the one that it has.
+fn result(op: Op, [a, b, _]: &[Bits; 3]) -> Bits {
+    match op {
+        Op::BvMul => a.mul(b),
+        Op::BvUdiv => a.udiv(b),
+        _ => a.urem(b),
+    }
+}
+
+/// `(=> (and (= x 3) (= y 5)) (= (bvmul x y) 15))`, in operators that have circuits.
+fn one_result(terms: &mut Terms, product: Term, known: &[Bits; 3]) -> Term {
+    let args = terms.args(product).to_vec();
+    let result = result(terms.op(product), known);
+    let mut equation = |term, value: &Bits| {
+        let value = terms.bits(value);
+        terms.make(Op::Eq, &[term, value])
+    };
+    let args = [equation(args[0], &known[0]), equation(args[1], &known[1])];
+    let is_right = equation(product, &result);
+    let is_wrong = terms.make(Op::Not, &[is_right]);
+    let all = terms.make(Op::And, &[args[0], args[1], is_wrong]);
+    terms.make(Op::Not, &[all])
+}
+
 impl Engine<Circuits> {
     /// Say that a simplified formula is true, or that it follows from `condition`.
     pub(crate) fn assert(
@@ -403,7 +442,7 @@ impl Engine<Circuits> {
         assumptions: &[Lit],
     ) -> Result<bool, Reason> {
         while let Some(broken) = self.try_model(cx, assumptions)? {
-            if broken.is_empty() {
+            if broken.is_empty() && !self.correct_products(cx)? {
                 return Ok(true);
             }
             // The search has to decide what a lemma says, or it would break it again.
@@ -412,6 +451,60 @@ impl Engine<Circuits> {
             self.add_relevant(cx.terms, &formulas);
         }
         Ok(false)
+    }
+
+    /// Add something about each product that has a wrong value in the model. Returns whether
+    /// there was one.
+    fn correct_products(&mut self, cx: &mut Context<'_>) -> Result<bool, Reason> {
+        let nothing = Model::default();
+        let mut wrong = Vec::new();
+        let (mut values, _) = self.values(cx.terms, &nothing).expect("the arrays are right");
+        for (place, &(product, _)) in self.products.iter().enumerate() {
+            if !self.is_relevant(product) {
+                continue;
+            }
+            let args = cx.terms.args(product);
+            let known = [args[0], args[1], product].map(|term| values.value(term));
+            let known = known.map(|value| value.as_bits().clone());
+            if result(cx.terms.op(product), &known) != known[2] {
+                wrong.push((place, known));
+            }
+        }
+        for (place, known) in &wrong {
+            self.correct_product(cx, *place, known)?;
+            self.meet_leaves(cx)?;
+        }
+        Ok(!wrong.is_empty())
+    }
+
+    /// Add a fact that rules out these values of a product and its arguments. If there is
+    /// none, say what the result is for these arguments, and in the end for all.
+    fn correct_product(
+        &mut self,
+        cx: &mut Context<'_>,
+        place: usize,
+        known: &[Bits; 3],
+    ) -> Result<(), Reason> {
+        let (product, times) = &mut self.products[place];
+        let product = *product;
+        let formula = match self.facts.broken(cx.terms, cx.rewriter, product, known) {
+            Some(fact) => fact,
+            None => {
+                let most = cx.terms.width(product) / MAX_RESULTS;
+                let Some(count) = times.filter(|&count| count < most) else {
+                    *times = None;
+                    self.count_bytes(cx);
+                    let sat = &mut self.sat;
+                    return Ok(self.encoder.close_product(cx.terms, sat, product, cx.budget)?);
+                };
+                *times = Some(count + 1);
+                one_result(cx.terms, product, known)
+            }
+        };
+        self.num_lemmas += 1;
+        // The question depends on the product and its arguments already, and their values
+        // decide those of all gates in this formula.
+        self.assert(cx, formula, None)
     }
 
     /// Those of the facts that contradict each other.

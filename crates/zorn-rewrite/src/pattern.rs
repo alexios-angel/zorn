@@ -208,6 +208,14 @@ impl Letters {
     }
 }
 
+/// Read a formula about the letters in a list, which are numbered in this order.
+pub(crate) fn claim(names: &str, text: &str) -> Pattern {
+    let mut letters = Letters::default();
+    let Piece::List(names) = Piece::from_text(names) else { panic!("expected a list") };
+    names.iter().for_each(|name| _ = letters.letter(name));
+    letters.pattern(&Piece::from_text(text))
+}
+
 impl Pattern {
     fn apply(op: Op) -> Pattern {
         Pattern::Apply { op, params: Vec::new(), args: Vec::new() }

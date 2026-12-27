@@ -8,7 +8,8 @@ use zorn_term::{Bits, Op, SortKind, Term, Terms, Value};
 use crate::circuits::{constant, not};
 use crate::graph::{Gate, Graph, Wire};
 
-/// The circuits of all terms that were asked for.
+/// The circuits of all terms that were asked for. Wide products and quotients are left open:
+/// they are leaves, until [`Circuits::close_product`] says what they are.
 #[derive(Default)]
 pub struct Circuits {
     pub(crate) graph: Graph,
@@ -19,12 +20,53 @@ pub struct Circuits {
     new_leaves: Vec<Term>,
     /// For each gate, its variable in the SAT solver.
     pub(crate) lits: Vec<Option<Lit>>,
+    /// Whether all products and quotients get their circuits at once.
+    has_products: bool,
 }
+
+/// Narrower products have small circuits. Bitwuzla draws the line at the same width. Tests
+/// have it much lower, because they can only try all values of narrow ones.
+const OPEN_FROM: u32 = if cfg!(debug_assertions) { 3 } else { 33 };
 
 /// Roughly what a gate takes, with its clauses.
 const BYTES_PER_GATE: usize = 100;
 
 impl Circuits {
+    /// Circuits that leave nothing open.
+    pub fn with_products() -> Circuits {
+        Circuits { has_products: true, ..Circuits::default() }
+    }
+
+    /// Whether this term is a product or a quotient that is left open.
+    pub fn is_open(&self, terms: &Terms, term: Term) -> bool {
+        let is_value = |&arg: &Term| terms.op(arg) == Op::BvValue;
+        let is_hard = match terms.op(term) {
+            Op::BvMul => !terms.args(term).iter().any(is_value),
+            Op::BvUdiv | Op::BvUrem => true,
+            _ => return false,
+        };
+        is_hard && !self.has_products && terms.width(term) >= OPEN_FROM
+    }
+
+    /// Say what an open product or quotient is. Its arguments have circuits already.
+    pub fn close_product(
+        &mut self,
+        terms: &Terms,
+        solver: &mut Solver,
+        term: Term,
+        budget: &mut Budget,
+    ) -> Result<(), Stop> {
+        let gates = cost(terms, term);
+        budget.spend(gates as u64, || terms.bytes() + self.bytes() + gates * BYTES_PER_GATE)?;
+        let circuit = self.circuit(terms, term, terms.args(term));
+        let leaf = self.wires(terms, term).expect("it was met").to_vec();
+        for (left, right) in leaf.into_iter().zip(circuit) {
+            let equal = self.graph.equal(&[left], &[right]);
+            self.assert(solver, equal, None);
+        }
+        Ok(())
+    }
+
     /// Roughly how many bytes the circuits take.
     pub fn bytes(&self) -> usize {
         self.graph.bytes()
@@ -72,7 +114,7 @@ impl Circuits {
             }
             let before = open.len();
             let is_missing = |part: &Term| self.places[part.index()] == 0;
-            open.extend(parts(terms, term).into_iter().filter(is_missing));
+            open.extend(self.parts(terms, term).into_iter().filter(is_missing));
             if open.len() == before {
                 let gates = cost(terms, term);
                 let bytes = || terms.bytes() + self.bytes() + gates * BYTES_PER_GATE;
@@ -90,13 +132,23 @@ impl Circuits {
 
     /// The bits of a term whose parts have circuits.
     fn apply(&mut self, terms: &Terms, term: Term) -> Vec<Wire> {
-        if is_leaf(terms, term) {
+        if self.is_open(terms, term) || is_leaf(terms, term) {
             self.new_leaves.push(term);
             return (0..num_wires(terms, term)).map(|_| self.graph.input()).collect();
         }
-        let parts: Vec<Vec<Wire>> = parts(terms, term)
-            .into_iter()
-            .map(|part| self.wires(terms, part).expect("parts come first").to_vec())
+        self.circuit(terms, term, &parts(terms, term))
+    }
+
+    /// The terms whose bits go into the circuit of this one, if it isn't left open.
+    fn parts(&self, terms: &Terms, term: Term) -> Vec<Term> {
+        if self.is_open(terms, term) { Vec::new() } else { parts(terms, term) }
+    }
+
+    /// Build the circuit of a term from those of its parts.
+    fn circuit(&mut self, terms: &Terms, term: Term, parts: &[Term]) -> Vec<Wire> {
+        let parts: Vec<Vec<Wire>> = parts
+            .iter()
+            .map(|&part| self.wires(terms, part).expect("parts come first").to_vec())
             .collect();
         let (graph, bits) = (&mut self.graph, |index: usize| &parts[index][..]);
         let bit = |index: usize| parts[index][0];
