@@ -8,6 +8,7 @@ use num_traits::One;
 use rustc_hash::FxHashMap;
 
 use crate::bits::Bits;
+use crate::rational::Rational;
 use crate::sort::{Sort, SortKind};
 use crate::terms::{Function, Terms};
 
@@ -18,6 +19,8 @@ pub enum Value {
     Bool(bool),
     /// A bit-vector.
     Bits(Bits),
+    /// A whole number or a real number.
+    Number(Rational),
     /// An element of an uninterpreted sort. Different numbers are different
     /// elements.
     Element(u32),
@@ -102,6 +105,14 @@ impl Value {
         }
     }
 
+    /// The value of a number.
+    pub fn as_number(&self) -> &Rational {
+        match self {
+            Value::Number(number) => number,
+            other => panic!("expected a number, not {other:?}"),
+        }
+    }
+
     /// The value of an array.
     pub fn as_array(&self) -> &ArrayValue {
         match self {
@@ -172,6 +183,7 @@ pub fn default_value(terms: &Terms, sort: Sort) -> Value {
     match *terms.sort_kind(sort) {
         SortKind::Bool => Value::Bool(false),
         SortKind::BitVec(width) => Value::Bits(Bits::zero(width)),
+        SortKind::Int | SortKind::Real => Value::Number(Rational::ZERO),
         SortKind::Uninterpreted { .. } => Value::Element(0),
         SortKind::Array { element, .. } => {
             let default = default_value(terms, element);
@@ -186,7 +198,7 @@ fn num_values(terms: &Terms, sort: Sort) -> Option<BigUint> {
     match *terms.sort_kind(sort) {
         SortKind::Bool => Some(2u32.into()),
         SortKind::BitVec(width) => Some(BigUint::one() << width),
-        SortKind::Uninterpreted { .. } => None,
+        SortKind::Int | SortKind::Real | SortKind::Uninterpreted { .. } => None,
         SortKind::Array { index, element } => {
             let (index, element) = (num_values(terms, index)?, num_values(terms, element)?);
             // Larger numbers only matter for being larger than any count of entries.

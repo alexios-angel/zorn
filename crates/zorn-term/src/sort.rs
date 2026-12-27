@@ -9,6 +9,10 @@ pub struct Sort(pub(crate) u32);
 impl Sort {
     /// The sort of formulas.
     pub const BOOL: Sort = Sort(0);
+    /// The sort of whole numbers.
+    pub const INT: Sort = Sort(1);
+    /// The sort of real numbers.
+    pub const REAL: Sort = Sort(2);
 
     /// The sort's number, which is the parameter of `Op::ConstArray`.
     pub fn index(self) -> u32 {
@@ -23,6 +27,10 @@ pub enum SortKind {
     Bool,
     /// `(_ BitVec width)`
     BitVec(u32),
+    /// `Int`
+    Int,
+    /// `Real`
+    Real,
     /// `(Array index element)`
     Array {
         /// The sort of the places.
@@ -49,6 +57,8 @@ impl Default for Sorts {
     fn default() -> Sorts {
         let mut sorts = Sorts { kinds: Vec::new(), numbers: FxHashMap::default() };
         assert_eq!(sorts.add(SortKind::Bool), Sort::BOOL);
+        assert_eq!(sorts.add(SortKind::Int), Sort::INT);
+        assert_eq!(sorts.add(SortKind::Real), Sort::REAL);
         sorts
     }
 }

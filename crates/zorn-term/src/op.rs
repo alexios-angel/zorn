@@ -32,6 +32,8 @@ operators! {
     Apply = "#apply",
     /// A bit-vector value. The parameters are its words.
     BvValue = "#bits",
+    /// A whole number or a fraction. The parameters are its words.
+    NumValue = "#number",
 
     True = "true",
     False = "false",
@@ -88,6 +90,24 @@ operators! {
     BvSsubo = "bvssubo",
     BvSdivo = "bvsdivo",
 
+    Add = "+",
+    /// With one argument, this is the negative number.
+    Sub = "-",
+    Mul = "*",
+    Div = "/",
+    IntDiv = "div",
+    Mod = "mod",
+    Abs = "abs",
+    Le = "<=",
+    Lt = "<",
+    Ge = ">=",
+    Gt = ">",
+    ToReal = "to_real",
+    ToInt = "to_int",
+    IsInt = "is_int",
+    /// Whether the parameter divides a whole number.
+    Divisible = "divisible",
+
     Select = "select",
     Store = "store",
     /// An array with the same element everywhere. The parameter is its sort.
@@ -105,7 +125,7 @@ operators! {
 
 impl Op {
     /// How many numbers belong to the operator itself, like the two places of
-    /// `extract`. A bit-vector value has as many as it has words.
+    /// `extract`. A value has as many as it has words.
     pub fn num_params(self) -> usize {
         match self {
             Op::Extract => 2,
@@ -115,6 +135,7 @@ impl Op {
             | Op::RotateLeft
             | Op::RotateRight
             | Op::Repeat
+            | Op::Divisible
             | Op::ConstArray
             | Op::BitOf => 1,
             _ => 0,
@@ -141,6 +162,8 @@ impl Op {
                 | BvNand
                 | BvNor
                 | BvXnor
+                | Add
+                | Mul
                 | BvAdd
                 | BvMul
                 | BvComp

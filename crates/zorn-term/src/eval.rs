@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap;
 use crate::bits::Bits;
 use crate::model::{ArrayValue, Model, Value, values_equal};
 use crate::op::Op;
+use crate::rational::Rational;
 use crate::terms::{Term, Terms};
 
 /// Works out the values of terms in one model. Each term is only worked out once.
@@ -54,43 +55,75 @@ impl<'a> Evaluator<'a> {
     /// The value of a term whose arguments all have values.
     fn apply(&self, term: Term) -> Value {
         use Op::*;
-        let terms = self.terms;
-        let args = terms.args(term);
-        let value = |index: usize| &self.values[&args[index]];
-        let bool = |index: usize| value(index).as_bool();
-        let bits = |index: usize| value(index).as_bits();
-        let bools = || (0..args.len()).map(bool);
-        let equal =
-            |a: usize, b: usize| values_equal(terms, terms.sort(args[a]), value(a), value(b));
-        // The operators of the theory that take two arguments, or more from the left.
-        let fold = |operation: fn(&Bits, &Bits) -> Bits| {
-            let first = bits(0).clone();
-            Value::Bits(
-                (1..args.len()).fold(first, |result, index| operation(&result, bits(index))),
-            )
-        };
-        let compare = |relation: fn(&Bits, &Bits) -> bool| Value::Bool(relation(bits(0), bits(1)));
-        match terms.op(term) {
+        let args: Vec<&Value> = self.terms.args(term).iter().map(|arg| &self.values[arg]).collect();
+        let bools = || args.iter().map(|value| value.as_bool());
+        match self.terms.op(term) {
             Apply => {
-                let args: Vec<Value> = (0..args.len()).map(|index| value(index).clone()).collect();
-                self.model.apply(terms, terms.function(term).expect("an application"), &args)
+                let function = self.terms.function(term).expect("an application");
+                let args: Vec<Value> = args.into_iter().cloned().collect();
+                self.model.apply(self.terms, function, &args)
             }
-            BvValue => Value::Bits(terms.bits_of(term).expect("a value")),
+            BvValue => Value::Bits(self.terms.bits_of(term).expect("a value")),
+            NumValue => Value::Number(self.terms.number_of(term).expect("a value")),
             True => Value::Bool(true),
             False => Value::Bool(false),
-            Not => Value::Bool(!bool(0)),
+            Not => Value::Bool(!args[0].as_bool()),
             And => Value::Bool(bools().all(|value| value)),
             Or => Value::Bool(bools().any(|value| value)),
             Xor => Value::Bool(bools().fold(false, |a, b| a != b)),
             // The last argument is the conclusion.
             Implies => Value::Bool(
-                bools().take(args.len() - 1).any(|value| !value) || bool(args.len() - 1),
+                bools().rev().skip(1).any(|value| !value) || args[args.len() - 1].as_bool(),
             ),
-            Eq => Value::Bool((1..args.len()).all(|index| equal(index - 1, index))),
-            Distinct => Value::Bool((0..args.len()).all(|b| !(0..b).any(|a| equal(a, b)))),
-            Ite => value(if bool(0) { 1 } else { 2 }).clone(),
-            BvNot => Value::Bits(bits(0).not()),
-            BvNeg => Value::Bits(bits(0).neg()),
+            Eq | Distinct => Value::Bool(self.compare(term, &args)),
+            Ite => args[if args[0].as_bool() { 1 } else { 2 }].clone(),
+            Add | Sub | Mul | Div | IntDiv | Mod | Abs | Le | Lt | Ge | Gt | ToReal | ToInt
+            | IsInt | Divisible => {
+                let numbers: Vec<&Rational> = args.iter().map(|arg| arg.as_number()).collect();
+                self.apply_to_numbers(term, &numbers)
+            }
+            Select => args[0].as_array().select(args[1]).clone(),
+            Store => {
+                let array = args[0].as_array().store(args[1].clone(), args[2].clone());
+                Value::Array(Arc::new(array.canonical(self.terms, self.terms.sort(term))))
+            }
+            ConstArray => Value::Array(Arc::new(ArrayValue::constant(args[0].clone()))),
+            ArrayDiff => unreachable!("the search decides this place, and sets it"),
+            FromBits => Value::Bits(Bits::from_bits(&bools().collect::<Vec<bool>>())),
+            _ => {
+                let bits: Vec<&Bits> = args.iter().map(|arg| arg.as_bits()).collect();
+                match bits[..] {
+                    [a, b] if self.terms.is_bool(term) => {
+                        Value::Bool(compare_bits(self.terms.op(term), a, b))
+                    }
+                    _ => self.apply_to_bits(term, &bits),
+                }
+            }
+        }
+    }
+
+    /// Whether all arguments of `=` are equal, or no two of `distinct` are.
+    fn compare(&self, term: Term, args: &[&Value]) -> bool {
+        let sort = self.terms.sort(self.terms.args(term)[0]);
+        let equal = |a: usize, b: usize| values_equal(self.terms, sort, args[a], args[b]);
+        match self.terms.op(term) {
+            Op::Eq => (1..args.len()).all(|place| equal(place - 1, place)),
+            _ => (0..args.len()).all(|b| !(0..b).any(|a| equal(a, b))),
+        }
+    }
+
+    fn apply_to_bits(&self, term: Term, args: &[&Bits]) -> Value {
+        use Op::*;
+        let (first, param) = (args[0], |place| self.terms.param(term, place));
+        // The operators of the theory that take two arguments, or more from the left.
+        let fold = |operation: fn(&Bits, &Bits) -> Bits| {
+            args[1..].iter().fold(first.clone(), |result, arg| operation(&result, arg))
+        };
+        Value::Bits(match self.terms.op(term) {
+            BvNego => return Value::Bool(*first == Bits::min_signed(first.width())),
+            BitOf => return Value::Bool(first.bit(param(0))),
+            BvNot => first.not(),
+            BvNeg => first.neg(),
             BvAnd => fold(Bits::and),
             BvOr => fold(Bits::or),
             BvXor => fold(Bits::xor),
@@ -109,46 +142,85 @@ impl<'a> Evaluator<'a> {
             BvLshr => fold(Bits::lshr),
             BvAshr => fold(Bits::ashr),
             Concat => fold(Bits::concat),
-            Extract => Value::Bits(bits(0).extract(terms.param(term, 0), terms.param(term, 1))),
-            ZeroExtend => Value::Bits(bits(0).zero_extend(terms.param(term, 0))),
-            SignExtend => Value::Bits(bits(0).sign_extend(terms.param(term, 0))),
-            RotateLeft => Value::Bits(bits(0).rotate_left(terms.param(term, 0))),
-            RotateRight => {
-                let width = bits(0).width();
-                Value::Bits(bits(0).rotate_left(width - terms.param(term, 0) % width))
+            BvComp => Bits::new(1, (first == args[1]).into()),
+            Extract => first.extract(param(0), param(1)),
+            ZeroExtend => first.zero_extend(param(0)),
+            SignExtend => first.sign_extend(param(0)),
+            RotateLeft => first.rotate_left(param(0)),
+            RotateRight => first.rotate_left(first.width() - param(0) % first.width()),
+            Repeat => (1..param(0)).fold(first.clone(), |result, _| result.concat(first)),
+            op => unreachable!("{} doesn't give a bit-vector", op.name()),
+        })
+    }
+
+    fn apply_to_numbers(&self, term: Term, args: &[&Rational]) -> Value {
+        use Op::*;
+        let op = self.terms.op(term);
+        let first = args[0];
+        let ordered = |fits: fn(&Rational, &Rational) -> bool| {
+            Value::Bool(args.windows(2).all(|pair| fits(pair[0], pair[1])))
+        };
+        let from_the_left = |step: &dyn Fn(Rational, &Rational) -> Rational| {
+            Value::Number(args[1..].iter().fold(first.clone(), |result, &arg| step(result, arg)))
+        };
+        match op {
+            Add => from_the_left(&|a, b| &a + b),
+            Sub if args.len() == 1 => Value::Number(-first),
+            Sub => from_the_left(&|a, b| &a - b),
+            Mul => from_the_left(&|a, b| &a * b),
+            Div | IntDiv | Mod => from_the_left(&|a, b| self.divide(op, a, b)),
+            Abs => Value::Number(first.abs()),
+            Le => ordered(|a, b| a <= b),
+            Lt => ordered(|a, b| a < b),
+            Ge => ordered(|a, b| a >= b),
+            Gt => ordered(|a, b| a > b),
+            ToReal => Value::Number(first.clone()),
+            ToInt => Value::Number(first.floor()),
+            IsInt => Value::Bool(first.is_integer()),
+            _ => {
+                // Only zero is a multiple of zero.
+                let by = Rational::from(i64::from(self.terms.param(term, 0)));
+                Value::Bool(first.is_zero() || (!by.is_zero() && (first / &by).is_integer()))
             }
-            Repeat => {
-                let copies = 1..terms.param(term, 0);
-                Value::Bits(copies.fold(bits(0).clone(), |result, _| result.concat(bits(0))))
-            }
-            BvComp => Value::Bits(Bits::new(1, (bits(0) == bits(1)).into())),
-            BvUlt => compare(Bits::ult),
-            BvUle => compare(|a, b| !b.ult(a)),
-            BvUgt => compare(|a, b| b.ult(a)),
-            BvUge => compare(|a, b| !a.ult(b)),
-            BvSlt => compare(Bits::slt),
-            BvSle => compare(|a, b| !b.slt(a)),
-            BvSgt => compare(|a, b| b.slt(a)),
-            BvSge => compare(|a, b| !a.slt(b)),
-            BvNego => Value::Bool(*bits(0) == Bits::min_signed(bits(0).width())),
-            BvUaddo => compare(|a, b| !fits_unsigned(a, unsigned(a) + unsigned(b))),
-            BvUsubo => compare(|a, b| !fits_unsigned(a, unsigned(a) - unsigned(b))),
-            BvUmulo => compare(|a, b| !fits_unsigned(a, unsigned(a) * unsigned(b))),
-            BvSaddo => compare(|a, b| !fits_signed(a, a.to_signed() + b.to_signed())),
-            BvSsubo => compare(|a, b| !fits_signed(a, a.to_signed() - b.to_signed())),
-            BvSmulo => compare(|a, b| !fits_signed(a, a.to_signed() * b.to_signed())),
-            // Only the lowest number divided by -1 is too large.
-            BvSdivo => compare(|a, b| *a == Bits::min_signed(a.width()) && b.is_ones()),
-            Select => value(0).as_array().select(value(1)).clone(),
-            Store => {
-                let array = value(0).as_array().store(value(1).clone(), value(2).clone());
-                Value::Array(Arc::new(array.canonical(terms, terms.sort(term))))
-            }
-            ConstArray => Value::Array(Arc::new(ArrayValue::constant(value(0).clone()))),
-            ArrayDiff => unreachable!("the search decides this place, and sets it"),
-            BitOf => Value::Bool(bits(0).bit(terms.param(term, 0))),
-            FromBits => Value::Bits(Bits::from_bits(&bools().collect::<Vec<bool>>())),
         }
+    }
+
+    fn divide(&self, op: Op, number: Rational, by: &Rational) -> Rational {
+        match op {
+            _ if by.is_zero() => match self.terms.known_by_zero(op) {
+                Some(function) => {
+                    let args = [Value::Number(number)];
+                    self.model.apply(self.terms, function, &args).as_number().clone()
+                }
+                None => Rational::ZERO,
+            },
+            Op::Div => &number / by,
+            Op::IntDiv => number.euclidean_div(by),
+            _ => &number - &(by * &number.euclidean_div(by)),
+        }
+    }
+}
+
+fn compare_bits(op: Op, a: &Bits, b: &Bits) -> bool {
+    use Op::*;
+    match op {
+        BvUlt => a.ult(b),
+        BvUle => !b.ult(a),
+        BvUgt => b.ult(a),
+        BvUge => !a.ult(b),
+        BvSlt => a.slt(b),
+        BvSle => !b.slt(a),
+        BvSgt => b.slt(a),
+        BvSge => !a.slt(b),
+        BvUaddo => !fits_unsigned(a, unsigned(a) + unsigned(b)),
+        BvUsubo => !fits_unsigned(a, unsigned(a) - unsigned(b)),
+        BvUmulo => !fits_unsigned(a, unsigned(a) * unsigned(b)),
+        BvSaddo => !fits_signed(a, a.to_signed() + b.to_signed()),
+        BvSsubo => !fits_signed(a, a.to_signed() - b.to_signed()),
+        BvSmulo => !fits_signed(a, a.to_signed() * b.to_signed()),
+        // Only the lowest number divided by -1 is too large.
+        BvSdivo => *a == Bits::min_signed(a.width()) && b.is_ones(),
+        _ => unreachable!("{} doesn't compare two bit-vectors", op.name()),
     }
 }
 
@@ -213,6 +285,72 @@ mod tests {
         let mut model = Model::default();
         model.set(&terms, f, vec![Value::Bits(Bits::zero(1))], Value::Bits(Bits::one(1)));
         assert_eq!(Evaluator::new(&terms, &model).value(f_of_zero), Value::Bits(Bits::one(1)));
+    }
+
+    fn with_numbers(terms: &mut Terms, op: Op, params: &[u32], args: &[i64]) -> Term {
+        let args: Vec<Term> =
+            args.iter().map(|&number| terms.number(Sort::INT, &number.into())).collect();
+        terms.make_indexed(op, params, &args)
+    }
+
+    #[test]
+    fn numbers_follow_smt_lib() {
+        let mut terms = Terms::new();
+        for (op, args, expected) in [
+            (Op::IntDiv, &[7, 2][..], 3),
+            (Op::IntDiv, &[-7, 2], -4),
+            (Op::IntDiv, &[7, -2], -3),
+            (Op::IntDiv, &[-7, -2], 4),
+            (Op::Mod, &[-7, 2], 1),
+            (Op::Mod, &[-7, -2], 1),
+            (Op::Sub, &[7], -7),
+            (Op::Sub, &[7, 2, 1], 4),
+            (Op::Mul, &[7, 2, -2], -28),
+            (Op::Abs, &[-7], 7),
+        ] {
+            let term = with_numbers(&mut terms, op, &[], args);
+            let value = Evaluator::new(&terms, &Model::default()).value(term);
+            assert_eq!(value, Value::Number(expected.into()), "{op:?} {args:?}");
+        }
+    }
+
+    #[test]
+    fn numbers_are_compared_as_in_smt_lib() {
+        let mut terms = Terms::new();
+        for (op, params, args, expected) in [
+            (Op::Lt, &[][..], &[1, 2, 7][..], true),
+            (Op::Lt, &[], &[1, 7, 2], false),
+            (Op::Le, &[], &[2, 2], true),
+            (Op::Gt, &[], &[2, 2], false),
+            (Op::Divisible, &[7], &[-7], true),
+            (Op::Divisible, &[2], &[7], false),
+            (Op::Divisible, &[0], &[7], false),
+        ] {
+            let formula = with_numbers(&mut terms, op, params, args);
+            assert_eq!(holds(&terms, formula), expected, "{op:?} {args:?}");
+        }
+        let half = terms.number(Sort::REAL, &Rational::new((-1).into(), 2.into()));
+        let is_whole = terms.make(Op::IsInt, &[half]);
+        assert!(!holds(&terms, is_whole));
+        let floor = terms.make(Op::ToInt, &[half]);
+        let value = Evaluator::new(&terms, &Model::default()).value(floor);
+        assert_eq!(value, Value::Number((-1).into()));
+    }
+
+    /// The result is a function of the first argument, and a model says which one.
+    #[test]
+    fn a_model_says_what_a_division_by_zero_gives() {
+        let mut terms = Terms::new();
+        let [zero, five] = [0, 5].map(|number| terms.number(Sort::INT, &number.into()));
+        let quotient = terms.make(Op::IntDiv, &[five, zero]);
+        let rest = terms.make(Op::Mod, &[five, zero]);
+        let mut model = Model::default();
+        assert_eq!(Evaluator::new(&terms, &model).value(quotient), Value::Number(0.into()));
+        let function = terms.by_zero(Op::IntDiv);
+        model.set(&terms, function, vec![Value::Number(5.into())], Value::Number(9.into()));
+        let mut values = Evaluator::new(&terms, &model);
+        assert_eq!(values.value(quotient), Value::Number(9.into()));
+        assert_eq!(values.value(rest), Value::Number(0.into()));
     }
 
     /// These have other defaults, but the same elements in both places.

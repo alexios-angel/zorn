@@ -81,7 +81,9 @@ fn values(terms: &Terms, sort: Sort) -> Vec<Value> {
             }
             arrays
         }
-        SortKind::Uninterpreted { .. } => unreachable!("the rules don't need one"),
+        SortKind::Int | SortKind::Real | SortKind::Uninterpreted { .. } => {
+            unreachable!("the rules don't need one")
+        }
     }
 }
 

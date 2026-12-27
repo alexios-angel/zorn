@@ -30,9 +30,10 @@ impl Copies {
                 _ => from.params(term).collect(),
             };
             let args: Vec<Term> = from.args(term).iter().map(|arg| self.terms[arg]).collect();
-            let copy = match from.bits_of(term) {
-                Some(bits) => to.bits(&bits),
-                None => to.make_indexed(from.op(term), &params, &args),
+            let copy = match (from.bits_of(term), from.number_of(term)) {
+                (Some(bits), _) => to.bits(&bits),
+                (_, Some(number)) => to.number(from.sort(term), &number),
+                _ => to.make_indexed(from.op(term), &params, &args),
             };
             self.terms.insert(term, copy);
         }
@@ -58,7 +59,7 @@ impl Copies {
 
 fn copy_sort(from: &Terms, to: &mut Terms, sort: Sort) -> Sort {
     match from.sort_kind(sort) {
-        SortKind::Bool => Sort::BOOL,
+        SortKind::Bool | SortKind::Int | SortKind::Real => sort,
         SortKind::BitVec(width) => to.bit_vec_sort(*width),
         SortKind::Array { index, element } => {
             let (index, element) = (copy_sort(from, to, *index), copy_sort(from, to, *element));
@@ -74,7 +75,7 @@ fn copy_sort(from: &Terms, to: &mut Terms, sort: Sort) -> Sort {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Bits;
+    use crate::{Bits, Rational};
 
     /// The low bits of the name of an element of a memory.
     fn example(terms: &mut Terms) -> Term {
@@ -105,5 +106,14 @@ mod tests {
             copies.functions().map(|(_, copy)| &*to.signature(copy).name).collect();
         names.sort_unstable();
         assert_eq!(names, ["empty", "name"]);
+    }
+
+    #[test]
+    fn a_number_keeps_its_value_and_its_sort() {
+        let (mut from, mut to) = (Terms::new(), Terms::new());
+        let third = from.number(Sort::REAL, &Rational::new(1.into(), 3.into()));
+        let copy = Copies::default().term(&from, &mut to, third);
+        assert_eq!(to.number_of(copy), from.number_of(third));
+        assert_eq!(to.sort(copy), Sort::REAL);
     }
 }

@@ -194,6 +194,9 @@ impl<E: Encoder> Engine<E> {
                 Ok(self.encoder.build(cx, &mut self.sat, term)?)
             }
             SortKind::Bool | SortKind::BitVec(_) => Ok(()),
+            SortKind::Int | SortKind::Real => {
+                Err(Reason::Unsupported("a function or an array over numbers".into()))
+            }
         }
     }
 

@@ -62,7 +62,7 @@ impl Pool {
         loop {
             let op = random.pick(Op::ALL);
             // Values and applications are in the pool already.
-            let is_known = matches!(op, Op::Apply | Op::BvValue | Op::ConstArray);
+            let is_known = matches!(op, Op::Apply | Op::BvValue | Op::NumValue | Op::ConstArray);
             if is_known || op.is_for_proofs() {
                 continue;
             }

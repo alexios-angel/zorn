@@ -16,11 +16,11 @@ impl Terms {
         args: &[Term],
     ) -> Result<Sort, String> {
         use Op::*;
-        if op != BvValue && params.len() != op.num_params() {
+        if params.len() != op.num_params() {
             return Err(format!("{} needs {} numbers", op.name(), op.num_params()));
         }
         match op {
-            BvValue => unreachable!("bit-vector values have a constructor of their own"),
+            BvValue | NumValue => unreachable!("values have constructors of their own"),
             True | False => self.takes(op, args, 0, 0).map(|()| Sort::BOOL),
             Not => self.takes_bool(op, args, 1),
             And | Or | Xor | Implies => self.takes_bool(op, args, usize::MAX),
@@ -34,6 +34,17 @@ impl Terms {
                 self.one_sort(op, &args[1..])
             }
             Apply => self.applied_sort(params[0], args),
+            Add | Sub | Mul | Div | IntDiv | Mod | Abs | Le | Lt | Ge | Gt | ToReal | ToInt
+            | IsInt | Divisible => self.number_result(op, args),
+            Select | Store | ConstArray | ArrayDiff => self.array_result(op, params, args),
+            _ => self.bits_result(op, params, args),
+        }
+    }
+
+    /// The sort of an operator on bit-vectors.
+    fn bits_result(&mut self, op: Op, params: &[u32], args: &[Term]) -> Result<Sort, String> {
+        use Op::*;
+        match op {
             BvNot | BvNeg => self.takes_width(op, args, 1, 1).map(|_| self.sort(args[0])),
             BvAnd | BvOr | BvXor | BvAdd | BvMul => {
                 self.takes_width(op, args, 2, usize::MAX).map(|_| self.sort(args[0]))
@@ -60,7 +71,6 @@ impl Terms {
                 let width = indexed_width(op, params, width)?;
                 self.sort_of_width(op, width)
             }
-            Select | Store | ConstArray | ArrayDiff => self.array_result(op, params, args),
             BitOf => match self.takes_width(op, args, 1, 1)? {
                 width if u64::from(params[0]) < width => Ok(Sort::BOOL),
                 width => Err(format!("{width} bits have no place {}", params[0])),
@@ -69,7 +79,35 @@ impl Terms {
                 self.takes_bool(op, args, usize::MAX)?;
                 self.sort_of_width(op, args.len() as u64)
             }
+            _ => unreachable!("{} has nothing to do with bit-vectors", op.name()),
         }
+    }
+
+    /// The sort of an operator on numbers.
+    fn number_result(&self, op: Op, args: &[Term]) -> Result<Sort, String> {
+        use Op::*;
+        let (min, max) = match op {
+            Add | Sub | Mul => (1, usize::MAX),
+            Div | IntDiv | Le | Lt | Ge | Gt => (2, usize::MAX),
+            Mod => (2, 2),
+            _ => (1, 1),
+        };
+        self.takes(op, args, min, max)?;
+        let sort = match op {
+            Div | ToInt | IsInt => Sort::REAL,
+            IntDiv | Mod | ToReal | Divisible => Sort::INT,
+            _ => self.sort(args[0]),
+        };
+        if !matches!(self.sort_kind(sort), SortKind::Int | SortKind::Real) {
+            return Err(format!("{} needs numbers, not {}", op.name(), self.show_sort(sort)));
+        }
+        args.iter().try_for_each(|&arg| self.has_sort(op, arg, sort))?;
+        Ok(match op {
+            Le | Lt | Ge | Gt | IsInt | Divisible => Sort::BOOL,
+            ToReal => Sort::REAL,
+            ToInt => Sort::INT,
+            _ => sort,
+        })
     }
 
     /// The sort of an operator on arrays.
@@ -246,6 +284,31 @@ mod tests {
             terms.apply(f, &[y]).unwrap_err(),
             "f takes ((_ BitVec 8)), not ((_ BitVec 16))"
         );
+    }
+
+    #[test]
+    fn whole_numbers_and_reals_stay_apart() {
+        let mut terms = Terms::new();
+        let (n, x) = (terms.constant("n", Sort::INT), terms.constant("x", Sort::REAL));
+        let p = terms.constant("p", Sort::BOOL);
+        for (op, args, sort) in [
+            (Op::Add, vec![n, n, n], Sort::INT),
+            (Op::Sub, vec![x], Sort::REAL),
+            (Op::Div, vec![x, x], Sort::REAL),
+            (Op::IntDiv, vec![n, n], Sort::INT),
+            (Op::Lt, vec![x, x, x], Sort::BOOL),
+            (Op::ToReal, vec![n], Sort::REAL),
+            (Op::ToInt, vec![x], Sort::INT),
+            (Op::IsInt, vec![x], Sort::BOOL),
+        ] {
+            assert_eq!(terms.add(op, &[], &args).map(|term| terms.sort(term)), Ok(sort), "{op:?}");
+        }
+        let mut error = |op, args: &[Term]| terms.add(op, &[], args).unwrap_err();
+        assert_eq!(error(Op::Add, &[n, x]), "+ needs an argument of sort Int here, not Real");
+        assert_eq!(error(Op::Div, &[n, n]), "/ needs an argument of sort Real here, not Int");
+        assert_eq!(error(Op::Mod, &[x, x]), "mod needs an argument of sort Int here, not Real");
+        assert_eq!(error(Op::Le, &[p, p]), "<= needs numbers, not Bool");
+        assert_eq!(error(Op::Divisible, &[n]), "divisible needs 1 numbers");
     }
 
     #[test]

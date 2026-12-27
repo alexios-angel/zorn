@@ -4,10 +4,12 @@ use std::fmt;
 
 use hashbrown::HashTable;
 use hashbrown::hash_table::Entry;
+use num_bigint::{BigInt, BigUint, Sign};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use crate::bits::Bits;
 use crate::op::Op;
+use crate::rational::Rational;
 use crate::sort::{Sort, SortKind, Sorts};
 
 /// A term, as a number that only means something to one [`Terms`]. Equal terms
@@ -107,7 +109,7 @@ impl Terms {
 
     fn num_params(&self, term: Term) -> usize {
         match self.op(term) {
-            Op::BvValue => self.nodes[term.index()].len as usize,
+            Op::BvValue | Op::NumValue => self.nodes[term.index()].len as usize,
             op => op.num_params(),
         }
     }
@@ -193,6 +195,58 @@ impl Terms {
         is_value.then(|| Bits::from_words(self.width(term), self.params(term)))
     }
 
+    /// A whole number or a real number, depending on the sort.
+    pub fn number(&mut self, sort: Sort, number: &Rational) -> Term {
+        let fits = sort == Sort::REAL || (sort == Sort::INT && number.is_integer());
+        assert!(fits, "{number} isn't a value of {}", self.show_sort(sort));
+        let numer = number.numer();
+        // The sign and the length of the numerator come first.
+        let mut words = vec![0];
+        words.extend(numer.iter_u32_digits());
+        words[0] = (words.len() as u32 - 1) << 1 | u32::from(number.is_negative());
+        words.extend(number.denom().iter_u32_digits());
+        self.store(Op::NumValue, sort, &words, &[])
+    }
+
+    /// The value, if the term is a number.
+    pub fn number_of(&self, term: Term) -> Option<Rational> {
+        if self.op(term) != Op::NumValue {
+            return None;
+        }
+        let words: Vec<u32> = self.params(term).collect();
+        let (numer, denom) = words[1..].split_at(words[0] as usize >> 1);
+        let sign = match (numer.is_empty(), words[0] & 1) {
+            (true, _) => Sign::NoSign,
+            (_, 0) => Sign::Plus,
+            _ => Sign::Minus,
+        };
+        let numer = BigInt::from_biguint(sign, BigUint::from_slice(numer));
+        Some(Rational::new(numer, BigUint::from_slice(denom).into()))
+    }
+
+    /// What `/`, `div` or `mod` gives for the divisor zero. SMT-LIB leaves that open: it is
+    /// some function of the first argument.
+    pub fn by_zero(&mut self, op: Op) -> Function {
+        let Signature { name, params, result } = by_zero_signature(op);
+        self.declare(&name, &params, result)
+    }
+
+    /// The name of the function [`Terms::by_zero`]. Names that start with `@` belong to
+    /// solvers.
+    pub fn by_zero_name(op: Op) -> Option<&'static str> {
+        match op {
+            Op::Div => Some("@div0"),
+            Op::IntDiv => Some("@idiv0"),
+            Op::Mod => Some("@mod0"),
+            _ => None,
+        }
+    }
+
+    /// Like [`Terms::by_zero`], if anybody has asked for this function already.
+    pub fn known_by_zero(&self, op: Op) -> Option<Function> {
+        self.declared.get(&by_zero_signature(op)).copied()
+    }
+
     /// Declare a function. The same name and sorts give the same function.
     pub fn declare(&mut self, name: &str, params: &[Sort], result: Sort) -> Function {
         let signature = Signature { name: name.into(), params: params.into(), result };
@@ -255,6 +309,14 @@ impl Terms {
     /// A sort of which nothing is known.
     pub fn uninterpreted_sort(&mut self, name: &str, args: &[Sort]) -> Sort {
         self.sorts.add(SortKind::Uninterpreted { name: name.into(), args: args.into() })
+    }
+
+    /// The sort of the elements, if this is the number of an array sort.
+    pub fn element_of(&self, sort: u32) -> Option<Sort> {
+        match *self.sort_kind(Sort(sort)) {
+            SortKind::Array { element, .. } => Some(element),
+            _ => None,
+        }
     }
 
     /// What a sort is made of.
@@ -361,6 +423,12 @@ impl Terms {
     }
 }
 
+fn by_zero_signature(op: Op) -> Signature {
+    let name = Terms::by_zero_name(op).expect("this is a division");
+    let sort = if op == Op::Div { Sort::REAL } else { Sort::INT };
+    Signature { name: name.into(), params: [sort].into(), result: sort }
+}
+
 fn hash_list(op: Op, sort: Sort, list: &[Term]) -> u64 {
     hash(op, sort, list.iter().copied())
 }
@@ -385,6 +453,8 @@ impl fmt::Display for ShowSort<'_> {
         let show = |sort| self.terms.show_sort(sort);
         match self.terms.sort_kind(self.sort) {
             SortKind::Bool => write!(f, "Bool"),
+            SortKind::Int => write!(f, "Int"),
+            SortKind::Real => write!(f, "Real"),
             SortKind::BitVec(width) => write!(f, "(_ BitVec {width})"),
             SortKind::Array { index, element } => {
                 write!(f, "(Array {} {})", show(*index), show(*element))
@@ -434,6 +504,22 @@ mod tests {
         let (five, long_five) = (terms.bits(&Bits::new(8, 5)), terms.bits(&Bits::new(9, 5)));
         assert_ne!(five, long_five);
         assert_eq!(terms.bits_of(long_five), Some(Bits::new(9, 5)));
+    }
+
+    #[test]
+    fn numbers_keep_their_value_and_their_sort() {
+        let mut terms = Terms::new();
+        let large: BigInt = BigInt::from(7) << 100;
+        for (numer, denom) in [(0, 1), (5, 1), (-5, 1), (1, 3), (-7, 2)] {
+            for scale in [BigInt::from(1), large.clone()] {
+                let number = Rational::new(scale * numer, denom.into());
+                let term = terms.number(Sort::REAL, &number);
+                assert_eq!(terms.number_of(term), Some(number.clone()));
+                assert_eq!(terms.number(Sort::REAL, &number), term);
+            }
+        }
+        let [whole, real] = [Sort::INT, Sort::REAL].map(|sort| terms.number(sort, &Rational::ONE));
+        assert_ne!(whole, real);
     }
 
     #[test]
