@@ -87,10 +87,7 @@ impl<'a> Evaluator<'a> {
                 bools().take(args.len() - 1).any(|value| !value) || bool(args.len() - 1),
             ),
             Eq => Value::Bool((1..args.len()).all(|index| equal(index - 1, index))),
-            Distinct => {
-                let pairs = (0..args.len()).flat_map(|b| (0..b).map(move |a| (a, b)));
-                Value::Bool(!pairs.into_iter().any(|(a, b)| equal(a, b)))
-            }
+            Distinct => Value::Bool((0..args.len()).all(|b| !(0..b).any(|a| equal(a, b)))),
             Ite => value(if bool(0) { 1 } else { 2 }).clone(),
             BvNot => Value::Bits(bits(0).not()),
             BvNeg => Value::Bits(bits(0).neg()),
@@ -148,6 +145,7 @@ impl<'a> Evaluator<'a> {
                 Value::Array(Arc::new(array.canonical(terms, terms.sort(term))))
             }
             ConstArray => Value::Array(Arc::new(ArrayValue::constant(value(0).clone()))),
+            ArrayDiff => unreachable!("the search decides this place, and sets it"),
             BitOf => Value::Bool(bits(0).bit(terms.param(term, 0))),
             FromBits => Value::Bits(Bits::from_bits(&bools().collect::<Vec<bool>>())),
         }

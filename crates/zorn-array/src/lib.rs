@@ -6,8 +6,10 @@
 //! So an easy question never pays for facts that it doesn't need (Brummayer and
 //! Biere, "Lemmas on Demand for the Extensional Theory of Arrays", JSAT 6, 2009).
 
+mod arrays;
 mod functions;
 
+pub use arrays::{Clash, Parts, check_arrays, difference};
 pub use functions::{congruence, wrong_applications};
 
 use zorn_term::Term;

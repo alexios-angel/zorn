@@ -200,6 +200,19 @@ fn faults_dont_come_back() {
     assert!(num_scripts > 0, "there are no scripts");
 }
 
+/// These arrays are only equal if `U` has no elements but `a` and `b`, and nothing in a model
+/// can say so.
+#[test]
+fn an_array_that_needs_a_small_sort_is_refused_by_name() {
+    let script = "
+        (declare-sort U 0) (declare-const a U) (declare-const b U) (assert (distinct a b))
+        (define-fun all ((x U)) (Array U U) ((as const (Array U U)) x))
+        (assert (= (store (store (all a) a b) b b) (all b)))
+        (check-sat) (get-info :reason-unknown)";
+    let (reply, _) = run(&["-in"], script);
+    assert!(reply.starts_with("unknown") && reply.contains("a constant array that"), "{reply}");
+}
+
 /// The answers to these scripts come from other solvers. Those about sorts that aren't
 /// supported have to be refused, and none may be wrong.
 #[test]
@@ -220,5 +233,5 @@ fn scripts_from_oxiz_are_never_answered_wrongly() {
             refused += 1;
         }
     }
-    assert_eq!((right, refused), (29, 188), "right answers, and refused questions");
+    assert_eq!((right, refused), (32, 185), "right answers, and refused questions");
 }

@@ -273,6 +273,12 @@ impl Solver {
     pub fn set_relevant(&mut self, vars: impl IntoIterator<Item = Var>) {
         self.start_over();
         self.relevant.fill(false);
+        self.add_relevant(vars);
+    }
+
+    /// Say that the next questions depend on these variables too.
+    pub fn add_relevant(&mut self, vars: impl IntoIterator<Item = Var>) {
+        self.start_over();
         let mut vars: Vec<Var> = vars.into_iter().collect();
         // They keep their order, because it holds what earlier questions learned.
         vars.sort_unstable_by_key(|&var| self.queue.stamp(var));

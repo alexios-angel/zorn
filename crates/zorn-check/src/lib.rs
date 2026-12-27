@@ -4,6 +4,7 @@
 //! and two definitions: the text of the rewrite rules, and the circuits of the operators.
 //! Tests try both of these for all inputs.
 
+mod arrays;
 pub mod lrat;
 mod model;
 mod polynomial;

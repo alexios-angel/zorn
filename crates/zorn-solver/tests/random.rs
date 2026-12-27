@@ -2,11 +2,12 @@
 
 use std::fmt::Write;
 use std::slice;
+use std::sync::Arc;
 
 use zorn_check::replay::check_replies;
 use zorn_smtlib::show_term;
 use zorn_solver::{Answer, Limits, Reason, Solver, Stop};
-use zorn_term::{Bits, Evaluator, Function, Model, Op, Sort, Term, Value};
+use zorn_term::{ArrayValue, Bits, Evaluator, Function, Model, Op, Sort, SortKind, Term, Value};
 
 /// A small random number generator, the same one in every run.
 struct Random(u64);
@@ -30,6 +31,9 @@ struct World {
     solver: Solver,
     word: Sort,
     element: Sort,
+    /// Arrays with two places, and what they hold.
+    array: Sort,
+    held: Sort,
     functions: Vec<Function>,
     /// Constants and function applications, each after its arguments. All formulas are
     /// about these.
@@ -49,36 +53,53 @@ struct Formula {
 
 impl World {
     fn new(seed: u64) -> World {
-        let mut random = Random(seed);
-        let mut solver = Solver::new();
+        let (mut random, mut solver) = (Random(seed), Solver::new());
         let terms = solver.terms_mut();
         let word = terms.bit_vec_sort(1 + random.below(3) as u32);
         let element = terms.uninterpreted_sort("U", &[]);
-        let sorts = [Sort::BOOL, word, element];
-        let mut functions: Vec<Function> = Vec::new();
+        let held = random.pick(&[Sort::BOOL, word]);
+        let array = terms.array_sort(Sort::BOOL, held);
+        let functions = Vec::new();
+        let mut world = World {
+            random,
+            solver,
+            word,
+            element,
+            array,
+            held,
+            functions,
+            unknowns: vec![],
+            cases: vec![vec![]],
+        };
+        world.declare([Sort::BOOL, word, element, array]);
+        world
+    }
+
+    /// Choose functions, and what the formulas are about.
+    fn declare(&mut self, sorts: [Sort; 4]) {
         for place in 0..4 {
-            let params: Vec<Sort> = (0..1 + random.below(2)).map(|_| random.pick(&sorts)).collect();
-            functions.push(terms.declare(&format!("f{place}"), &params, random.pick(&sorts)));
+            let count = 1 + self.random.below(2);
+            let params: Vec<Sort> = (0..count).map(|_| self.random.pick(&sorts)).collect();
+            let result = self.random.pick(&sorts);
+            let terms = self.solver.terms_mut();
+            self.functions.push(terms.declare(&format!("f{place}"), &params, result));
         }
-        let cases = vec![vec![]];
-        let mut world = World { random, solver, word, element, functions, unknowns: vec![], cases };
         for (place, sort) in sorts.into_iter().enumerate() {
-            let constant = world.solver.terms_mut().constant(&format!("c{place}"), sort);
-            world.add_unknown(constant);
+            let constant = self.solver.terms_mut().constant(&format!("c{place}"), sort);
+            self.add_unknown(constant);
         }
-        while world.cases.len() < 150 && world.unknowns.len() < 9 {
-            let place = world.unknowns.len();
-            let sort = world.random.pick(&sorts);
-            let unknown = if world.random.below(3) == 0 {
-                world.solver.terms_mut().constant(&format!("c{place}"), sort)
+        while self.cases.len() < 150 && self.unknowns.len() < 9 {
+            let place = self.unknowns.len();
+            let sort = self.random.pick(&sorts);
+            let unknown = if self.random.below(3) == 0 {
+                self.solver.terms_mut().constant(&format!("c{place}"), sort)
             } else {
-                world.application()
+                self.application()
             };
-            if !world.unknowns.contains(&unknown) {
-                world.add_unknown(unknown);
+            if !self.unknowns.contains(&unknown) {
+                self.add_unknown(unknown);
             }
         }
-        world
     }
 
     fn application(&mut self) -> Term {
@@ -90,19 +111,7 @@ impl World {
 
     /// Split each case into one for each value of a new unknown.
     fn add_unknown(&mut self, unknown: Term) {
-        let terms = self.solver.terms();
-        let is_element = |term: &&Term| terms.sort(**term) == self.element;
-        let values: Vec<Value> = match terms.sort(unknown) {
-            Sort::BOOL => vec![Value::Bool(false), Value::Bool(true)],
-            sort if sort == self.word => {
-                let width = terms.width(unknown);
-                (0..1 << width).map(|value| Value::Bits(Bits::new(width, value))).collect()
-            }
-            // Elements only have to differ, so the first is 0, the second 0 or 1, and so on.
-            _ => (0..=self.unknowns.iter().filter(is_element).count() as u32)
-                .map(Value::Element)
-                .collect(),
-        };
+        let values = self.all_values(self.solver.terms().sort(unknown));
         self.unknowns.push(unknown);
         let split = |case: &Vec<Value>| {
             let with = |value: &Value| [&case[..], slice::from_ref(value)].concat();
@@ -110,6 +119,36 @@ impl World {
         };
         let cases: Vec<Vec<Value>> = self.cases.iter().flat_map(split).collect();
         self.cases = cases.into_iter().filter(|case| self.is_possible(case)).collect();
+    }
+
+    fn all_values(&self, sort: Sort) -> Vec<Value> {
+        let terms = self.solver.terms();
+        if sort == self.array {
+            let held = self.simple_values(self.held);
+            let pairs = held.iter().flat_map(|a| held.iter().map(move |b| (a, b)));
+            let array = |(first, second): (&Value, &Value)| {
+                let entries = [(Value::Bool(true), second.clone())].into();
+                let array = ArrayValue { entries, default: first.clone() };
+                Value::Array(Arc::new(array.canonical(terms, sort)))
+            };
+            return pairs.map(array).collect();
+        }
+        if sort != self.element {
+            return self.simple_values(sort);
+        }
+        // Elements only have to differ, so the first is 0, the second 0 or 1, and so on.
+        let is_element = |term: &&Term| terms.sort(**term) == self.element;
+        let count = self.unknowns.iter().filter(is_element).count();
+        (0..=count as u32).map(Value::Element).collect()
+    }
+
+    /// All truth values, or all bit-vectors.
+    fn simple_values(&self, sort: Sort) -> Vec<Value> {
+        if sort == Sort::BOOL {
+            return vec![Value::Bool(false), Value::Bool(true)];
+        }
+        let SortKind::BitVec(width) = *self.solver.terms().sort_kind(sort) else { panic!() };
+        (0..1 << width).map(|value| Value::Bits(Bits::new(width, value))).collect()
     }
 
     /// Whether the last unknown has the result of every equal application before it.
@@ -155,6 +194,9 @@ impl World {
         if self.random.below(6) == 0 {
             return self.make(Op::Ite, &[Sort::BOOL, sort, sort], depth);
         }
+        if sort == self.held && self.random.below(4) == 0 {
+            return self.make(Op::Select, &[self.array, Sort::BOOL], depth);
+        }
         match sort {
             Sort::BOOL => self.formula(depth),
             _ if sort == self.word => {
@@ -164,13 +206,20 @@ impl World {
                 ]);
                 self.make(op, &[sort, sort], depth)
             }
+            _ if sort == self.array && self.random.below(6) == 0 => {
+                let everywhere = self.term(self.held, depth - 1);
+                let terms = self.solver.terms_mut();
+                terms.make_indexed(Op::ConstArray, &[sort.index()], &[everywhere])
+            }
+            _ if sort == self.array => self.make(Op::Store, &[sort, Sort::BOOL, self.held], depth),
             _ => unknown,
         }
     }
 
     fn formula(&mut self, depth: usize) -> Term {
         use Op::*;
-        let any = self.random.pick(&[Sort::BOOL, self.word, self.word, self.element, self.element]);
+        let sorts = [Sort::BOOL, self.word, self.word, self.element, self.element, self.array];
+        let any = self.random.pick(&sorts);
         match self.random.below(10) {
             0 => self.make(Not, &[Sort::BOOL], depth),
             1..=3 => {

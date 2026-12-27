@@ -177,6 +177,7 @@ name = "zorn-array"
 version = "0.1.0"
 dependencies = [
  "rustc-hash",
+ "zorn-smtlib",
  "zorn-term",
 ]
 

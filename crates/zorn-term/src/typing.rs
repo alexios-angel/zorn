@@ -60,6 +60,22 @@ impl Terms {
                 let width = indexed_width(op, params, width)?;
                 self.sort_of_width(op, width)
             }
+            Select | Store | ConstArray | ArrayDiff => self.array_result(op, params, args),
+            BitOf => match self.takes_width(op, args, 1, 1)? {
+                width if u64::from(params[0]) < width => Ok(Sort::BOOL),
+                width => Err(format!("{width} bits have no place {}", params[0])),
+            },
+            FromBits => {
+                self.takes_bool(op, args, usize::MAX)?;
+                self.sort_of_width(op, args.len() as u64)
+            }
+        }
+    }
+
+    /// The sort of an operator on arrays.
+    fn array_result(&self, op: Op, params: &[u32], args: &[Term]) -> Result<Sort, String> {
+        use Op::*;
+        match op {
             Select => {
                 self.takes(op, args, 2, 2)?;
                 let (index, element) = self.array_for(op, args[0])?;
@@ -81,13 +97,10 @@ impl Terms {
                     _ => Err(format!("const needs an array sort, not {}", self.show_sort(sort))),
                 }
             }
-            BitOf => match self.takes_width(op, args, 1, 1)? {
-                width if u64::from(params[0]) < width => Ok(Sort::BOOL),
-                width => Err(format!("{width} bits have no place {}", params[0])),
-            },
-            FromBits => {
-                self.takes_bool(op, args, usize::MAX)?;
-                self.sort_of_width(op, args.len() as u64)
+            _ => {
+                self.takes(op, args, 2, 2)?;
+                self.one_sort(op, args)?;
+                self.array_for(op, args[0]).map(|(index, _)| index)
             }
         }
     }

@@ -424,14 +424,14 @@ fn kind(terms: &Terms, formula: Term) -> Kind {
             _ => Kind::Leaf,
         },
         Op::BvUlt | Op::BvSlt => Kind::Relation,
-        Op::Apply | Op::Select | Op::BitOf => Kind::Leaf,
+        Op::Apply | Op::Select | Op::ArrayDiff | Op::BitOf => Kind::Leaf,
         op => unreachable!("{} is rewritten before", op.name()),
     }
 }
 
 /// Whether a bit-vector can have any value, as far as the circuits know.
 fn is_leaf(terms: &Terms, term: Term) -> bool {
-    matches!(terms.op(term), Op::Apply | Op::Select)
+    matches!(terms.op(term), Op::Apply | Op::Select | Op::ArrayDiff)
 }
 
 /// Roughly how many gates the circuit of a term has.

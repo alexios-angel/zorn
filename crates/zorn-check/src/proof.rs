@@ -6,8 +6,9 @@ use std::collections::{HashMap, HashSet};
 
 use zorn_proof::circuit;
 use zorn_smtlib::Script;
-use zorn_term::{Op, Term, Terms};
+use zorn_term::{Op, SortKind, Term, Terms};
 
+use crate::arrays::is_read;
 use crate::polynomial;
 use crate::replay::inside;
 use crate::rewriting::{
@@ -98,7 +99,12 @@ impl<'p> Checker<'_, 'p> {
     }
 
     /// Whether a rule for clauses allows this step. There is no answer for other rules.
-    fn is_right_clause(&self, rule: &str, clause: &[Term], premises: &[Vec<Term>]) -> Option<bool> {
+    fn is_right_clause(
+        &mut self,
+        rule: &str,
+        clause: &[Term],
+        premises: &[Vec<Term>],
+    ) -> Option<bool> {
         Some(match rule {
             "resolution" => self.is_resolution(clause, premises),
             "contraction" => {
@@ -119,6 +125,8 @@ impl<'p> Checker<'_, 'p> {
             "eq_transitive" => self.is_chain(clause),
             "eq_congruent" => self.is_congruence(clause),
             "ite_then" | "ite_else" => self.is_choice(clause, rule == "ite_then"),
+            "array_read" => self.refute(clause).is_none_or(|values| is_read(self.terms, &values)),
+            "array_ext" => self.is_difference(clause),
             _ => return None,
         })
     }
@@ -330,6 +338,20 @@ impl<'p> Checker<'_, 'p> {
         } else {
             unless == condition && result == other
         }
+    }
+
+    /// `(cl (= a b) (not (= (select a k) (select b k))))`, where `k` is the place where `a`
+    /// and `b` differ.
+    fn is_difference(&mut self, clause: &[Term]) -> bool {
+        let &[equation, not_same] = clause else { return false };
+        let Some(arrays) = self.equation(&[equation]) else { return false };
+        if !matches!(self.terms.sort_kind(self.terms.sort(arrays[0])), SortKind::Array { .. }) {
+            return false;
+        }
+        let place = self.terms.make(Op::ArrayDiff, &arrays);
+        let reads = arrays.map(|array| self.terms.make(Op::Select, &[array, place]));
+        let same = self.terms.make(Op::Eq, &reads);
+        self.inner(not_same) == Some(same)
     }
 
     /// Whether the second term has the bits that the operator of the first one gives.

@@ -93,9 +93,11 @@ operators! {
     /// An array with the same element everywhere. The parameter is its sort.
     ConstArray = "const",
 
+    /// A place where two arrays differ, or any place if they are equal. No script can have
+    /// this operator or the next ones, only the solver and its proofs. The name is cvc5's.
+    ArrayDiff = "@array_deq_diff",
     /// One bit of a bit-vector, as a truth value. The parameter is its place, from the
-    /// lowest. Only proofs have this operator and the next one, with the names that
-    /// Alethe gives them.
+    /// lowest. This name and the next one are those of Alethe.
     BitOf = "@bit_of",
     /// The bit-vector with these truth values as bits, the lowest first.
     FromBits = "@bbterm",
@@ -119,9 +121,9 @@ impl Op {
         }
     }
 
-    /// Whether only proofs can have this operator.
+    /// Whether scripts can't have this operator, but proofs can.
     pub fn is_for_proofs(self) -> bool {
-        matches!(self, Op::BitOf | Op::FromBits)
+        matches!(self, Op::ArrayDiff | Op::BitOf | Op::FromBits)
     }
 
     /// Whether the order of the arguments doesn't matter.

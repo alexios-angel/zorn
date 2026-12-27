@@ -47,8 +47,9 @@ what was added inside. Ctrl-C stops a question, and so does `solver.cancel()` in
 
 ## What it can do
 
-Formulas about truth values, fixed-width integers (bit-vectors) and unknown functions, with `push`,
-`pop`, assumptions, models, unsat cores, proofs, and limits on steps, time and memory.
+Formulas about truth values, fixed-width integers (bit-vectors), arrays and unknown functions, with
+`push`, `pop`, assumptions, models, unsat cores, proofs, and limits on steps, time and memory. An
+array can't hold other arrays yet.
 
 Anything else is refused by name, with the file and the line, and the answer is `unknown`. The same
 goes for limits: `(get-info :reason-unknown)` tells which one it was. Every model is checked against
@@ -88,7 +89,7 @@ pre-commit install
 | `zorn-sat` | the search: a SAT solver that theories can take part in |
 | `zorn-bv` | circuits for truth values and bit-vectors |
 | `zorn-euf` | equality and unknown functions |
-| `zorn-array` | lemmas for functions, added when a model needs them |
+| `zorn-array` | lemmas for functions and arrays, added when a model needs them |
 | `zorn-proof` | proofs: a simpler way to clauses, with a reason for each |
 | `zorn-solver` | sessions that bring all of these together |
 | `zorn-check` | checks models and proofs, with no code from the search |
@@ -116,7 +117,7 @@ or if it never applies.
 2. Implement [`Theory`](crates/zorn-sat/src/theory.rs). The search tells it which literals become
    true and which are taken back. It says what follows from them, and why.
    [`zorn-euf`](crates/zorn-euf/src/classes.rs) shows how. If the theory can only judge a finished
-   model, let it return lemmas instead, as [`zorn-array`](crates/zorn-array/src/functions.rs) does.
+   model, let it return lemmas instead, as [`zorn-array`](crates/zorn-array/src/arrays.rs) does.
 3. In [engine.rs](crates/zorn-solver/src/engine.rs), `meet` decides which terms go to which theory,
    and `model` collects the values.
 4. Compare it with the slowest and simplest version that you can write, on random formulas, as

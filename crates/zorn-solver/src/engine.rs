@@ -1,11 +1,11 @@
 //! The search for a model: circuits, clauses, classes of equal terms, and lemmas.
 //!
 //! Formulas and bit-vectors become circuits. Terms of uninterpreted sorts, and the
-//! functions on them, go to the congruence closure. All other functions are unknowns
-//! at first, and get lemmas once a model contradicts them.
+//! functions on them, go to the congruence closure. All other functions, and what is read
+//! from arrays, are unknowns at first, and get lemmas once a model contradicts them.
 
-use rustc_hash::FxHashSet;
-use zorn_array::{Lemma, congruence, wrong_applications};
+use rustc_hash::{FxHashMap, FxHashSet};
+use zorn_array::{Clash, Lemma, Parts, check_arrays, congruence, difference, wrong_applications};
 use zorn_bv::Circuits;
 use zorn_euf::Congruence;
 use zorn_proof::{Context, Proof, Textbook};
@@ -15,6 +15,13 @@ use zorn_term::{Evaluator, Function, Model, Op, Sort, SortKind, Term, Terms, Val
 use crate::answer::Reason;
 use crate::encoder::Encoder;
 use crate::simplify::Simplifier;
+
+/// What a question depends on.
+#[derive(Default)]
+struct Relevant {
+    terms: FxHashSet<Term>,
+    gates: FxHashSet<usize>,
+}
 
 /// The search for one session, or for one proof, depending on how formulas are encoded.
 #[derive(Default)]
@@ -26,10 +33,15 @@ pub(crate) struct Engine<E> {
     unknowns: Vec<Term>,
     /// The applications among them that only lemmas speak about.
     applications: Vec<Term>,
-    /// Everything in their arguments.
+    /// All that lemmas for arrays speak about.
+    parts: Parts,
+    /// For each equation between arrays, the formula that says that they have the same
+    /// element at the place where they differ, if they do.
+    witnesses: FxHashMap<Term, Term>,
+    /// Everything in the arguments of the applications, and in the arrays.
     met: FxHashSet<Term>,
-    /// The terms that the current question depends on, unless that is all of them.
-    relevant: Option<FxHashSet<Term>>,
+    /// What the current question depends on, unless that is everything.
+    relevant: Option<Relevant>,
     /// Whether a limit stopped the engine before it knew what all its terms mean.
     is_unfinished: bool,
     num_lemmas: u64,
@@ -107,30 +119,67 @@ impl<E: Encoder> Engine<E> {
         match cx.terms.op(leaf) {
             _ if belongs_to_classes(cx.terms, leaf) => self.add_to_classes(cx, leaf),
             Op::Apply => self.meet_application(cx, leaf),
-            _ => Err(Reason::Unsupported("an array".into())),
+            Op::Eq => self.meet_equation(cx, leaf),
+            _ => self.meet_read(cx, leaf),
         }
     }
 
-    /// Remember an application that needs lemmas, and meet the functions inside of its
-    /// arguments. Nothing else in there is needed to work out what the arguments are.
-    fn meet_application(&mut self, cx: &mut Context<'_>, application: Term) -> Result<(), Reason> {
-        let args = cx.terms.args(application);
-        if args.is_empty() {
-            return Ok(());
+    /// Remember what is read from an array. A place where two arrays differ needs nothing.
+    fn meet_read(&mut self, cx: &mut Context<'_>, read: Term) -> Result<(), Reason> {
+        if cx.terms.op(read) == Op::Select {
+            self.parts.reads.push(read);
         }
-        self.applications.push(application);
+        self.meet_args(cx, read)
+    }
+
+    /// Remember an equation between arrays, and name a place where they differ if it's false.
+    fn meet_equation(&mut self, cx: &mut Context<'_>, equation: Term) -> Result<(), Reason> {
+        self.parts.equations.push(equation);
+        self.meet_args(cx, equation)?;
+        let lemma = difference(cx.terms, equation);
+        self.witnesses.insert(equation, cx.rewriter.rewrite(cx.terms, lemma.clause[1]));
+        self.add_lemma(cx, &lemma, true)
+    }
+
+    /// Remember an application that needs lemmas.
+    fn meet_application(&mut self, cx: &mut Context<'_>, application: Term) -> Result<(), Reason> {
+        if !cx.terms.args(application).is_empty() {
+            self.applications.push(application);
+        }
+        self.meet_args(cx, application)
+    }
+
+    /// Meet the functions and arrays inside of a term's arguments. Nothing else in there is
+    /// needed to work out what the arguments are.
+    fn meet_args(&mut self, cx: &mut Context<'_>, term: Term) -> Result<(), Reason> {
         let mut inside = Vec::new();
-        cx.terms.visit(args, |term| self.met.insert(term), |term| inside.push(term));
+        cx.terms.visit(cx.terms.args(term), |term| self.met.insert(term), |term| inside.push(term));
         inside.into_iter().try_for_each(|term| self.meet_inside(cx, term))
     }
 
-    /// Meet a term in an argument of an application.
+    /// Meet a term in an argument of an application, or in an array.
     fn meet_inside(&mut self, cx: &mut Context<'_>, term: Term) -> Result<(), Reason> {
-        let is_application = cx.terms.op(term) == Op::Apply && !cx.terms.args(term).is_empty();
-        match cx.terms.sort_kind(cx.terms.sort(term)) {
+        let args = cx.terms.args(term);
+        let needs_search = match cx.terms.op(term) {
+            Op::Apply => !args.is_empty(),
+            Op::Select | Op::ArrayDiff => true,
+            Op::Eq => is_array(cx.terms, args[0]),
+            _ => false,
+        };
+        match *cx.terms.sort_kind(cx.terms.sort(term)) {
             SortKind::Uninterpreted { .. } => self.add_to_classes(cx, term),
-            SortKind::Array { .. } => Err(Reason::Unsupported("an array".into())),
-            SortKind::Bool | SortKind::BitVec(_) if is_application => {
+            SortKind::Array { index, element } => {
+                let is_nested = |sort| matches!(cx.terms.sort_kind(sort), SortKind::Array { .. });
+                if is_nested(index) || is_nested(element) {
+                    return Err(Reason::Unsupported("an array of arrays".into()));
+                }
+                self.parts.arrays.push(term);
+                if needs_search {
+                    self.applications.push(term);
+                }
+                Ok(())
+            }
+            SortKind::Bool | SortKind::BitVec(_) if needs_search => {
                 Ok(self.encoder.build(cx, &mut self.sat, term)?)
             }
             SortKind::Bool | SortKind::BitVec(_) => Ok(()),
@@ -176,7 +225,7 @@ impl<E: Encoder> Engine<E> {
             Op::Ite => self.define_choice(cx, term),
             Op::Apply if !is_transparent => self.meet_application(cx, term),
             Op::Apply => Ok(()),
-            _ => Err(Reason::Unsupported("an array".into())),
+            _ => self.meet_read(cx, term),
         }
     }
 
@@ -196,33 +245,30 @@ impl<E: Encoder> Engine<E> {
     }
 
     fn is_relevant(&self, term: Term) -> bool {
-        self.relevant.as_ref().is_none_or(|relevant| relevant.contains(&term))
+        self.relevant.as_ref().is_none_or(|relevant| relevant.terms.contains(&term))
     }
 
-    /// Is there a model in which these literals are true?
-    pub(crate) fn solve(
+    /// Look for a model in which these literals are true. There is none, or it's right and
+    /// this returns nothing more, or it breaks lemmas and this returns their formulas.
+    fn try_model(
         &mut self,
         cx: &mut Context<'_>,
         assumptions: &[Lit],
-    ) -> Result<bool, Reason> {
-        loop {
-            let elsewhere = cx.terms.bytes() + self.encoder.bytes() + self.classes.bytes();
-            cx.budget.set_bytes_elsewhere(elsewhere);
-            match self.sat.solve(assumptions, &mut self.classes, cx.budget) {
-                Outcome::Unsat => return Ok(false),
-                Outcome::Unknown(stop) => return Err(stop.into()),
-                Outcome::Sat => {}
-            }
-            let lemmas = self.broken_lemmas(cx.terms);
-            if lemmas.is_empty() {
-                return Ok(true);
-            }
-            self.num_lemmas += lemmas.len() as u64;
-            for lemma in lemmas {
-                self.add_lemma(cx, &lemma, true)?;
-                self.meet_leaves(cx)?;
-            }
+    ) -> Result<Option<Vec<Term>>, Reason> {
+        let elsewhere = cx.terms.bytes() + self.encoder.bytes() + self.classes.bytes();
+        cx.budget.set_bytes_elsewhere(elsewhere);
+        match self.sat.solve(assumptions, &mut self.classes, cx.budget) {
+            Outcome::Unsat => return Ok(None),
+            Outcome::Unknown(stop) => return Err(stop.into()),
+            Outcome::Sat => {}
         }
+        let lemmas = self.broken_lemmas(cx.terms)?;
+        self.num_lemmas += lemmas.len() as u64;
+        for lemma in &lemmas {
+            self.add_lemma(cx, lemma, true)?;
+            self.meet_leaves(cx)?;
+        }
+        Ok(Some(lemmas.into_iter().flat_map(|lemma| lemma.clause).collect()))
     }
 
     /// The assumptions that can't be true together, after there was no model.
@@ -231,12 +277,23 @@ impl<E: Encoder> Engine<E> {
     }
 
     /// Lemmas that are false in the model that the search found.
-    fn broken_lemmas(&self, terms: &mut Terms) -> Vec<Lemma> {
-        let relevant: Vec<Term> =
-            self.applications.iter().copied().filter(|&term| self.is_relevant(term)).collect();
+    fn broken_lemmas(&self, terms: &mut Terms) -> Result<Vec<Lemma>, Reason> {
+        let relevant = self.only_relevant(&self.applications);
         let nothing = Model::default();
-        let wrong = wrong_applications(terms, &relevant, &mut self.values(terms, &nothing));
-        wrong.into_iter().map(|(a, b)| congruence(terms, a, b)).collect()
+        let wrong = match self.values(terms, &nothing) {
+            Ok((mut values, _)) => wrong_applications(terms, &relevant, &mut values),
+            Err(clashes) if clashes.is_empty() => {
+                let what = "a constant array that has to be equal to another one at all \
+                            elements of an uninterpreted sort";
+                return Err(Reason::Unsupported(what.into()));
+            }
+            Err(clashes) => return Ok(clashes.iter().map(|clash| clash.lemma(terms)).collect()),
+        };
+        Ok(wrong.into_iter().map(|(a, b)| congruence(terms, a, b)).collect())
+    }
+
+    fn only_relevant(&self, terms: &[Term]) -> Vec<Term> {
+        terms.iter().copied().filter(|&term| self.is_relevant(term)).collect()
     }
 
     fn add_lemma(
@@ -249,25 +306,43 @@ impl<E: Encoder> Engine<E> {
         Ok(self.encoder.lemma(cx, &mut self.sat, lemma, simplify)?)
     }
 
-    /// An evaluator that knows the values of all unknowns.
-    fn values<'a>(&self, terms: &'a Terms, nothing: &'a Model) -> Evaluator<'a> {
+    /// An evaluator that knows the values of all unknowns, and the arrays among them, unless
+    /// what is read from arrays contradicts what is written.
+    fn values<'a>(
+        &self,
+        terms: &'a Terms,
+        nothing: &'a Model,
+    ) -> Result<(Evaluator<'a>, Vec<Term>), Vec<Clash>> {
         let mut values = Evaluator::new(terms, nothing);
-        for &unknown in self.unknowns.iter().filter(|&&term| self.is_relevant(term)) {
+        let mut names = Vec::new();
+        for unknown in self.only_relevant(&self.unknowns) {
             let value = match self.classes.class(unknown) {
-                Some(class) if !terms.is_bool(unknown) => Value::Element(class),
+                Some(class) if !terms.is_bool(unknown) => {
+                    names.push(unknown);
+                    Value::Element(class)
+                }
                 _ => self.encoder.value(terms, unknown, &self.sat).expect("it was met"),
             };
             values.set(unknown, value);
         }
-        values
+        let parts = Parts {
+            arrays: self.only_relevant(&self.parts.arrays),
+            reads: self.only_relevant(&self.parts.reads),
+            equations: self.only_relevant(&self.parts.equations),
+            names,
+        };
+        let arrays = check_arrays(terms, &parts, &mut values)?;
+        let known = arrays.iter().map(|&(array, _)| array).collect();
+        arrays.into_iter().for_each(|(array, value)| values.set(array, value));
+        Ok((values, known))
     }
 
     /// The model that the search found.
     pub(crate) fn model(&self, terms: &Terms) -> Model {
         let nothing = Model::default();
-        let mut values = self.values(terms, &nothing);
+        let (mut values, arrays) = self.values(terms, &nothing).expect("the model is right");
         let mut model = Model::default();
-        for &unknown in self.unknowns.iter().filter(|&&term| self.is_relevant(term)) {
+        for unknown in self.only_relevant(&self.unknowns).into_iter().chain(arrays) {
             if let Some(function) = terms.function(unknown) {
                 let args = terms.args(unknown).iter().map(|&arg| values.value(arg)).collect();
                 model.set(terms, function, args, values.value(unknown));
@@ -291,19 +366,49 @@ impl Engine<Circuits> {
         self.meet_leaves(cx)
     }
 
-    /// Say that the next question only depends on these simplified formulas. Lemmas
-    /// don't add to that: everything in them is a part of the formulas, or new.
+    /// Say that the next question only depends on these simplified formulas.
     pub(crate) fn set_relevant(&mut self, terms: &Terms, formulas: &[Term]) {
-        let (mut relevant, mut gates) = (FxHashSet::default(), FxHashSet::default());
-        let (mut wires, mut vars) = (Vec::new(), Vec::new());
-        let circuits = &self.encoder;
-        let is_new = |term| relevant.insert(term);
-        terms.visit(formulas, is_new, |term| {
-            wires.extend(circuits.wires(terms, term).unwrap_or_default());
-        });
-        circuits.visit_vars(&wires, |gate| gates.insert(gate), |var| vars.push(var));
-        self.sat.set_relevant(vars);
-        self.relevant = Some(relevant);
+        self.relevant = Some(Relevant::default());
+        self.sat.set_relevant([]);
+        self.add_relevant(terms, formulas);
+    }
+
+    /// Say that the question depends on these simplified formulas too, unless it depends on
+    /// everything anyway.
+    fn add_relevant(&mut self, terms: &Terms, formulas: &[Term]) {
+        let Some(relevant) = &mut self.relevant else { return };
+        let mut vars = Vec::new();
+        let mut open = formulas.to_vec();
+        while !open.is_empty() {
+            let (mut wires, mut witnesses) = (Vec::new(), Vec::new());
+            let is_new = |term| relevant.terms.insert(term);
+            terms.visit(&open, is_new, |term| {
+                wires.extend(self.encoder.wires(terms, term).unwrap_or_default());
+                witnesses.extend(self.witnesses.get(&term));
+            });
+            let is_new = |gate| relevant.gates.insert(gate);
+            self.encoder.visit_vars(&wires, is_new, |var| vars.push(var));
+            open = witnesses;
+        }
+        self.sat.add_relevant(vars);
+    }
+
+    /// Is there a model in which these literals are true?
+    pub(crate) fn solve(
+        &mut self,
+        cx: &mut Context<'_>,
+        assumptions: &[Lit],
+    ) -> Result<bool, Reason> {
+        while let Some(broken) = self.try_model(cx, assumptions)? {
+            if broken.is_empty() {
+                return Ok(true);
+            }
+            // The search has to decide what a lemma says, or it would break it again.
+            let simple = |formula: &Term| cx.rewriter.rewrite(cx.terms, *formula);
+            let formulas: Vec<Term> = broken.iter().map(simple).collect();
+            self.add_relevant(cx.terms, &formulas);
+        }
+        Ok(false)
     }
 
     /// Those of the facts that contradict each other.
@@ -332,11 +437,17 @@ impl Engine<Textbook> {
             engine.encoder.assert(cx, &mut engine.sat, fact)?;
             engine.meet_leaves(cx)?;
         }
-        if engine.solve(cx, &[])? {
-            return Err(Reason::WrongUnsat);
+        while let Some(broken) = engine.try_model(cx, &[])? {
+            if broken.is_empty() {
+                return Err(Reason::WrongUnsat);
+            }
         }
         Ok(engine.encoder.proof(cx.terms, &engine.sat))
     }
+}
+
+fn is_array(terms: &Terms, term: Term) -> bool {
+    matches!(terms.sort_kind(terms.sort(term)), SortKind::Array { .. })
 }
 
 /// Whether the congruence closure looks into a term.

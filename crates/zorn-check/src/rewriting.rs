@@ -177,7 +177,7 @@ pub(crate) fn is_evaluation(terms: &Terms, a: Term, b: Term) -> bool {
         &[a, b],
         |term| seen.insert(term),
         |term| {
-            has_functions |= terms.op(term) == Op::Apply;
+            has_functions |= matches!(terms.op(term), Op::Apply | Op::ArrayDiff);
         },
     );
     let nothing = Model::default();

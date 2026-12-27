@@ -58,6 +58,7 @@ const TERMS: &str = "
     (declare-fun x () (_ BitVec 4)) (declare-fun y () (_ BitVec 4))
     (declare-fun z () (_ BitVec 4)) (declare-fun w () (_ BitVec 1))
     (declare-fun g ((_ BitVec 4)) (_ BitVec 4))
+    (declare-fun m () (Array U U)) (declare-fun n () (Array U U)) (declare-fun d () U)
     (assert false)";
 
 /// Whether a step is right. It stands in a proof that has nothing else to do.
@@ -142,6 +143,89 @@ const CLAUSES: &[(&str, &[&str])] = &[
 #[test]
 fn clauses_have_to_be_true() {
     check_rules(CLAUSES);
+}
+
+/// Rules for arrays. All of the first steps are true for every array, and none of the others.
+const ARRAYS: &[(&str, &[&str])] = &[
+    (
+        "array_ext",
+        &[
+            "(= m n) (not (= (select m (@array_deq_diff m n)) (select n (@array_deq_diff m n))))",
+            "(= m n) (= (select m (@array_deq_diff m n)) (select n (@array_deq_diff m n)))",
+            "(= m n) (not (= (select m (@array_deq_diff n m)) (select n (@array_deq_diff n m))))",
+            "(= m n) (not (= (select m a) (select n a)))",
+            "(= m n) (not (= (select m (@array_deq_diff m n)) (select m (@array_deq_diff m n))))",
+            "(= m n) (not (= (select m (@array_deq_diff m n)) (select n a)))",
+            "p (not (= (select m (@array_deq_diff m n)) (select n (@array_deq_diff m n))))",
+        ],
+    ),
+    (
+        "array_read",
+        &[
+            "(not (= a b)) (= (select (store m a c) b) c)",
+            "(= a b) (= (select (store m a c) b) c)",
+            "(= (select (store m a c) b) c)",
+            "(not (= a b)) (= (select (store m a c) b) d)",
+            "(not (= a b)) (not (= (select (store m a c) b) c))",
+            "(not (= a d)) (= (select (store m a c) b) c)",
+        ],
+    ),
+    (
+        "array_read",
+        &[
+            "(= a b) (= (select (store m a c) b) (select m b))",
+            "(not (= a b)) (= (select (store m a c) b) (select m b))",
+            "(= a b) (= (select (store m a c) b) (select m a))",
+            "(= a d) (= (select (store m a c) b) (select m b))",
+            "(= a b) (= (select (store m a c) b) (select n b))",
+        ],
+    ),
+    (
+        "array_read",
+        &[
+            "(not p) (= (select (ite p m n) a) (select m a))",
+            "p (= (select (ite p m n) a) (select m a))",
+            "(not p) (= (select (ite p m n) a) (select n a))",
+            "(= (select (ite p m n) a) (select m a))",
+        ],
+    ),
+    (
+        "array_read",
+        &[
+            "(= (select (ite (not p) m n) a) (select n a)) (not p)",
+            "(= (select (ite (not p) m n) a) (select m a)) (not p)",
+        ],
+    ),
+    (
+        "array_read",
+        &[
+            "(not (= m n)) (= (select n a) (select m a))",
+            "(= m n) (= (select n a) (select m a))",
+            "(not (= m n)) (= (select n a) (select m b))",
+        ],
+    ),
+    (
+        "array_read",
+        &[
+            "(= (select ((as const (Array U U)) c) a) c)",
+            "(= (select ((as const (Array U U)) c) a) d)",
+            "(= (select m a) c)",
+        ],
+    ),
+    (
+        "array_read",
+        &[
+            "(not (= ((as const (Array U U)) c) (store ((as const (Array U U)) d) a a))) \
+             (= b a) (= c d)",
+            "(not (= ((as const (Array U U)) c) (store ((as const (Array U U)) d) a a))) \
+             (= c d)",
+        ],
+    ),
+];
+
+#[test]
+fn elements_of_arrays_have_to_be_equal() {
+    check_rules(ARRAYS);
 }
 
 /// Rules that say what an operator stands for.
