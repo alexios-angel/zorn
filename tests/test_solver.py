@@ -62,6 +62,38 @@ def test_levels_take_formulas_back():
     assert solver.check().sat
 
 
+def test_a_model_names_what_the_solver_has_seen():
+    solver, z = Solver(), BitVec("z", 8)
+    solver.add(X == 0, Function("f", X.sort, X.sort)(X) == 1)
+    model = solver.check().model
+    # The value of `x` is found without a search, and is the same as if nothing were known.
+    assert [function.name for function in model.functions] == ["x", "f"]
+    assert model.missing(X + z) == [Function("z", z.sort)] and model.missing(X) == []
+
+
+def test_a_constant_can_name_an_element():
+    thing = DeclareSort("Thing")
+    a, b, name = (Const(text, thing) for text in ["a", "b", "name"])
+    solver = Solver()
+    solver.add(a != b)
+    model = solver.check().model
+    number = int(model[a].rpartition("_")[2])
+    named = model.naming([(Function("name", thing), number)])
+    assert (named[name == a], named[name == b]) == (True, False)
+    with pytest.raises(TypeError, match="x isn't a constant of a declared sort"):
+        model.naming([(Function("x", X.sort), 0)])
+
+
+def test_limits_can_change():
+    solver = Solver(steps=1000)
+    solver.add(*HARD)
+    assert "step" in solver.check().reason
+    solver.limit(seconds=0.1)
+    assert "time" in solver.check().reason
+    with pytest.raises(ValueError, match="seconds"):
+        solver.limit(seconds=-1)
+
+
 def test_a_core_names_what_takes_part():
     solver = Solver(cores=True)
     solver.add(P, X == 1, X.ugt(Y))

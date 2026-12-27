@@ -6,8 +6,9 @@ use num_bigint::BigUint;
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyString, PyTuple};
+use rustc_hash::FxHashSet;
 use zorn_smtlib::show_model;
-use zorn_term::{Evaluator, FunctionValue, Model, Sort, SortKind, Term, Terms, Value};
+use zorn_term::{Evaluator, Function, FunctionValue, Model, Sort, SortKind, Term, Terms, Value};
 
 use crate::solver::PySolver;
 use crate::store::with_store;
@@ -157,6 +158,53 @@ impl PyModel {
             return Err(PyTypeError::new_err(message));
         };
         plain.into_python(py)
+    }
+
+    /// The functions and constants that have a meaning here, in the order of their declaration.
+    #[getter]
+    fn functions(&self) -> Vec<PyFunction> {
+        self.0.functions().map(PyFunction).collect()
+    }
+
+    /// The functions and constants in a term that have no meaning here, because nothing
+    /// depends on them.
+    fn missing(&self, py: Python<'_>, term: &PyTerm) -> Vec<PyFunction> {
+        with_store(py, |store| {
+            let terms = &store.terms;
+            let (mut open, mut seen) = (vec![term.0], FxHashSet::from_iter([term.0]));
+            let mut missing = Vec::new();
+            while let Some(term) = open.pop() {
+                let function = terms.function(term);
+                missing.extend(function.filter(|&function| self.0.function(function).is_none()));
+                open.extend(terms.args(term).iter().filter(|&&arg| seen.insert(arg)));
+            }
+            missing.into_iter().map(PyFunction).collect()
+        })
+    }
+
+    /// The same model, in which these constants are the elements with these numbers. That
+    /// lets a term speak of an element that a model has made up, such as number 2 of `@A_2`.
+    fn naming(
+        &self,
+        py: Python<'_>,
+        names: Vec<(PyRef<'_, PyFunction>, u32)>,
+    ) -> PyResult<PyModel> {
+        let is_name = |terms: &Terms, function: Function| {
+            let signature = terms.signature(function);
+            let kind = terms.sort_kind(signature.result);
+            signature.params.is_empty() && matches!(kind, SortKind::Uninterpreted { .. })
+        };
+        let mut model = Model::clone(&self.0);
+        for (function, number) in names.iter().map(|(name, number)| (name.0, *number)) {
+            if !with_store(py, |store| is_name(&store.terms, function)) {
+                let name = PyFunction(function).name(py);
+                let message = format!("{name} isn't a constant of a declared sort");
+                return Err(PyTypeError::new_err(message));
+            }
+            let default = Value::Element(number);
+            model.set_function(function, FunctionValue { entries: Default::default(), default });
+        }
+        Ok(PyModel(Arc::new(model)))
     }
 
     /// The definitions of all functions and constants, as SMT-LIB writes them.

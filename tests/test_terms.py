@@ -149,6 +149,13 @@ def test_sorts_without_a_meaning():
         a == 1  # noqa: B015
 
 
+def test_parts_of_a_sort_and_of_a_function():
+    thing, byte = DeclareSort("Thing"), BitVecSort(8)
+    assert (thing.name, thing.parts, byte.name, byte.parts) == ("Thing", None, None, None)
+    assert ArraySort(byte, thing).parts == (byte, thing)
+    assert Function("f", byte, thing, BoolSort()).sorts == [byte, thing, BoolSort()]
+
+
 def test_widths_have_limits():
     for width in [0, 2**28 + 1]:
         with pytest.raises(ValueError, match="bits"):

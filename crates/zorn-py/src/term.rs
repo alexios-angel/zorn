@@ -26,6 +26,24 @@ impl PySort {
         })
     }
 
+    /// The name of a declared sort. Other sorts have none.
+    #[getter]
+    fn name(&self, py: Python<'_>) -> Option<String> {
+        with_store(py, |store| match store.terms.sort_kind(self.0) {
+            SortKind::Uninterpreted { .. } => Some(store.terms.show_sort(self.0).to_string()),
+            _ => None,
+        })
+    }
+
+    /// The sorts of the index and of the element, if this is a sort of arrays.
+    #[getter]
+    fn parts(&self, py: Python<'_>) -> Option<(PySort, PySort)> {
+        with_store(py, |store| match *store.terms.sort_kind(self.0) {
+            SortKind::Array { index, element } => Some((PySort(index), PySort(element))),
+            _ => None,
+        })
+    }
+
     fn __repr__(&self, py: Python<'_>) -> String {
         with_store(py, |store| store.terms.show_sort(self.0).to_string())
     }
@@ -51,8 +69,17 @@ impl PyFunction {
 
     /// The declared name.
     #[getter]
-    fn name(&self, py: Python<'_>) -> String {
+    pub(crate) fn name(&self, py: Python<'_>) -> String {
         with_store(py, |store| store.terms.signature(self.0).name.to_string())
+    }
+
+    /// The sorts of the arguments, and at the end that of the result.
+    #[getter]
+    fn sorts(&self, py: Python<'_>) -> Vec<PySort> {
+        with_store(py, |store| {
+            let signature = store.terms.signature(self.0);
+            signature.params.iter().copied().chain([signature.result]).map(PySort).collect()
+        })
     }
 
     #[pyo3(signature = (*args))]

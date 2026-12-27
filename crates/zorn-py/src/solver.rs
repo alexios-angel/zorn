@@ -8,7 +8,7 @@ use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 use zorn_solver::{Answer, Limits, Solver};
-use zorn_term::{Copies, Model, Term};
+use zorn_term::{Copies, FunctionValue, Model, Term, default_value};
 
 use crate::answer::{Outcome, PyAnswer};
 use crate::store::{with_store, with_store_detached};
@@ -22,7 +22,7 @@ use crate::term::{Arg, PyTerm, fit};
 pub(crate) struct PySolver {
     session: Mutex<Session>,
     signals: Arc<Signals>,
-    limits: Limits,
+    limits: Mutex<Limits>,
     has_cores: bool,
 }
 
@@ -104,14 +104,18 @@ impl Session {
         }
     }
 
-    /// The solver's model, for Python's functions.
+    /// The solver's model, for Python's functions. It names each function that the solver has
+    /// seen, so that a missing one is one that no formula mentions.
     fn model(&self) -> Model {
         let found = self.solver.model().expect("the answer is sat");
+        let terms = self.solver.terms();
         let mut model = Model::default();
         for (function, copy) in self.copies.functions() {
-            if let Some(value) = found.function(copy) {
-                model.set_function(function, value.clone());
-            }
+            let default = || FunctionValue {
+                entries: Default::default(),
+                default: default_value(terms, terms.signature(copy).result),
+            };
+            model.set_function(function, found.function(copy).cloned().unwrap_or_else(default));
         }
         model
     }
@@ -122,6 +126,13 @@ impl Session {
         let formulas = core.assertions.iter().map(|&number| self.formulas[number]);
         formulas.chain(core.assumptions.iter().map(|&place| assumptions[place])).collect()
     }
+}
+
+/// The limits that Python's numbers stand for.
+fn limits(seconds: Option<f64>, steps: Option<u64>, megabytes: Option<usize>) -> PyResult<Limits> {
+    let time = seconds.map(Duration::try_from_secs_f64).transpose();
+    let time = time.map_err(|error| PyValueError::new_err(format!("seconds: {error}")))?;
+    Ok(Limits { steps, time, bytes: megabytes.map(|megabytes| megabytes << 20) })
 }
 
 impl PySolver {
@@ -146,7 +157,8 @@ impl PySolver {
         let session = &mut *session;
         session.moment += 1;
         let copies = session.copy(assumptions);
-        let answer = self.signals.listen(|| session.solver.check(&copies, &self.limits));
+        let limits = *lock(&self.limits);
+        let answer = self.signals.listen(|| session.solver.check(&copies, &limits));
         let outcome = match answer {
             Answer::Sat => Outcome::Sat(Arc::new(session.model())),
             Answer::Unsat => Outcome::Unsat(session.core(assumptions)),
@@ -164,7 +176,8 @@ impl PySolver {
             return Err(PyRuntimeError::new_err(message));
         }
         let copies = session.copy(assumptions);
-        let proof = self.signals.listen(|| session.solver.prove(&copies, &self.limits));
+        let limits = *lock(&self.limits);
+        let proof = self.signals.listen(|| session.solver.prove(&copies, &limits));
         let proof = proof
             .map_err(|reason| PyRuntimeError::new_err(format!("there is no proof: {reason}")))?;
         Ok(proof.show(session.solver.terms()).to_string())
@@ -207,8 +220,7 @@ impl PySolver {
         megabytes: Option<usize>,
         cores: bool,
     ) -> PyResult<PySolver> {
-        let time = seconds.map(Duration::try_from_secs_f64).transpose();
-        let time = time.map_err(|error| PyValueError::new_err(format!("seconds: {error}")))?;
+        let limits = Mutex::new(limits(seconds, steps, megabytes)?);
         let signals = Arc::<Signals>::default();
         let mut solver = Solver::new();
         solver.set_interrupt({
@@ -222,8 +234,19 @@ impl PySolver {
             levels: Vec::new(),
             moment: 0,
         };
-        let limits = Limits { steps, time, bytes: megabytes.map(|megabytes| megabytes << 20) };
         Ok(PySolver { session: Mutex::new(session), signals, limits, has_cores: cores })
+    }
+
+    /// Change the limits for the questions from now on. One that isn't named is gone.
+    #[pyo3(signature = (*, seconds = None, steps = None, megabytes = None))]
+    fn limit(
+        &self,
+        seconds: Option<f64>,
+        steps: Option<u64>,
+        megabytes: Option<usize>,
+    ) -> PyResult<()> {
+        *lock(&self.limits) = limits(seconds, steps, megabytes)?;
+        Ok(())
     }
 
     /// Say that these formulas are true.
