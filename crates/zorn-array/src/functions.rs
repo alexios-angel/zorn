@@ -3,9 +3,7 @@
 use std::collections::hash_map::Entry;
 
 use rustc_hash::FxHashMap;
-use zorn_term::{Evaluator, Op, Term, Terms};
-
-use crate::Lemma;
+use zorn_term::{Evaluator, Lemma, Op, Term, Terms};
 
 /// Compare function applications in a model that has a value of its own for each of
 /// them. Returns the pairs that have equal arguments but different results.

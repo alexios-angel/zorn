@@ -1,10 +1,9 @@
 //! The two ways to turn formulas into clauses: a fast one, and one that gives a proof.
 
-use zorn_array::Lemma;
 use zorn_bv::Circuits;
 use zorn_proof::{Context, Textbook};
 use zorn_sat::{Lit, Solver, Stop};
-use zorn_term::{Term, Terms, Value};
+use zorn_term::{Lemma, Term, Terms, Value};
 
 /// Turns formulas and bit-vectors into clauses for a SAT solver.
 pub(crate) trait Encoder: Default {
@@ -16,13 +15,14 @@ pub(crate) trait Encoder: Default {
         formula: Term,
     ) -> Result<Lit, Stop>;
 
-    /// Say that one of the lemma's formulas is true. They are simplified first, if `simplify`.
+    /// Say that one of the lemma's formulas is true. Those get into
+    /// their simplest form first for which `is_simplified` is true.
     fn lemma(
         &mut self,
         cx: &mut Context<'_>,
         sat: &mut Solver,
         lemma: &Lemma,
-        simplify: bool,
+        is_simplified: fn(&Terms, Term) -> bool,
     ) -> Result<(), Stop>;
 
     /// Meet a term and its parts, without saying anything about them.
@@ -54,11 +54,14 @@ impl Encoder for Circuits {
         cx: &mut Context<'_>,
         sat: &mut Solver,
         lemma: &Lemma,
-        simplify: bool,
+        is_simplified: fn(&Terms, Term) -> bool,
     ) -> Result<(), Stop> {
         let mut clause = Vec::with_capacity(lemma.clause.len());
         for &formula in &lemma.clause {
-            let formula = if simplify { cx.rewriter.rewrite(cx.terms, formula) } else { formula };
+            let formula = match is_simplified(cx.terms, formula) {
+                true => cx.rewriter.rewrite(cx.terms, formula),
+                false => formula,
+            };
             clause.push(Encoder::literal(self, cx, sat, formula)?);
         }
         sat.add_clause(&clause);
@@ -97,9 +100,9 @@ impl Encoder for Textbook {
         cx: &mut Context<'_>,
         sat: &mut Solver,
         lemma: &Lemma,
-        simplify: bool,
+        is_simplified: fn(&Terms, Term) -> bool,
     ) -> Result<(), Stop> {
-        self.clause(cx, sat, lemma.rule, &lemma.clause, simplify)
+        self.clause(cx, sat, lemma.rule, &lemma.clause, is_simplified)
     }
 
     fn build(&mut self, cx: &mut Context<'_>, sat: &mut Solver, term: Term) -> Result<(), Stop> {

@@ -5,12 +5,11 @@
 //! model says for which values it isn't, and those instances become lemmas.
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use zorn_array::Lemma;
 use zorn_bv::Circuits;
 use zorn_proof::Context;
 use zorn_quant::{Ground, Match, Tables, choose, has_elements_as_places, triggers};
 use zorn_sat::Budget;
-use zorn_term::{Evaluator, Model, Op, Sort, SortKind, Term, Terms, Value};
+use zorn_term::{Evaluator, Lemma, Model, Op, Sort, SortKind, Term, Terms, Value};
 
 use super::Engine;
 use crate::answer::Reason;
@@ -375,7 +374,7 @@ impl Engine<Circuits> {
         let meaning = cx.rewriter.rewrite(cx.terms, clause[1]);
         self.meanings.entry(quantifier).or_default().push(meaning);
         self.num_lemmas += 1;
-        self.add_lemma(cx, &Lemma { rule, clause }, true)?;
+        self.add_lemma(cx, &Lemma { rule, clause }, |_, _| true)?;
         self.meet_leaves(cx)?;
         Ok(meaning)
     }

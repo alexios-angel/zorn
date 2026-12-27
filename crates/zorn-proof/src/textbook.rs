@@ -79,10 +79,10 @@ impl Textbook {
         sat: &mut Solver,
         rule: &'static str,
         formulas: &[Term],
-        simplify: bool,
+        is_simplified: fn(&Terms, Term) -> bool,
     ) -> Result<(), Stop> {
         let step = self.step(rule, formulas.into(), Vec::new());
-        self.lemma(cx, sat, step, simplify)
+        self.lemma(cx, sat, step, is_simplified)
     }
 
     /// Say what a quantified formula means for some terms: that it is true for them if it's true
@@ -105,7 +105,7 @@ impl Textbook {
         };
         let args = chosen.iter().map(|&term| Arg::Term(term)).collect();
         let step = self.proof.add(Step { clause, rule, premises: Vec::new(), args });
-        self.lemma(cx, sat, step, true)
+        self.lemma(cx, sat, step, |_, _| true)
     }
 
     /// Give the clause of a step to the SAT solver, whatever its formulas are.
@@ -113,12 +113,10 @@ impl Textbook {
         &mut self,
         cx: &mut Context<'_>,
         sat: &mut Solver,
-        mut step: StepId,
-        simplify: bool,
+        step: StepId,
+        is_simplified: fn(&Terms, Term) -> bool,
     ) -> Result<(), Stop> {
-        if simplify {
-            step = self.simplified(cx, step);
-        }
+        let step = self.simplified(cx, step, is_simplified);
         for formula in self.proof.steps()[step as usize].clause.clone() {
             self.literal(cx, sat, formula)?;
         }
@@ -126,14 +124,22 @@ impl Textbook {
         Ok(())
     }
 
-    /// The step for the same clause with simplified formulas.
-    fn simplified(&mut self, cx: &mut Context<'_>, step: StepId) -> StepId {
+    /// The step for the same clause, in which those formulas are simplified.
+    fn simplified(
+        &mut self,
+        cx: &mut Context<'_>,
+        step: StepId,
+        is_simplified: fn(&Terms, Term) -> bool,
+    ) -> StepId {
         let mut premises = vec![step];
         let mut clause = self.proof.steps()[step as usize].clause.clone();
         // A lemma can name a condition twice, and one reason for it is enough.
         clause.sort_unstable();
         clause.dedup();
         for formula in &mut clause {
+            if !is_simplified(cx.terms, *formula) {
+                continue;
+            }
             let simple = cx.rewriter.rewrite(cx.terms, *formula);
             // Two negations make no difference for a literal.
             if signed(cx.terms, simple) == signed(cx.terms, *formula) {

@@ -9,14 +9,14 @@ mod quantifiers;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_arith::comparison;
-use zorn_array::{Clash, Lemma, Parts, check_arrays, congruence, difference, wrong_applications};
+use zorn_array::{Clash, Parts, check_arrays, congruence, difference, wrong_applications};
 use zorn_bv::Circuits;
 use zorn_euf::shared_equations;
 use zorn_proof::{Context, Proof, Textbook};
 use zorn_rewrite::Facts;
 use zorn_sat::{Lit, Outcome};
 use zorn_term::{
-    Bits, Evaluator, Function, Model, Op, Rational, Sort, SortKind, Term, Terms, Value,
+    Bits, Evaluator, Function, Lemma, Model, Op, Rational, Sort, SortKind, Term, Terms, Value,
 };
 
 use crate::answer::Reason;
@@ -176,7 +176,7 @@ impl<E: Encoder> Engine<E> {
         self.meet_args(cx, equation)?;
         let lemma = difference(cx.terms, equation);
         self.meanings.insert(equation, vec![cx.rewriter.rewrite(cx.terms, lemma.clause[1])]);
-        self.add_lemma(cx, &lemma, true)
+        self.add_lemma(cx, &lemma, |_, _| true)
     }
 
     /// Bind the literal of a comparison to a bound on a sum.
@@ -199,9 +199,9 @@ impl<E: Encoder> Engine<E> {
         let meaning = [low, high].map(|side| cx.rewriter.rewrite(cx.terms, side));
         self.meanings.insert(equal, meaning.into());
         let clauses = [vec![not_equal, low], vec![not_equal, high], vec![equal, not_low, not_high]];
-        clauses
-            .into_iter()
-            .try_for_each(|clause| self.add_lemma(cx, &Lemma { rule: "la_equality", clause }, true))
+        clauses.into_iter().try_for_each(|clause| {
+            self.add_lemma(cx, &Lemma { rule: "la_equality", clause }, |_, _| true)
+        })
     }
 
     /// Add an unknown number, and say what it is if the simplex method can't know.
@@ -219,7 +219,7 @@ impl<E: Encoder> Engine<E> {
         let simple = |&formula: &Term| cx.rewriter.rewrite(cx.terms, formula);
         self.meanings.insert(term, clauses.iter().flatten().map(simple).collect());
         clauses.into_iter().try_for_each(|clause| {
-            self.add_lemma(cx, &Lemma { rule: "la_definition", clause }, true)
+            self.add_lemma(cx, &Lemma { rule: "la_definition", clause }, |_, _| true)
         })
     }
 
@@ -327,7 +327,7 @@ impl<E: Encoder> Engine<E> {
             let equal = cx.terms.make(Op::Eq, &[choice, term]);
             // This isn't simplified: the rewriter knows what a choice means, and would
             // make a formula of it that says nothing about this one.
-            self.add_lemma(cx, &Lemma { rule, clause: vec![unless, equal] }, false)?;
+            self.add_lemma(cx, &Lemma { rule, clause: vec![unless, equal] }, |_, _| false)?;
         }
         Ok(())
     }
@@ -367,7 +367,7 @@ impl<E: Encoder> Engine<E> {
         }
         self.num_lemmas += lemmas.len() as u64;
         for lemma in &lemmas {
-            self.add_lemma(cx, lemma, true)?;
+            self.add_lemma(cx, lemma, |_, _| true)?;
             self.meet_leaves(cx)?;
         }
         Ok(Some(lemmas.into_iter().flat_map(|lemma| lemma.clause).collect()))
@@ -402,10 +402,10 @@ impl<E: Encoder> Engine<E> {
         &mut self,
         cx: &mut Context<'_>,
         lemma: &Lemma,
-        simplify: bool,
+        is_simplified: fn(&Terms, Term) -> bool,
     ) -> Result<(), Reason> {
         self.count_bytes(cx);
-        Ok(self.encoder.lemma(cx, &mut self.sat, lemma, simplify)?)
+        Ok(self.encoder.lemma(cx, &mut self.sat, lemma, is_simplified)?)
     }
 
     /// The value that the search found for an unknown.

@@ -12,10 +12,8 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use zorn_term::{
-    ArrayValue, Bits, Evaluator, Op, Sort, SortKind, Term, Terms, Value, default_value,
+    ArrayValue, Bits, Evaluator, Lemma, Op, Sort, SortKind, Term, Terms, Value, default_value,
 };
-
-use crate::Lemma;
 
 /// The rule for lemmas about reads and writes.
 pub const READ: &str = "array_read";
