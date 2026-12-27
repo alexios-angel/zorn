@@ -23,6 +23,7 @@ mod rational;
 mod sort;
 mod terms;
 mod typing;
+mod undo;
 
 pub use bits::Bits;
 pub use copies::Copies;

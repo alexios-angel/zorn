@@ -1,7 +1,7 @@
 //! Making quantifiers simpler, or getting rid of them.
 
 use rustc_hash::FxHashSet;
-use zorn_term::{Op, Sort, Term, Terms};
+use zorn_term::{Op, SortKind, Term, Terms};
 
 use crate::linear::solve_equation;
 
@@ -97,13 +97,26 @@ fn known_variable(terms: &mut Terms, vars: &[Term], part: Term) -> Option<(Term,
             let is_known = |terms: &Terms, &(var, value): &(Term, Term)| {
                 vars.contains(&var) && !variables(terms, value).contains(&var)
             };
-            let mut pairs = vec![(a, b), (b, a)];
-            if matches!(terms.sort(a), Sort::INT | Sort::REAL) {
-                pairs = solve_equation(terms, a, b, |_, term| vars.contains(&term));
-            }
-            pairs.into_iter().find(|pair| is_known(terms, pair))
+            solutions(terms, vars, a, b).into_iter().find(|pair| is_known(terms, pair))
         }
         _ => None,
+    }
+}
+
+/// What the sides of an equation are, and what its variables are if it can be solved for them.
+fn solutions(terms: &mut Terms, vars: &[Term], a: Term, b: Term) -> Vec<(Term, Term)> {
+    match terms.sort_kind(terms.sort(a)) {
+        SortKind::Int | SortKind::Real => {
+            solve_equation(terms, a, b, |_, term| vars.contains(&term))
+        }
+        SortKind::BitVec(_) => {
+            let solve = |&var: &Term| {
+                let value = terms.undo(a, b, var).or_else(|| terms.undo(b, a, var))?;
+                Some((var, value))
+            };
+            vars.iter().filter_map(solve).collect()
+        }
+        _ => vec![(a, b), (b, a)],
     }
 }
 
@@ -140,6 +153,17 @@ mod tests {
         // One variable leads to the other.
         let body = terms.make(Op::And, &[is_a, is_x, less]);
         assert_eq!(simple(&mut terms, Op::Exists, &[x, y], body), known);
+    }
+
+    #[test]
+    fn a_sum_of_bits_is_solved() {
+        let mut terms = Terms::new();
+        let sort = terms.bit_vec_sort(8);
+        let [x, a, b] = ["x", "a", "b"].map(|name| terms.constant(name, sort));
+        let sum = terms.make(Op::BvAdd, &[x, a]);
+        let equal = terms.make(Op::Eq, &[sum, b]);
+        let yes = terms.bool(true);
+        assert_eq!(simple(&mut terms, Op::Exists, &[x], equal), yes);
     }
 
     #[test]
