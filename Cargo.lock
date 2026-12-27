@@ -590,6 +590,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zorn-horn"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+ "zorn-rewrite",
+ "zorn-sat",
+ "zorn-smtlib",
+ "zorn-solver",
+ "zorn-term",
+]
+
+[[package]]
 name = "zorn-opt"
 version = "0.1.0"
 dependencies = [

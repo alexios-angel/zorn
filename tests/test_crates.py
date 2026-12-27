@@ -21,6 +21,7 @@ USES = {
     "zorn-quant": "term",
     "zorn-proof": "arith rewrite sat smtlib term",
     "zorn-opt": "sat solver term",
+    "zorn-horn": "rewrite sat solver term",
     "zorn-solver": "arith array bv data euf fp proof quant rewrite sat term",
     "zorn-check": "proof rewrite smtlib term",
     "zorn-cli": "opt sat smtlib solver term",

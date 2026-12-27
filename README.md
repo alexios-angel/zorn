@@ -185,6 +185,7 @@ pre-commit install
 | `zorn-proof` | proofs: a simpler way to clauses, with a reason for each |
 | `zorn-solver` | sessions that bring all of these together |
 | `zorn-opt` | the best model: goals, and formulas that should be true if possible |
+| `zorn-horn` | Horn clauses: what unknown predicates, such as loop invariants, have to mean |
 | `zorn-check` | checks models and proofs, with no code from the search |
 | `zorn-cli` | the `zorn` command |
 | `zorn-py` | the compiled half of the Python package |
