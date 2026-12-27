@@ -165,11 +165,18 @@ impl From<BigInt> for Rational {
 /// Machine numbers have fewer than 64 bits beside the sign, so no product of two of them, and
 /// no sum of two products, is too large for `i128`.
 macro_rules! operator {
-    ($trait:ident, $method:ident, |$a:ident, $b:ident, $c:ident, $d:ident| $numer:expr, $denom:expr) => {
+    ($trait:ident, $method:ident, $whole:ident, |$a:ident, $b:ident, $c:ident, $d:ident| $numer:expr, $denom:expr) => {
         impl $trait for &Rational {
             type Output = Rational;
 
+            #[inline]
             fn $method(self, other: &Rational) -> Rational {
+                // Most numbers are whole.
+                if let (Small(a, 1), Small(c, 1)) = (&self.0, &other.0)
+                    && let Some(result) = a.$whole(*c)
+                {
+                    return Rational(Small(result, 1));
+                }
                 if let (Small(a, b), Small(c, d)) = (&self.0, &other.0) {
                     let ($a, $b) = (i128::from(*a), i128::from(*b));
                     let ($c, $d) = (i128::from(*c), i128::from(*d));
@@ -181,9 +188,9 @@ macro_rules! operator {
     };
 }
 
-operator!(Add, add, |a, b, c, d| a * d + c * b, b * d);
-operator!(Sub, sub, |a, b, c, d| a * d - c * b, b * d);
-operator!(Mul, mul, |a, b, c, d| a * c, b * d);
+operator!(Add, add, checked_add, |a, b, c, d| a * d + c * b, b * d);
+operator!(Sub, sub, checked_sub, |a, b, c, d| a * d - c * b, b * d);
+operator!(Mul, mul, checked_mul, |a, b, c, d| a * c, b * d);
 
 impl Div for &Rational {
     type Output = Rational;
