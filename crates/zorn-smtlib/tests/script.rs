@@ -70,6 +70,11 @@ fn terms_survive_printing_and_reading() {
     // The same number can be written in several ways.
     let numbers = "(assert (= x #b00001111 (_ bv15 8) #x0F))";
     assert_eq!(session.assertions(numbers), ["(= x #x0f #x0f #x0f)"]);
+    for name in ["bvudiv", "bvurem", "bvsdiv", "bvsrem", "bvsmod"] {
+        let printed_by_z3 = format!("(assert (= x ({name}_i x y)))");
+        assert_eq!(session.assertions(&printed_by_z3), [format!("(= x ({name} x y))")]);
+    }
+    assert!(session.error("(assert (= x (bvadd_i x y)))").contains("unknown"));
 }
 
 #[test]

@@ -330,7 +330,7 @@ impl<'t> TermReader<'_, 't> {
             return Ok(Head::Meaning(Meaning::Function(self.terms.by_zero(op))));
         }
         match Op::from_name(name)
-            .or_else(|| short_name(name))
+            .or_else(|| short_name(name).or_else(|| name_in_z3(name)))
             .filter(|op| self.is_proof || !op.is_for_proofs())
         {
             Some(op) if op.num_params() == params.len() => Ok(Head::Op(op, params)),
@@ -687,4 +687,11 @@ pub(crate) fn to_real(terms: &mut Terms, term: Term) -> Term {
         Some(number) => terms.number(Sort::REAL, &number),
         None => terms.make(Op::ToReal, &[term]),
     }
+}
+
+/// Z3 writes these names for divisions when it prints its own formulas. They mean what the
+/// standard says, also for a division by 0.
+fn name_in_z3(name: &str) -> Option<Op> {
+    let divisions = [Op::BvUdiv, Op::BvUrem, Op::BvSdiv, Op::BvSrem, Op::BvSmod];
+    divisions.into_iter().find(|op| name.strip_suffix("_i") == Some(op.name()))
 }
