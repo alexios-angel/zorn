@@ -67,3 +67,26 @@ impl Point {
         room.min(most)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A bound for a whole number: its limit, the step away from it, and the first whole numbers
+    /// from there on upwards and downwards.
+    #[test]
+    fn a_bound_of_a_whole_number_is_the_next_whole_one() {
+        for (halves, step, up, down) in [
+            (4, 0, 2, 2),
+            (4, 1, 3, 2),
+            (4, -1, 2, 1),
+            (5, 0, 3, 2),
+            (5, 1, 3, 2),
+            (-5, -1, -2, -3),
+        ] {
+            let point = Point::new(&Rational::from(halves) / &Rational::from(2), step);
+            assert_eq!(point.rounded(Side::Lower), Point::new(up.into(), 0), "{point:?}");
+            assert_eq!(point.rounded(Side::Upper), Point::new(down.into(), 0), "{point:?}");
+        }
+    }
+}
