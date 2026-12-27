@@ -39,10 +39,11 @@ def with_requests(script: list[Node]) -> tuple[str, int]:
     return "\n".join(lines), len(requests)
 
 
-def wrong_reply(script: str, replies: str) -> list[str]:
-    """Let zorn-check go through the models and proofs. Returns the kind of a wrong one.
+def check_replies(script: str, replies: str) -> Counter[str]:
+    """Let zorn-check go through the models and proofs, and count the kinds of wrong ones.
 
-    Models that it can't be certain about are counted too, but aren't faults.
+    Models that it can't be certain about are counted too, and proofs that zorn refuses. These
+    aren't faults.
     """
     with tempfile.TemporaryDirectory() as folder:
         files = [Path(folder, "script.smt2"), Path(folder, "replies")]
@@ -51,8 +52,10 @@ def wrong_reply(script: str, replies: str) -> list[str]:
         command = [RELEASE / "zorn-check", *files]
         result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode == 0:
-        return ["open model"] * int(result.stdout.split(" open models")[0].split()[-1])
-    return [kind for kind in UNCHECKED if kind in result.stdout][:1] or UNCHECKED[-1:]
+        kinds = {"open model": " open models", "refused proof": " proofs refused"}
+        before = {kind: result.stdout.split(text)[0] for kind, text in kinds.items()}
+        return Counter({kind: int(text.split()[-1]) for kind, text in before.items()})
+    return Counter([kind for kind in UNCHECKED if kind in result.stdout][:1] or UNCHECKED[-1:])
 
 
 def core_script(script: list[Node], cores: list[list[Node]], has_names: bool) -> str:
@@ -129,7 +132,7 @@ def examine(names: list[str], script: list[Node]) -> Counter[str]:
     if counts["unknown"]:
         counts["unsupported"] = num_unsupported(script)
         counts["unknown"] -= counts["unsupported"]
-    counts.update(wrong_reply(text, mine.text))
+    counts.update(check_replies(text, mine.text))
     counts["wrong core"] = int(not cores_are_right(judges, script, replies))
     return counts
 
