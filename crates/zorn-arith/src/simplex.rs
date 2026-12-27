@@ -99,6 +99,18 @@ impl Numbers {
         bounds.map(|bound| !bound.expect("it can't move").reason).collect()
     }
 
+    /// If a number can't get back within its bounds, the bounds that keep it outside. Each comes
+    /// with the factor that it has in the row.
+    pub(crate) fn stuck_bounds(&self, row: Place) -> Option<Vec<(Lit, Rational)>> {
+        let side = self.broken_side(self.owners[row as usize])?;
+        if self.helper(row, side, false).is_some() {
+            return None;
+        }
+        let reasons = self.why_stuck(row, side).into_iter().map(|lit| !lit);
+        let factors = self.table.rows[row as usize].iter().map(|part| part.factor.abs());
+        Some(reasons.zip(factors).collect())
+    }
+
     /// Move the number of a row to a target with the help of another one, which gets the row.
     /// Returns the number of steps that this took.
     fn exchange(&mut self, row: Place, helper: Unknown, target: &Point) -> usize {

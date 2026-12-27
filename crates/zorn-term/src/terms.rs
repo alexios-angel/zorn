@@ -70,12 +70,19 @@ pub struct Terms {
     declared: FxHashMap<Signature, Function>,
     has_floats: bool,
     has_quantifiers: bool,
+    joins_numbers: bool,
 }
 
 impl Terms {
     /// A store without terms.
     pub fn new() -> Terms {
         Terms::default()
+    }
+
+    /// A store in which `(- 1)` and `(/ 1.0 3.0)` are numbers, however they come about. That is how
+    /// SMT-LIB writes such numbers, so a reader can't tell the difference.
+    pub fn with_joined_numbers() -> Terms {
+        Terms { joins_numbers: true, ..Terms::default() }
     }
 
     /// How many different terms there are.
@@ -155,7 +162,21 @@ impl Terms {
         {
             return self.store(op, sort, params, &args);
         }
-        self.store(op, sort, params, args)
+        match self.joins_numbers.then(|| self.joined_number(op, args)).flatten() {
+            Some(number) => self.number(sort, &number),
+            None => self.store(op, sort, params, args),
+        }
+    }
+
+    fn joined_number(&self, op: Op, args: &[Term]) -> Option<Rational> {
+        match (op, args) {
+            (Op::Sub, &[a]) => Some(-&self.number_of(a)?),
+            (Op::Div, &[a, by]) => {
+                let by = self.number_of(by).filter(|by| !by.is_zero())?;
+                Some(&self.number_of(a)? / &by)
+            }
+            _ => None,
+        }
     }
 
     fn store(&mut self, op: Op, sort: Sort, params: &[u32], args: &[Term]) -> Term {
@@ -556,6 +577,22 @@ const RESERVED: [&str; 11] =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn written_numbers_are_joined_however_they_come_about() {
+        let mut terms = Terms::with_joined_numbers();
+        let x = terms.constant("x", Sort::REAL);
+        let [one, three] = [1, 3].map(|number| terms.number(Sort::REAL, &Rational::from(number)));
+        let third = terms.make(Op::Div, &[x, three]);
+        let less = terms.make(Op::Sub, &[third]);
+        let result = terms.substitute(less, &[(x, one)].into_iter().collect());
+        assert_eq!(terms.number_of(result), Some(Rational::new((-1).into(), 3.into())));
+        // The solver itself needs to know which one it was.
+        let mut terms = Terms::new();
+        let one = terms.number(Sort::REAL, &Rational::ONE);
+        let less = terms.make(Op::Sub, &[one]);
+        assert_eq!(terms.op(less), Op::Sub);
+    }
 
     #[test]
     fn equal_terms_are_stored_once() {

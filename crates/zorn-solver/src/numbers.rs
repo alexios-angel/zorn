@@ -1,6 +1,6 @@
 //! What terms about numbers mean, in comparisons that the simplex method understands.
 
-use zorn_arith::{Limit, Numbers, Unknown};
+use zorn_arith::{Numbers, Unknown};
 use zorn_term::{Linear, Op, Rational, Sort, Term, Terms};
 
 use rustc_hash::FxHashMap;
@@ -81,21 +81,6 @@ impl NumberTerms {
         let limit = terms.number(Sort::INT, &value.floor());
         Some(terms.make(Op::Le, &[sum, limit]))
     }
-}
-
-/// A comparison as a sum of unknown numbers with a limit from above.
-pub(crate) fn comparison(terms: &Terms, formula: Term) -> (Vec<(Term, Rational)>, Limit) {
-    let args = terms.args(formula);
-    let mut sum = Linear::of(terms, args[0]);
-    sum.add(terms, args[1], &Rational::from(-1));
-    sum.tidy();
-    sum.parts.iter_mut().for_each(|(term, _)| *term = unconverted(terms, *term));
-    (sum.parts, Limit { number: -&sum.constant, is_strict: terms.op(formula) == Op::Lt })
-}
-
-/// A whole number is the same number as a real one.
-fn unconverted(terms: &Terms, term: Term) -> Term {
-    if terms.op(term) == Op::ToReal { terms.args(term)[0] } else { term }
 }
 
 /// Whether a term is an unknown number, and not a sum of others.

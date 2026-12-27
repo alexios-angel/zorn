@@ -57,7 +57,8 @@ impl fmt::Display for Checked {
 
 /// Check every reply of a script that can be checked. An error says what is wrong.
 pub fn check_replies(script: &str, replies: &str) -> Result<Checked, String> {
-    let mut replay = Replay { replies: items(replies).collect(), ..Replay::default() };
+    let (terms, replies) = (Terms::with_joined_numbers(), items(replies).collect());
+    let mut replay = Replay { terms, replies, ..Replay::default() };
     replay.replies.reverse();
     let mut reader = Reader::new(script.as_bytes());
     while let Some(chunk) = reader.next_chunk().map_err(|error| error.to_string())? {

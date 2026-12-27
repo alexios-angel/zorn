@@ -6,14 +6,14 @@ use std::collections::{HashMap, HashSet};
 
 use zorn_proof::circuit;
 use zorn_smtlib::Script;
-use zorn_term::{Op, SortKind, Term, Terms};
+use zorn_term::{Op, Rational, SortKind, Term, Terms};
 
 use crate::arrays::is_read;
-use crate::polynomial;
 use crate::replay::inside;
 use crate::rewriting::{
     is_commuted, is_definition, is_evaluation, is_rewrite, is_same_conjunction, unquoted,
 };
+use crate::{numbers, polynomial};
 
 /// Check that a proof derives a contradiction from these formulas. It can use all names of
 /// the script.
@@ -83,7 +83,11 @@ impl<'p> Checker<'_, 'p> {
         let known = premises.iter().map(|name| self.clauses.get(name).cloned());
         let premises: Option<Vec<Vec<Term>>> = known.collect();
         let premises = premises.ok_or("a premise comes later, or never")?;
-        let is_right = match self.is_right_clause(rule, &clause, &premises) {
+        let is_right = match self.is_right_lemma(rule, &clause, &args)? {
+            Some(is_right) => Some(is_right),
+            None => self.is_right_clause(rule, &clause, &premises),
+        };
+        let is_right = match is_right {
             Some(is_right) => is_right,
             None => self.is_right_equation(rule, &clause, &premises, &args)?,
         };
@@ -131,6 +135,28 @@ impl<'p> Checker<'_, 'p> {
         })
     }
 
+    /// Whether a rule about the meaning of numbers allows this step. There is no answer for
+    /// other rules.
+    fn is_right_lemma(
+        &mut self,
+        rule: &str,
+        clause: &[Term],
+        args: &[&str],
+    ) -> Result<Option<bool>, String> {
+        Ok(Some(match rule {
+            "la_generic" => {
+                let args = self.term_list(args)?;
+                let factors = args.iter().map(|&arg| self.terms.number_of(arg));
+                let factors: Option<Vec<Rational>> = factors.collect();
+                let factors = factors.ok_or("a factor isn't a number")?;
+                numbers::is_contradiction(self.terms, clause, &factors)?
+            }
+            "la_equality" => numbers::is_equality(self.terms, clause),
+            "la_definition" => numbers::is_definition(self.terms, clause),
+            _ => return Ok(None),
+        }))
+    }
+
     /// Whether a rule that derives an equation, if need be from others, allows this step.
     fn is_right_equation(
         &mut self,
@@ -158,6 +184,7 @@ impl<'p> Checker<'_, 'p> {
             "define" => is_definition(self.terms, a, b),
             "conjunction" => is_same_conjunction(self.terms, a, b),
             "commute" => is_commuted(self.terms, a, b),
+            "number" => numbers::is_same(self.terms, a, b)?,
             "polynomial" => polynomial::same(self.terms, a, b)?,
             "rewrite" => {
                 let [name, letters @ ..] = args else { return Err("there is no name".into()) };
@@ -317,12 +344,18 @@ impl<'p> Checker<'_, 'p> {
             && self.terms.args(a).len() == self.terms.args(b).len()
     }
 
-    /// Whether two terms are the same, apart from arguments that the premises say are equal.
-    fn is_replacement(&self, [a, b]: [Term; 2], premises: &[[Term; 2]]) -> bool {
-        let pairs = self.terms.args(a).iter().zip(self.terms.args(b));
-        let changed: Vec<[Term; 2]> =
-            pairs.filter(|(a, b)| a != b).map(|(&a, &b)| [a, b]).collect();
-        self.is_same_operator(a, b) && changed == premises
+    /// Whether the second term is what the first one becomes if the premises replace arguments of
+    /// it, in their order.
+    fn is_replacement(&mut self, [a, b]: [Term; 2], premises: &[[Term; 2]]) -> bool {
+        let mut args = self.terms.args(a).to_vec();
+        // SMT-LIB writes the number -1 as `(- 1)`, like the term that it was worked out from.
+        let mut changes = premises.iter().filter(|[old, new]| old != new).peekable();
+        for arg in &mut args {
+            if let Some([_, new]) = changes.next_if(|[old, _]| old == arg) {
+                *arg = *new;
+            }
+        }
+        self.terms.with_args(a, &args) == b
     }
 
     /// `(cl (not c) (= (ite c x y) x))` or `(cl c (= (ite c x y) y))`

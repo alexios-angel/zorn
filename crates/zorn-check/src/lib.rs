@@ -7,6 +7,7 @@
 mod arrays;
 pub mod lrat;
 mod model;
+mod numbers;
 mod polynomial;
 mod proof;
 mod quantifier;

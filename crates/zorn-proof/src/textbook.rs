@@ -3,9 +3,10 @@
 use std::{mem, slice};
 
 use rustc_hash::FxHashMap;
+use zorn_arith::farkas_factors;
 use zorn_rewrite::Rewriter;
 use zorn_sat::{Budget, Lit, Origin, Solver, Stop};
-use zorn_term::{Bits, Op, SortKind, Term, Terms, Value};
+use zorn_term::{Bits, Op, Rational, Sort, SortKind, Term, Terms, Value};
 
 use crate::circuits::circuit;
 use crate::equality::{explain, signed};
@@ -362,7 +363,7 @@ impl Textbook {
                 .collect();
             let step = match found.origin {
                 Origin::Input => continue,
-                Origin::Theory => self.equality(terms, clause),
+                Origin::Theory => self.theory_clause(terms, clause),
                 Origin::Derived => self.resolution(terms, clause, found.hints),
             };
             self.clauses.insert(found.id, step);
@@ -400,10 +401,13 @@ impl Textbook {
         steps
     }
 
-    /// The step for a clause that the congruence closure gave.
-    fn equality(&mut self, terms: &mut Terms, clause: Vec<Term>) -> StepId {
+    /// The step for a clause that a theory gave.
+    fn theory_clause(&mut self, terms: &mut Terms, clause: Vec<Term>) -> StepId {
         // No checker accepts a hole, so a fault doesn't stay hidden.
         let Some(axioms) = explain(terms, &clause) else {
+            if let Some(factors) = farkas_factors(terms, &clause) {
+                return self.contradicting_sum(terms, clause, factors);
+            }
             return self.step("hole", clause, Vec::new());
         };
         let mut premises: Vec<StepId> = axioms
@@ -412,6 +416,21 @@ impl Textbook {
             .collect();
         premises.reverse();
         self.step("resolution", clause, premises)
+    }
+}
+
+impl Textbook {
+    /// The step for comparisons that can't all be false. Each one comes with the number that its
+    /// opposite is multiplied with, so that the sum of all is a contradiction.
+    fn contradicting_sum(
+        &mut self,
+        terms: &mut Terms,
+        clause: Vec<Term>,
+        factors: Vec<Rational>,
+    ) -> StepId {
+        let args = factors.iter().map(|factor| Arg::Term(terms.number(Sort::REAL, factor)));
+        let args = args.collect();
+        self.proof.add(Step { clause, rule: "la_generic", premises: Vec::new(), args })
     }
 }
 
@@ -424,6 +443,7 @@ fn kind(terms: &Terms, formula: Term) -> Kind {
             _ => Kind::Leaf,
         },
         Op::BvUlt | Op::BvSlt => Kind::Relation,
+        Op::Le | Op::Lt => Kind::Leaf,
         Op::Apply | Op::Select | Op::ArrayDiff | Op::BitOf => Kind::Leaf,
         op => unreachable!("{} is rewritten before", op.name()),
     }

@@ -8,6 +8,7 @@
 mod quantifiers;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use zorn_arith::comparison;
 use zorn_array::{Clash, Lemma, Parts, check_arrays, congruence, difference, wrong_applications};
 use zorn_bv::Circuits;
 use zorn_euf::shared_equations;
@@ -20,7 +21,7 @@ use zorn_term::{
 
 use crate::answer::Reason;
 use crate::encoder::Encoder;
-use crate::numbers::{NumberTerms, comparison, definition, is_unknown_number, sides};
+use crate::numbers::{NumberTerms, definition, is_unknown_number, sides};
 use crate::simplify::Simplifier;
 use crate::theories::Theories;
 use quantifiers::Quantifier;
@@ -192,14 +193,15 @@ impl<E: Encoder> Engine<E> {
 
     /// Say that an equation of numbers is true exactly if neither side is larger.
     fn meet_number_equation(&mut self, cx: &mut Context<'_>, equal: Term) -> Result<(), Reason> {
-        let [low, high] = sides(cx.terms, equal).map(|side| cx.rewriter.rewrite(cx.terms, side));
+        let [low, high] = sides(cx.terms, equal);
         let [not_equal, not_low, not_high] =
             [equal, low, high].map(|formula| cx.terms.make(Op::Not, &[formula]));
-        self.meanings.insert(equal, vec![low, high]);
+        let meaning = [low, high].map(|side| cx.rewriter.rewrite(cx.terms, side));
+        self.meanings.insert(equal, meaning.into());
         let clauses = [vec![not_equal, low], vec![not_equal, high], vec![equal, not_low, not_high]];
-        clauses.into_iter().try_for_each(|clause| {
-            self.add_lemma(cx, &Lemma { rule: "la_equality", clause }, false)
-        })
+        clauses
+            .into_iter()
+            .try_for_each(|clause| self.add_lemma(cx, &Lemma { rule: "la_equality", clause }, true))
     }
 
     /// Add an unknown number, and say what it is if the simplex method can't know.
@@ -213,13 +215,11 @@ impl<E: Encoder> Engine<E> {
             Op::Select | Op::ArrayDiff => return self.meet_read(cx, term),
             _ => {}
         }
-        let mut clauses = definition(cx.terms, term)?;
-        for formula in clauses.iter_mut().flatten() {
-            *formula = cx.rewriter.rewrite(cx.terms, *formula);
-        }
-        self.meanings.insert(term, clauses.concat());
+        let clauses = definition(cx.terms, term)?;
+        let simple = |&formula: &Term| cx.rewriter.rewrite(cx.terms, formula);
+        self.meanings.insert(term, clauses.iter().flatten().map(simple).collect());
         clauses.into_iter().try_for_each(|clause| {
-            self.add_lemma(cx, &Lemma { rule: "la_definition", clause }, false)
+            self.add_lemma(cx, &Lemma { rule: "la_definition", clause }, true)
         })
     }
 
@@ -658,11 +658,6 @@ impl Engine<Circuits> {
 impl Engine<Textbook> {
     /// Prove that these formulas have no model.
     pub(crate) fn prove(cx: &mut Context<'_>, formulas: &[Term]) -> Result<Proof, Reason> {
-        if has_term(cx.terms, formulas, |term| {
-            matches!(cx.terms.sort(term), Sort::INT | Sort::REAL)
-        }) {
-            return Err(Reason::Unsupported("a proof about numbers".into()));
-        }
         let is_about_floats = |term| match cx.terms.sort_kind(cx.terms.sort(term)) {
             SortKind::Rounding | SortKind::Float(_) => true,
             _ => cx.terms.op(term).is_about_floats(),

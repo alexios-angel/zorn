@@ -585,6 +585,7 @@ name = "zorn-proof"
 version = "0.1.0"
 dependencies = [
  "rustc-hash",
+ "zorn-arith",
  "zorn-rewrite",
  "zorn-sat",
  "zorn-smtlib",

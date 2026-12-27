@@ -251,6 +251,13 @@ impl<'t> TermReader<'_, 't> {
         if let (Some(meaning), true) = (self.names.get(name), params.is_empty()) {
             return Ok(Head::Meaning(meaning.clone()));
         }
+        // Only a proof speaks about what a division by zero gives.
+        let mut divisions = [Op::Div, Op::IntDiv, Op::Mod].into_iter();
+        if let Some(op) = divisions.find(|&op| Terms::by_zero_name(op) == Some(name))
+            && self.is_proof
+        {
+            return Ok(Head::Meaning(Meaning::Function(self.terms.by_zero(op))));
+        }
         match Op::from_name(name)
             .or_else(|| short_name(name))
             .filter(|op| self.is_proof || !op.is_for_proofs())

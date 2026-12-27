@@ -59,6 +59,8 @@ const TERMS: &str = "
     (declare-fun z () (_ BitVec 4)) (declare-fun w () (_ BitVec 1))
     (declare-fun g ((_ BitVec 4)) (_ BitVec 4))
     (declare-fun m () (Array U U)) (declare-fun n () (Array U U)) (declare-fun d () U)
+    (declare-fun i () Int) (declare-fun j () Int) (declare-fun k () Int)
+    (declare-fun s () Real) (declare-fun t () Real)
     (assert false)";
 
 /// Whether a step is right. It stands in a proof that has nothing else to do.
@@ -512,4 +514,113 @@ fn rewriting_follows_the_table() {
     assert!(is_rewrite("\"eq-ite-not-then\" p x y (bvadd x #x1)", differ));
     let equal = "(= (= (ite p x y) z) (and (not p) (= y z)))";
     assert!(!is_rewrite("\"eq-ite-not-then\" p x y z", equal));
+}
+
+/// Rules for numbers. All of the first steps are true for all numbers.
+const NUMBERS: &[(&str, &[&str])] = &[
+    (
+        "number",
+        &[
+            "(= (+ i j (- i)) j)",
+            "(= (+ i j) i)",
+            "(= (* 2 i) (* 3 i))",
+            "(= (<= i j) (<= j i))",
+            "(= (<= i j) (< i j))",
+        ],
+    ),
+    // Only whole numbers have a next one.
+    ("number", &["(= (< i j) (<= (+ i 1) j))", "(= (< s t) (<= (+ s 1.0) t))"]),
+    ("number", &["(= (<= (* 2 i) 5) (<= i 2))", "(= (<= (* 2.0 s) 5.0) (<= s 2.0))"]),
+    ("number", &["(= (= (* 2 i) (* 2 j)) (= j i))", "(= (= (* 2 i) (* 2 j)) (= j k))"]),
+    ("number", &["(= (= (* 2 i) (+ (* 4 j) 1)) false)", "(= (= (* 2 i) (* 4 j)) false)"]),
+    ("number", &["(= (= (* 2 i) 3) false)", "(= (= (* 2.0 s) 3.0) false)"]),
+    ("number", &["(= (not (<= s t)) (< t s))", "(= (not (<= s t)) (<= t s))"]),
+    ("number", &["(= (mod i 3) (- i (* 3 (div i 3))))", "(= (mod i 3) (- i (div i 3)))"]),
+    ("number", &["(= (div (+ i 3) 3) (+ (div i 3) 1))", "(= (div (+ i 1) 3) (+ (div i 3) 1))"]),
+    ("number", &["(= (div i (- 3)) (- (div i 3)))", "(= (div i (- 3)) (div i 3))"]),
+    ("number", &["(= (div (div i 2) 3) (div i 6))", "(= (div (div i 2) 3) (div i 5))"]),
+    ("number", &["(= (* s (+ s t)) (+ (* s s) (* s t)))", "(= (* s (+ s t)) (* s t))"]),
+    ("number", &["(= (abs i) (ite (< i 0) (- i) i))", "(= (abs i) (ite (< i 0) i (- i)))"]),
+    ("number", &["(= (< i j k) (and (< i j) (< j k)))", "(= (< i j k) (and (< i j) (< i k)))"]),
+    ("number", &["(= (is_int s) (= s (to_real (to_int s))))", "(= (is_int s) (= s t))"]),
+    ("number", &["(= ((_ divisible 3) i) (= (mod i 3) 0))", "(= ((_ divisible 3) i) (= i 0))"]),
+    ("number", &["(= (to_int (+ s 1.0)) (+ (to_int s) 1))", "(= (to_int (+ s 0.5)) (to_int s))"]),
+    (
+        "la_equality",
+        &[
+            "(= i j) (not (<= i j)) (not (<= j i))",
+            "(= i j) (not (<= i j)) (not (<= i j))",
+            "(= i j) (not (<= i j)) (<= j i)",
+            "(= i j) (not (<= i j))",
+        ],
+    ),
+    ("la_equality", &["(not (= i j)) (<= j i)", "(= i j) (<= j i)", "(not (= i j)) (<= j k)"]),
+    (
+        "la_definition",
+        &[
+            "(not p) (<= (ite p i j) i)",
+            "p (<= (ite p i j) i)",
+            "(not q) (<= (ite p i j) i)",
+            "(not p) (<= (ite p i j) j)",
+        ],
+    ),
+    ("la_definition", &["p (<= j (ite p i j))", "p (<= i (ite p i j))"]),
+    (
+        "la_definition",
+        &["(<= (* 3 (div i 3)) i)", "(<= (* 2 (div i 3)) i)", "(<= (* (- 3) (div i (- 3))) i)"],
+    ),
+    (
+        "la_definition",
+        &[
+            "(< i (+ (* 3 (div i 3)) 3))",
+            "(< i (+ (* 3 (div i 3)) 2))",
+            "(< i (* 3 (div i 3)))",
+            "(< j (+ (* 3 (div i 3)) 3))",
+        ],
+    ),
+    (
+        "la_definition",
+        &[
+            "(< s (+ (to_real (to_int s)) 1.0))",
+            "(< s (+ (to_real (to_int s)) 0.5))",
+            "(< (to_real (to_int s)) s)",
+        ],
+    ),
+    ("la_definition", &["(<= (to_real (to_int s)) s)", "(<= s (to_real (to_int s)))"]),
+];
+
+#[test]
+fn steps_about_numbers_have_to_be_true() {
+    check_rules(NUMBERS);
+}
+
+/// Each clause with the factors that show that its formulas can't all be false, and whether
+/// they do.
+#[test]
+fn factors_have_to_give_a_contradiction() {
+    let chain = "(not (<= s t)) (not (<= t 1.0)) (<= s 1.0)";
+    for (clause, factors, is_expected) in [
+        (chain, "1.0 1.0 1.0", true),
+        (chain, "2.0 2.0 2.0", true),
+        (chain, "1.0 1.0 0.0", false),
+        (chain, "1.0 2.0 1.0", false),
+        (chain, "1.0 1.0", false),
+        (chain, "0.0 0.0 0.0", false),
+        // The first bound says nothing that the second one contradicts.
+        ("(not (<= s 1.0)) (not (<= s 2.0))", "1.0 (- 1.0)", false),
+        ("(not (<= s (- 1.0)))", "1.0", false),
+        // The sum is 0 <= 0, unless one of them is strict.
+        ("(not (<= s t)) (not (<= t s))", "1.0 1.0", false),
+        ("(not (<= s t)) (not (< t s))", "1.0 1.0", true),
+        ("(not (<= i j)) (<= i j)", "1.0 1.0", true),
+        ("(<= i 2) (not (< i 3))", "1.0 1.0", true),
+        ("(<= s 2.0) (not (< s 3.0))", "1.0 1.0", false),
+        ("(<= i 2) (<= 3 i)", "1.0 1.0", true),
+        ("(not (<= (+ i j) 1)) (not (<= 1 i)) (not (<= 1 j))", "1.0 1.0 1.0", true),
+        ("(not (<= (+ i j) 2)) (not (<= 1 i)) (not (<= 1 j))", "1.0 1.0 1.0", false),
+        ("(not (= i j)) (<= i j)", "1.0 1.0", false),
+    ] {
+        let step = format!("(step s0 (cl {clause}) :rule la_generic :args ({factors}))");
+        assert_eq!(is_right(&step), is_expected, "{step}");
+    }
 }

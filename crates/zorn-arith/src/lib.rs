@@ -9,8 +9,10 @@ mod bounds;
 mod imply;
 mod patch;
 mod point;
+mod proof;
 mod simplex;
 mod split;
 mod table;
 
 pub use bounds::{Limit, Numbers, Unknown};
+pub use proof::{comparison, farkas_factors};

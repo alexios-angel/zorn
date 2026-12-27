@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 rustc-hash.workspace = true
+zorn-arith.workspace = true
 zorn-rewrite.workspace = true
 zorn-sat.workspace = true
 zorn-smtlib.workspace = true

@@ -229,7 +229,7 @@ impl Numbers {
     }
 
     /// Use the literals that became true since the last time.
-    fn take_pending(&mut self) -> Result<(), Halt> {
+    pub(crate) fn take_pending(&mut self) -> Result<(), Halt> {
         while let Some((lit, level)) = self.pending.pop_front() {
             while self.levels.len() < level as usize {
                 self.levels.push((self.undo.len(), self.reasons.len()));
