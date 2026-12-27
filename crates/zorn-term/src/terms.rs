@@ -330,9 +330,19 @@ impl Terms {
 
     /// A new constant that differs from all others, even from one with its name.
     pub fn fresh(&mut self, name: &str, sort: Sort) -> Term {
-        let function =
-            self.add_function(Signature { name: name.into(), params: [].into(), result: sort });
+        let function = self.fresh_function(name, &[], sort);
         self.apply(function, &[]).expect("a constant takes no arguments")
+    }
+
+    /// A new function that differs from all others, even from one with its name and sorts.
+    pub fn fresh_function(&mut self, name: &str, params: &[Sort], result: Sort) -> Function {
+        self.add_function(Signature { name: name.into(), params: params.into(), result })
+    }
+
+    /// Whether others can have the same name and sorts as this function. So these aren't enough
+    /// to tell it apart. That goes for the functions of datatypes too.
+    pub fn is_fresh(&self, function: Function) -> bool {
+        self.known(self.signature(function)) != Some(function)
     }
 
     /// The sort `(_ BitVec width)`.

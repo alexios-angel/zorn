@@ -411,5 +411,7 @@ fn plain_function(terms: &mut Terms, function: Function) -> Function {
     if params == *signature.params && result == signature.result {
         return function;
     }
-    terms.declare(&format!("{}{}", Terms::BITS_OF, signature.name), &params, result)
+    let name = format!("{}{}", Terms::BITS_OF, signature.name);
+    let declare = if terms.is_fresh(function) { Terms::fresh_function } else { Terms::declare };
+    declare(terms, &name, &params, result)
 }

@@ -2,6 +2,7 @@
 
 use zorn_smtlib::{Command, Reader, Script};
 use zorn_solver::{Answer, Limits, Reason, Solver};
+use zorn_term::{Format, Op};
 
 /// Ask whether formulas can be true together. The model is checked on the way.
 fn answer(formulas: &str) -> Answer {
@@ -78,4 +79,15 @@ fn what_is_missing_has_a_name() {
     ] {
         assert_eq!(answer(formulas), Answer::Unknown(Reason::Unsupported(name.into())));
     }
+}
+
+/// Constants from [`zorn_term::Terms::fresh`] can have the same name, and so do their bits.
+#[test]
+fn floats_with_the_same_name_can_differ() {
+    let mut solver = Solver::new();
+    let terms = solver.terms_mut();
+    let sort = terms.float_sort(Format { exponent: 3, digits: 3 });
+    let [x, y] = [terms.fresh("x", sort), terms.fresh("x", sort)];
+    let differ = terms.make(Op::FpLt, &[x, y]);
+    assert_eq!(solver.check(&[differ], &Limits::default()), Answer::Sat);
 }

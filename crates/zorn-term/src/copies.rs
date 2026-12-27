@@ -66,7 +66,8 @@ impl Copies {
         if let Some(&copy) = self.functions.get(&function) {
             return copy;
         }
-        let copy = to.declare(&signature.name, &params, result);
+        let declare = if from.is_fresh(function) { Terms::fresh_function } else { Terms::declare };
+        let copy = declare(to, &signature.name, &params, result);
         self.functions.insert(function, copy);
         copy
     }
@@ -79,6 +80,14 @@ impl Copies {
     /// All sorts that were copied, each with its copy.
     pub fn sorts(&self) -> impl Iterator<Item = (Sort, Sort)> {
         self.sorts.iter().map(|(&sort, &copy)| (sort, copy))
+    }
+
+    /// Copies in the other direction, in which each copied function and sort becomes its original
+    /// again.
+    pub fn reversed(&self) -> Copies {
+        let functions = self.functions().map(|(function, copy)| (copy, function)).collect();
+        let sorts = self.sorts().map(|(sort, copy)| (copy, sort)).collect();
+        Copies { terms: FxHashMap::default(), functions, sorts }
     }
 
     fn sort(&mut self, from: &Terms, to: &mut Terms, sort: Sort) -> Sort {
@@ -148,12 +157,17 @@ mod tests {
         terms.make_indexed(Op::Extract, &[3, 0], &[named])
     }
 
-    #[test]
-    fn a_copy_says_the_same() {
-        let (mut from, mut to) = (Terms::new(), Terms::new());
-        // The numbers of sorts and functions differ between the stores.
+    /// Two stores in which the numbers of sorts and functions differ.
+    fn stores() -> (Terms, Terms) {
+        let mut to = Terms::new();
         to.bit_vec_sort(3);
         to.constant("z", Sort::BOOL);
+        (Terms::new(), to)
+    }
+
+    #[test]
+    fn a_copy_says_the_same() {
+        let (mut from, mut to) = stores();
         let original = example(&mut from);
         let mut copies = Copies::default();
         let copy = copies.term(&from, &mut to, original);
@@ -164,6 +178,40 @@ mod tests {
             copies.functions().map(|(_, copy)| &*to.signature(copy).name).collect();
         names.sort_unstable();
         assert_eq!(names, ["empty", "name"]);
+    }
+
+    #[test]
+    fn functions_with_the_same_name_can_differ() {
+        let (mut from, mut to) = stores();
+        let declared = from.constant("x", Sort::INT);
+        let [first, second] = [from.fresh("x", Sort::INT), from.fresh("x", Sort::INT)];
+        let mut copies = Copies::default();
+        let copied = [declared, first, second].map(|term| copies.term(&from, &mut to, term));
+        assert_eq!(copied[0], to.constant("x", Sort::INT));
+        assert!(copied[0] != copied[1] && copied[1] != copied[2] && copied[0] != copied[2]);
+        // The way back leads to the originals.
+        let mut back = copies.reversed();
+        let originals = copied.map(|copy| back.term(&to, &mut from, copy));
+        assert_eq!(originals, [declared, first, second]);
+    }
+
+    #[test]
+    fn the_way_back_leads_to_the_same_datatype() {
+        let (mut from, mut to) = stores();
+        let sort = from.new_datatype("Tree", &[]);
+        let node = ("node".to_string(), vec![("left".to_string(), sort)]);
+        from.set_constructors(sort, &[("leaf".to_string(), Vec::new()), node]);
+        from.finish_datatypes().unwrap();
+        let tree = from.constant("t", sort);
+        let left = from.constructors(sort)[1].fields[0];
+        let original = from.apply(left, &[tree]).unwrap();
+        let mut copies = Copies::default();
+        let copy = copies.term(&from, &mut to, original);
+        assert_eq!(copies.reversed().term(&to, &mut from, copy), original);
+        // A new constant has only the sort in common with the copies.
+        let copy = to.constant("u", to.sort(copy));
+        let original = copies.reversed().term(&to, &mut from, copy);
+        assert_eq!(from.sort(original), sort);
     }
 
     #[test]
