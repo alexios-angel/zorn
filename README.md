@@ -1,0 +1,88 @@
+# Zorn
+
+An SMT solver in pure Rust: give it formulas, and it finds values that make them true, or shows that
+there are none. The name is Z for [Z3](https://github.com/Z3Prover/z3), and Zorn's lemma, because a
+solver learns lemmas.
+
+It reads [SMT-LIB](https://smt-lib.org) from a file, or from standard input with `-in`, and takes the
+options of `z3`. Which number below 100 has a square of 49?
+
+```smt2
+(declare-const x (_ BitVec 32))
+(assert (= (bvmul x x) #x00000031))
+(assert (bvult x #x00000064))
+(check-sat)
+(get-value (x))
+```
+
+```sh
+$ cargo run --release --bin zorn -- square.smt2
+sat
+((x #x00000007))
+```
+
+`zorn formula.cnf` solves a formula in the DIMACS format, and `-proof:FILE` writes an LRAT proof for
+it. `zorn -h` lists the options.
+
+## What it can do
+
+Formulas about truth values, fixed-width integers (bit-vectors) and unknown functions, with `push`,
+`pop`, assumptions, models, unsat cores, and limits on steps, time and memory.
+
+Anything else is refused by name, with the file and the line, and the answer is `unknown`. The same
+goes for limits: `(get-info :reason-unknown)` tells which one it was. Every model is checked against
+the formulas as you wrote them before the answer is `sat`.
+
+## Work on it
+
+You need [Rust](https://rustup.rs) and [pre-commit](https://pre-commit.com). Then:
+
+```sh
+pre-commit install
+./check
+```
+
+| Crate | What is in it |
+| --- | --- |
+| `zorn-term` | terms, sorts, exact numbers, and the value of a term in a model |
+| `zorn-smtlib` | reading and printing SMT-LIB |
+| `zorn-rewrite` | simplifying terms with a table of rules |
+| `zorn-sat` | the search: a SAT solver that theories can take part in |
+| `zorn-bv` | circuits for truth values and bit-vectors |
+| `zorn-euf` | equality and unknown functions |
+| `zorn-array` | lemmas for functions, added when a model needs them |
+| `zorn-solver` | sessions that bring all of these together |
+| `zorn-check` | checks proofs, and shares no code with the solver |
+| `zorn-cli` | the `zorn` command |
+
+No theory knows another, and nothing compiles or links C.
+
+### Add a rewrite rule
+
+Add a line to the table in [rules.rs](crates/zorn-rewrite/src/rules.rs), with a name, a pattern, a
+result, and a condition that can stay empty:
+
+```rust
+("bvand-same", "(bvand x x)", "x", ""),
+```
+
+`cargo test -p zorn-rewrite` tries it on every input at small widths. It fails if the rule is wrong,
+or if it never applies.
+
+### Add a theory
+
+1. Make a crate for it that depends on `zorn-term` and `zorn-sat`, and on no other theory.
+2. Implement [`Theory`](crates/zorn-sat/src/theory.rs). The search tells it which literals become
+   true and which are taken back. It says what follows from them, and why.
+   [`zorn-euf`](crates/zorn-euf/src/classes.rs) shows how. If the theory can only judge a finished
+   model, let it return lemmas instead, as [`zorn-array`](crates/zorn-array/src/functions.rs) does.
+3. In [engine.rs](crates/zorn-solver/src/engine.rs), `meet` decides which terms go to which theory,
+   and `model` collects the values.
+4. Compare it with the slowest and simplest version that you can write, on random formulas, as
+   [`zorn-euf`](crates/zorn-euf/tests/random.rs) does.
+
+## Licence
+
+[Apache-2.0 WITH LLVM-exception](LICENSE). Zorn continues
+[OxiZ](https://github.com/cool-japan/oxiz), whose history is in this repository. [NOTICE](NOTICE)
+names the parts that come from other projects.
