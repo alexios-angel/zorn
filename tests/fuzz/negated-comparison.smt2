@@ -1,0 +1,5 @@
+(declare-fun c2 () (_ BitVec 1))
+(declare-fun c7 () (_ BitVec 1))
+(declare-fun c8 () (_ BitVec 3))
+(assert (distinct c2 c7 (bvcomp c8 (_ bv4 3))))
+(check-sat)

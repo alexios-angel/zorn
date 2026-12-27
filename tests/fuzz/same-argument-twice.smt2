@@ -1,0 +1,8 @@
+(declare-sort U 0)
+(declare-fun a () U)
+(declare-fun b () U)
+(declare-fun p () Bool)
+(declare-fun f (U U U) (_ BitVec 4))
+(assert (not (= (f a a (ite p a b)) (f a a a))))
+(assert (or p (= a b)))
+(check-sat)

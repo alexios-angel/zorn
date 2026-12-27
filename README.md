@@ -27,11 +27,27 @@ it. `zorn -h` lists the options.
 ## What it can do
 
 Formulas about truth values, fixed-width integers (bit-vectors) and unknown functions, with `push`,
-`pop`, assumptions, models, unsat cores, and limits on steps, time and memory.
+`pop`, assumptions, models, unsat cores, proofs, and limits on steps, time and memory.
 
 Anything else is refused by name, with the file and the line, and the answer is `unknown`. The same
 goes for limits: `(get-info :reason-unknown)` tells which one it was. Every model is checked against
 the formulas as you wrote them before the answer is `sat`.
+
+## Check an answer
+
+After `unsat`, `(get-proof)` prints a proof in the
+[Alethe](https://verit.gitlabpages.uliege.be/alethe/specification.pdf) format. The few rules that
+Zorn adds to it are described in [zorn-proof](crates/zorn-proof/src/lib.rs). A second program goes
+through the proofs and models that `zorn` printed for a script, and works out each one:
+
+```sh
+$ zorn script.smt2 > replies
+$ zorn-check script.smt2 replies
+2 sat, 3 unsat, 0 unknown
+2 right models, 3 right proofs
+```
+
+An answer counts as checked only if the script asks for a model or a proof after it.
 
 ## Work on it
 
@@ -51,8 +67,9 @@ pre-commit install
 | `zorn-bv` | circuits for truth values and bit-vectors |
 | `zorn-euf` | equality and unknown functions |
 | `zorn-array` | lemmas for functions, added when a model needs them |
+| `zorn-proof` | proofs: a simpler way to clauses, with a reason for each |
 | `zorn-solver` | sessions that bring all of these together |
-| `zorn-check` | checks models and proofs. It shares only the terms with the solver: how they are stored, read and worked out |
+| `zorn-check` | checks models and proofs, with no code from the search |
 | `zorn-cli` | the `zorn` command |
 
 No theory knows another, and nothing compiles or links C.

@@ -30,6 +30,7 @@ impl Default for Settings {
             ("produce-assertions", "true"),
             ("produce-assignments", "true"),
             ("produce-models", "true"),
+            ("produce-proofs", "true"),
             ("produce-unsat-assumptions", "true"),
             ("produce-unsat-cores", "false"),
             ("regular-output-channel", "\"stdout\""),
@@ -153,72 +154,58 @@ impl<W: Write> Session<W> {
 
     /// Run one command. Returns what it has to say, if anything.
     fn execute(&mut self, command: Command) -> Result<Option<String>, String> {
-        let reply = match command {
-            Command::Declare(_) | Command::Done | Command::Exit | Command::SetLogic(_) => {
-                return Ok(None);
-            }
+        match command {
+            Command::Declare(_) | Command::Done | Command::Exit | Command::SetLogic(_) => {}
             Command::SetOption { name, value } => {
                 if name == "produce-unsat-cores" && self.solver.assertions().len() > 0 {
                     return Err(format!("{name} has to be set before the first assertion"));
                 }
-                return self.settings.set(&name, &value).map(|()| None);
+                self.settings.set(&name, &value)?;
             }
             Command::Assert { .. }
             | Command::Push(_)
             | Command::Pop(_)
             | Command::Reset
-            | Command::ResetAssertions => {
-                self.change(command);
-                return Ok(None);
-            }
+            | Command::ResetAssertions => self.change(command),
+            _ => return self.reply(command).map(Some),
+        }
+        Ok(None)
+    }
+
+    /// Reply to a command that asks for something.
+    fn reply(&mut self, command: Command) -> Result<String, String> {
+        let terms = self.solver.terms();
+        Ok(match command {
             Command::CheckSat => self.check(Vec::new()),
             Command::CheckSatAssuming(assumptions) => self.check(assumptions),
             Command::Echo(text) => text.replace("\"\"", "\""),
             Command::Eval(term) => self.show_values(&[term])?.remove(0),
             Command::GetAssertions => {
-                let terms = self.solver.terms();
                 list("\n ", self.solver.assertions().map(|formula| show_term(terms, formula)))
             }
-            Command::GetAssignment => {
-                let named = self.script.named().iter();
-                let (names, formulas): (Vec<&String>, Vec<Term>) = named
-                    .filter(|(_, term)| self.solver.terms().is_bool(*term))
-                    .map(|(name, term)| (name, *term))
-                    .unzip();
-                let pairs = names.into_iter().zip(self.show_values(&formulas)?);
-                list(" ", pairs.map(|(name, value)| format!("({} {value})", quoted(name))))
-            }
+            Command::GetAssignment => self.assignment()?,
             Command::GetInfo(name) => self.info(&name),
-            Command::GetModel => {
-                show_model(self.solver.terms(), self.model()?, self.script.functions())
-            }
+            Command::GetModel => show_model(terms, self.model()?, self.script.functions()),
             Command::GetOption(name) => {
                 self.settings.written.get(&name).map_or("unsupported", |value| value).to_string()
             }
-            Command::GetProof => return Err("proofs aren't supported".into()),
+            Command::GetProof => self.proof()?,
             Command::GetUnsatAssumptions => {
                 let core = &self.core()?.assumptions;
                 list(" ", core.iter().map(|&place| self.assumptions[place].text.clone()))
             }
-            Command::GetUnsatCore => {
-                if !self.settings.tracks_names {
-                    return Err("produce-unsat-cores has to be true for this".into());
-                }
-                let core = &self.core()?.assertions;
-                let needed = self.names.iter().filter(|(number, _)| core.contains(number));
-                list(" ", needed.map(|(_, name)| quoted(name).to_string()))
-            }
+            Command::GetUnsatCore => self.named_core()?,
             Command::GetValue(asked) => {
-                let terms: Vec<Term> = asked.iter().map(|written| written.term).collect();
-                let pairs = asked.iter().zip(self.show_values(&terms)?);
+                let asked_terms: Vec<Term> = asked.iter().map(|written| written.term).collect();
+                let pairs = asked.iter().zip(self.show_values(&asked_terms)?);
                 list("\n ", pairs.map(|(written, value)| format!("({} {value})", written.text)))
             }
             Command::Simplify(term) => {
                 let simple = self.solver.simplify(term);
                 show_term(self.solver.terms(), simple)
             }
-        };
-        Ok(Some(reply))
+            _ => unreachable!("these commands don't ask for anything"),
+        })
     }
 
     /// Run a command that changes what the next question is about.
@@ -278,6 +265,36 @@ impl<W: Write> Session<W> {
             Last::Unsat => Ok(self.solver.core()),
             _ => Err("there is no core, because the last answer isn't unsat".into()),
         }
+    }
+
+    /// The names of the assertions in the core.
+    fn named_core(&self) -> Result<String, String> {
+        if !self.settings.tracks_names {
+            return Err("produce-unsat-cores has to be true for this".into());
+        }
+        let core = &self.core()?.assertions;
+        let needed = self.names.iter().filter(|(number, _)| core.contains(number));
+        Ok(list(" ", needed.map(|(_, name)| quoted(name).to_string())))
+    }
+
+    fn proof(&mut self) -> Result<String, String> {
+        if !matches!(self.last, Last::Unsat) {
+            return Err("there is no proof, because the last answer isn't unsat".into());
+        }
+        let assumptions: Vec<Term> = self.assumptions.iter().map(|written| written.term).collect();
+        let proof = self.solver.prove(&assumptions, &self.settings.limits);
+        Ok(proof.map_err(|reason| reason.to_string())?.show(self.solver.terms()))
+    }
+
+    /// The values of the formulas that have a name.
+    fn assignment(&self) -> Result<String, String> {
+        let named = self.script.named().iter();
+        let (names, formulas): (Vec<&String>, Vec<Term>) = named
+            .filter(|(_, term)| self.solver.terms().is_bool(*term))
+            .map(|(name, term)| (name, *term))
+            .unzip();
+        let pairs = names.into_iter().zip(self.show_values(&formulas)?);
+        Ok(list(" ", pairs.map(|(name, value)| format!("({} {value})", quoted(name)))))
     }
 
     /// The values of some terms in the model.

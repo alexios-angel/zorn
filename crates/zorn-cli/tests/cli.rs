@@ -115,6 +115,30 @@ sat
 }
 
 #[test]
+fn a_proof_can_be_checked() {
+    let script = "
+        (declare-fun f ((_ BitVec 8)) (_ BitVec 8))
+        (declare-const x (_ BitVec 8))
+        (declare-const y (_ BitVec 8))
+        (assert (= (bvadd x #x01) (bvadd #x01 y)))
+        (get-proof)
+        (check-sat-assuming ((distinct (f x) (f y))))
+        (get-proof)
+        (check-sat)
+        (get-proof)";
+    let (reply, code) = run(&["-in"], script);
+    let mut missing = reply.lines().filter(|line| line.starts_with("(error"));
+    for line in [6, 10] {
+        let error =
+            format!("stdin:{line}:9: there is no proof, because the last answer isn't unsat");
+        assert_eq!(missing.next(), Some(&*format!("(error \"{error}\")")));
+    }
+    assert_eq!((missing.next(), code), (None, 1));
+    let checked = zorn_check::replay::check_replies(script, &reply).unwrap();
+    assert_eq!((checked.answers, checked.proofs), ([1, 1, 0], 1));
+}
+
+#[test]
 fn a_limit_gives_its_reason() {
     let script = format!("{HARD} (get-info :reason-unknown)");
     for (option, reason) in [
@@ -150,6 +174,30 @@ fn a_dimacs_formula_gets_a_model_or_a_proof() {
     let clauses = [[1, 2], [-1, 2], [1, -2], [-1, -2]].map(Vec::from);
     let proof = fs::read_to_string(proof).unwrap();
     assert_eq!(zorn_check::lrat::check_lrat(&clauses, &proof), Ok(vec![]));
+}
+
+/// Each of these scripts showed a fault once. Every answer has to be right, which the
+/// models and proofs tell.
+#[test]
+fn faults_dont_come_back() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fuzz");
+    let mut num_scripts = 0;
+    for file in fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        let script = fs::read_to_string(&path).unwrap();
+        let ask = |line: &str| {
+            let is_question = line.starts_with("(check-sat");
+            format!("{line}\n{}", if is_question { "(get-model) (get-proof)\n" } else { "" })
+        };
+        let script: String = script.lines().map(ask).collect();
+        let (reply, _) = run(&["-in", "-T:20"], &script);
+        let checked = zorn_check::replay::check_replies(&script, &reply)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let answers = [checked.models, checked.proofs, 0];
+        assert_eq!(checked.answers, answers, "{}", path.display());
+        num_scripts += 1;
+    }
+    assert!(num_scripts > 0, "there are no scripts");
 }
 
 /// The answers to these scripts come from other solvers. Those about sorts that aren't

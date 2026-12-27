@@ -1,0 +1,5 @@
+(declare-fun c2 () Bool)
+(declare-fun f3 (Bool) Bool)
+(assert (not (f3 c2)))
+(assert (f3 (not (f3 true))))
+(check-sat)

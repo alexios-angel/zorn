@@ -1,0 +1,5 @@
+(declare-fun c1 () Bool)
+(declare-fun c3 () (_ BitVec 1))
+(declare-fun c7 () (_ BitVec 1))
+(assert (distinct c7 (ite c1 c7 (_ bv1 1)) c3))
+(check-sat)
