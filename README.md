@@ -62,8 +62,10 @@ Python does. A number that the format can't hold is refused, and `FloatVal(0.1, 
 
 `with solver.scope():` takes back what was added inside. Ctrl-C stops a question, and so does
 `solver.cancel()` in another thread.
+
 `memory[i]` reads from an array and `memory.store(i, x)` writes to it. `parse(text)` reads formulas
-from SMT-LIB. `help(zorn)` explains the rest.
+from SMT-LIB. `ForAll([x, y], formula)` and `Exists(x, formula)` speak of all values of constants,
+and `patterns=[f(x)]` says which terms to look for. `help(zorn)` explains the rest.
 
 ### Use a program that was written for Z3
 
@@ -78,7 +80,7 @@ solve(x + y == 2, x > 0, y > 0)  # [x = 1, y = 1]
 
 Here `<`, `/` and `%` read numbers with a sign, as they do in Z3. Names and printed terms are Z3's
 as well. The values in a model, its order and the form of a simplified term can be different. What
-Zorn can't do yet, such as powers, quantifiers and tactics, isn't there or raises a `Z3Exception`.
+Zorn can't do yet, such as powers and tactics, isn't there or raises a `Z3Exception`.
 
 ## What it can do
 

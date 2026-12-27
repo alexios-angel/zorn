@@ -12,6 +12,7 @@ use crate::terms::{Function, Term, Terms};
 pub struct Copies {
     terms: FxHashMap<Term, Term>,
     functions: FxHashMap<Function, Function>,
+    sorts: FxHashMap<Sort, Sort>,
 }
 
 impl Copies {
@@ -42,45 +43,58 @@ impl Copies {
             }
             // The name of a variable isn't a function that anybody declared.
             Op::Var => {
-                let sort = copy_sort(from, to, from.sort(term));
+                let sort = self.sort(from, to, from.sort(term));
                 let name = to.declare(from.variable_name(term), &[], sort);
                 vec![from.param(term, 0), name.index()]
             }
-            Op::ConstArray => vec![copy_sort(from, to, from.sort(term)).index()],
+            Op::ConstArray => vec![self.sort(from, to, from.sort(term)).index()],
             _ => from.params(term).collect(),
         }
     }
 
     /// The copy of a function.
     pub fn function(&mut self, from: &Terms, to: &mut Terms, function: Function) -> Function {
-        *self.functions.entry(function).or_insert_with(|| {
-            let signature = from.signature(function);
-            let params: Vec<Sort> =
-                signature.params.iter().map(|&sort| copy_sort(from, to, sort)).collect();
-            let result = copy_sort(from, to, signature.result);
-            to.declare(&signature.name, &params, result)
-        })
+        if let Some(&copy) = self.functions.get(&function) {
+            return copy;
+        }
+        let signature = from.signature(function);
+        let params: Vec<Sort> =
+            signature.params.iter().map(|&sort| self.sort(from, to, sort)).collect();
+        let result = self.sort(from, to, signature.result);
+        let copy = to.declare(&signature.name, &params, result);
+        self.functions.insert(function, copy);
+        copy
     }
 
     /// All functions that were copied, each with its copy.
     pub fn functions(&self) -> impl Iterator<Item = (Function, Function)> {
         self.functions.iter().map(|(&function, &copy)| (function, copy))
     }
-}
 
-fn copy_sort(from: &Terms, to: &mut Terms, sort: Sort) -> Sort {
-    match from.sort_kind(sort) {
-        SortKind::Bool | SortKind::Int | SortKind::Real | SortKind::Rounding => sort,
-        SortKind::BitVec(width) => to.bit_vec_sort(*width),
-        SortKind::Float(format) => to.float_sort(*format),
-        SortKind::Array { index, element } => {
-            let (index, element) = (copy_sort(from, to, *index), copy_sort(from, to, *element));
-            to.array_sort(index, element)
+    /// All sorts that were copied, each with its copy.
+    pub fn sorts(&self) -> impl Iterator<Item = (Sort, Sort)> {
+        self.sorts.iter().map(|(&sort, &copy)| (sort, copy))
+    }
+
+    fn sort(&mut self, from: &Terms, to: &mut Terms, sort: Sort) -> Sort {
+        if let Some(&copy) = self.sorts.get(&sort) {
+            return copy;
         }
-        SortKind::Uninterpreted { name, args } => {
-            let args: Vec<Sort> = args.iter().map(|&arg| copy_sort(from, to, arg)).collect();
-            to.uninterpreted_sort(name, &args)
-        }
+        let copy = match from.sort_kind(sort) {
+            SortKind::Bool | SortKind::Int | SortKind::Real | SortKind::Rounding => sort,
+            SortKind::BitVec(width) => to.bit_vec_sort(*width),
+            SortKind::Float(format) => to.float_sort(*format),
+            SortKind::Array { index, element } => {
+                let (index, element) = (self.sort(from, to, *index), self.sort(from, to, *element));
+                to.array_sort(index, element)
+            }
+            SortKind::Uninterpreted { name, args } => {
+                let args: Vec<Sort> = args.iter().map(|&arg| self.sort(from, to, arg)).collect();
+                to.uninterpreted_sort(name, &args)
+            }
+        };
+        self.sorts.insert(sort, copy);
+        copy
     }
 }
 

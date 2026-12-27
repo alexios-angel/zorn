@@ -411,3 +411,42 @@ def test_names_are_not_those_of_helpers():
     assert "Z3_OP_AND" in z3.__all__
     assert not {"zorn", "guarded", "Any", "annotations", "reduce"} & set(z3.__all__)
     assert zorn.Solver is not z3.Solver
+
+
+def test_a_quantifier_is_taken_apart_as_in_z3():
+    f = z3.Function("f", z3.IntSort(), z3.IntSort(), z3.IntSort())
+    x, y = z3.Ints("x y")
+    every = z3.ForAll([x, y], f(x, y) == 0)
+    first = every.body().arg(0).arg(0)
+    assert (str(every), str(every.body())) == (
+        "ForAll([x, y], f(x, y) == 0)",
+        "f(Var(1), Var(0)) == 0",
+    )
+    assert z3.eq(first, z3.Var(1, z3.IntSort()))
+    assert (every.num_vars(), every.var_name(0), every.is_forall()) == (2, "x", True)
+    assert (z3.is_quantifier(every), z3.is_app(every), z3.is_const(first)) == (True, False, False)
+    assert str(z3.substitute_vars(every.body(), y, x + 1)) == "f(x + 1, y) == 0"
+    assert z3.Exists(x, x > y, patterns=[f(x, y)]).num_patterns() == 1
+
+
+def test_a_script_declares_no_bound_variables():
+    f = z3.Function("f", z3.IntSort(), z3.IntSort())
+    x = z3.Int("x")
+    solver = z3.Solver()
+    solver.add(z3.ForAll(x, f(x) == 0, patterns=[f(x)]))
+    assert solver.sexpr().splitlines()[0] == "(declare-fun f (Int) Int)"
+    assert solver.sexpr().count("declare-fun") == 1
+    again = z3.Solver()
+    again.from_string(solver.to_smt2())
+    assert again.check() == z3.sat
+
+
+def test_the_universe_has_elements_without_a_name():
+    sort = z3.DeclareSort("Universe")
+    a, b = z3.Consts("a b", sort)
+    solver = z3.Solver()
+    solver.add(z3.ForAll(a, z3.Exists(b, a != b)), z3.Const("c", sort) == z3.Const("d", sort))
+    assert solver.check() == z3.sat
+    universe = solver.model().get_universe(sort)
+    assert universe is not None
+    assert len(universe) == 2

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use num_bigint::BigInt;
-use pyo3::exceptions::{PyRuntimeError, PyTypeError};
+use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyString, PyTuple};
 use rustc_hash::FxHashSet;
@@ -15,7 +15,7 @@ use zorn_term::{
 
 use crate::solver::PySolver;
 use crate::store::with_store;
-use crate::term::{PyFunction, PyTerm};
+use crate::term::{PyFunction, PySort, PyTerm};
 use crate::{float, number};
 
 /// What a question led to.
@@ -152,6 +152,7 @@ impl PyModel {
             })
         } else if let Ok(term) = key.cast::<PyTerm>() {
             let term = term.get().0;
+            refuse_quantifiers(py, term)?;
             with_store(py, |store| {
                 let value = Evaluator::new(&store.terms, &self.0).value(term);
                 Plain::new(&store.terms, store.terms.sort(term), &value)
@@ -168,6 +169,11 @@ impl PyModel {
     #[getter]
     fn functions(&self) -> Vec<PyFunction> {
         self.0.functions().map(PyFunction).collect()
+    }
+
+    /// How many elements a declared sort has. They matter for quantified formulas.
+    fn size(&self, sort: &PySort) -> u32 {
+        self.0.size(sort.0)
     }
 
     /// The functions and constants in a term that have no meaning here, because nothing
@@ -218,6 +224,23 @@ impl PyModel {
 
     fn __repr__(&self, py: Python<'_>) -> String {
         self.__str__(py)
+    }
+}
+
+/// Whether a formula about all values is true can take a search of its own.
+fn refuse_quantifiers(py: Python<'_>, term: Term) -> PyResult<()> {
+    let has_quantifiers = with_store(py, |store| {
+        let (mut seen, mut found) = (FxHashSet::default(), false);
+        let terms = &store.terms;
+        terms.visit(&[term], |term| seen.insert(term), |term| found |= terms.is_quantifier(term));
+        found
+    });
+    match has_quantifiers {
+        true => Err(PyValueError::new_err(
+            "a model has no value for a formula with ForAll or Exists. Add the formula or its \
+             opposite to the solver and ask again",
+        )),
+        false => Ok(()),
     }
 }
 

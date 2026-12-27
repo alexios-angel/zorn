@@ -196,6 +196,69 @@ pub(crate) fn concat(py: Python<'_>, terms: Vec<Arg>) -> PyResult<PyTerm> {
     build(py, Op::Concat, &[], &terms)
 }
 
+/// One term or several.
+#[derive(FromPyObject)]
+pub(crate) enum OneOrMore<'py> {
+    #[pyo3(transparent)]
+    One(PyRef<'py, PyTerm>),
+    #[pyo3(transparent)]
+    Several(Vec<PyRef<'py, PyTerm>>),
+}
+
+impl OneOrMore<'_> {
+    fn list(&self) -> Vec<Term> {
+        match self {
+            OneOrMore::One(term) => vec![term.0],
+            OneOrMore::Several(terms) => terms.iter().map(|term| term.0).collect(),
+        }
+    }
+}
+
+/// Whether a formula is true for all values of these constants, as in
+/// `ForAll([x, y], f(x) + y > x)`. The solver tries the values that it needs. `patterns` tell it
+/// which: `patterns=[f(x)]` stands for every `x` that `f` is applied to. A pattern can also be a
+/// list of terms that all have to be there.
+#[pyfunction(name = "ForAll", signature = (variables, body, *, patterns = Vec::new()))]
+pub(crate) fn for_all(
+    py: Python<'_>,
+    variables: OneOrMore<'_>,
+    body: Arg,
+    patterns: Vec<OneOrMore<'_>>,
+) -> PyResult<PyTerm> {
+    quantify(py, Op::Forall, &variables, body, &patterns)
+}
+
+/// Whether there are values for these constants that make a formula true. See `ForAll`.
+#[pyfunction(name = "Exists", signature = (variables, body, *, patterns = Vec::new()))]
+pub(crate) fn exists(
+    py: Python<'_>,
+    variables: OneOrMore<'_>,
+    body: Arg,
+    patterns: Vec<OneOrMore<'_>>,
+) -> PyResult<PyTerm> {
+    quantify(py, Op::Exists, &variables, body, &patterns)
+}
+
+fn quantify(
+    py: Python<'_>,
+    op: Op,
+    variables: &OneOrMore<'_>,
+    body: Arg,
+    patterns: &[OneOrMore<'_>],
+) -> PyResult<PyTerm> {
+    with_store(py, |store| {
+        let terms = &mut store.terms;
+        let body = fit(terms, &[body], &[Some(Sort::BOOL)])?[0];
+        let patterns = patterns.iter().map(|pattern| terms.add(Op::Pattern, &[], &pattern.list()));
+        let patterns = patterns.collect::<Result<Vec<Term>, String>>();
+        let patterns = patterns.map_err(PyTypeError::new_err)?;
+        terms
+            .quantify(op, &variables.list(), body, &patterns)
+            .map(PyTerm)
+            .map_err(PyTypeError::new_err)
+    })
+}
+
 /// Apply any operator by its name in SMT-LIB, such as `apply("bvuaddo", x, y)`. The numbers
 /// that belong to the operator are `params`, as in `apply("repeat", x, params=[2])`.
 #[pyfunction(signature = (name, *args, params = Vec::new()))]
@@ -205,7 +268,8 @@ pub(crate) fn apply(
     args: Vec<Arg>,
     params: Vec<u32>,
 ) -> PyResult<PyTerm> {
-    let is_known = |op: &Op| !name.starts_with('#') && !op.is_for_proofs();
+    // A `#` is in front of names that SMT-LIB doesn't have.
+    let is_known = |op: &Op| *op == Op::Pattern || !name.starts_with('#') && !op.is_for_proofs();
     match Op::from_name(name).filter(is_known) {
         Some(op) => build(py, op, &params, &args),
         None => Err(PyValueError::new_err(format!(

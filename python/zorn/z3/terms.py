@@ -441,7 +441,11 @@ class ExprRef(AstRef):
 
     def leaf_name(self) -> str:
         """Return what is printed for a term without arguments."""
-        return self.decl().shown_name()
+        return str(self.handle) if self.op() == "#var" else self.decl().shown_name()
+
+    def free_index(self) -> int | None:
+        """Return the number of a `Var`, or nothing for other terms."""
+        return variable_index(self)
 
     def layout(self) -> Layout:
         """Return how Z3 prints it."""
@@ -980,6 +984,108 @@ class FPNumRef(FPRef):
         return float(self._value())
 
 
+class PatternRef(ExprRef):
+    """Terms that tell for which values a quantified formula is needed."""
+
+    def layout(self) -> Layout:
+        """Return the only term, or all of them as a `MultiPattern`."""
+        shown = [arg.layout() for arg in self.children()]
+        return shown[0] if len(shown) == 1 else call("MultiPattern", shown)
+
+
+class QuantifierRef(BoolRef):
+    """A formula about all values, or about some value that exists."""
+
+    def _parts(self) -> tuple[list[zorn.Term], zorn.Term, list[zorn.Term]]:
+        """Return the variables, the body and the patterns."""
+        [count], args = self.handle.params, list(self.handle.args)
+        return args[:count], args[count], args[count + 1 :]
+
+    def _open(self, term: zorn.Term) -> ExprRef:
+        """Return a part of the formula with a `Var` for each variable. The last one is `Var(0)`."""
+        variables = self._parts()[0]
+        places = range(len(variables) - 1, -1, -1)
+        pairs = [
+            (var, variable(place, var.sort)) for var, place in zip(variables, places, strict=True)
+        ]
+        return wrap(guarded(zorn.substitute, term, pairs))
+
+    def is_forall(self) -> bool:
+        """Return whether it is about all values."""
+        return self.op() == "forall"
+
+    def is_exists(self) -> bool:
+        """Return whether it is about some value."""
+        return self.op() == "exists"
+
+    def is_lambda(self) -> bool:
+        """Return `False`, because it is a formula."""
+        return False
+
+    def num_vars(self) -> int:
+        """Return how many variables it binds."""
+        return len(self._parts()[0])
+
+    def var_name(self, idx: int) -> str:
+        """Return the name of a variable."""
+        return str(self._variable(idx))
+
+    def var_sort(self, idx: int) -> Any:
+        """Return the sort of a variable."""
+        return wrap_sort(self._variable(idx).sort)
+
+    def _variable(self, idx: int) -> zorn.Term:
+        variables = self._parts()[0]
+        if not 0 <= idx < len(variables):
+            refuse(f"{self} has no variable {idx}")
+        return variables[idx]
+
+    def body(self) -> ExprRef:
+        """Return the formula inside, with `Var(0)` for the last variable."""
+        return self._open(self._parts()[1])
+
+    def children(self) -> list[ExprRef]:
+        """Return the body."""
+        return [self.body()]
+
+    def num_args(self) -> int:
+        """Return how many children there are."""
+        return 1
+
+    def arg(self, place: int) -> ExprRef:
+        """Return the body."""
+        return self.body() if place == 0 else refuse(f"{self} has no argument {place}")
+
+    def num_patterns(self) -> int:
+        """Return how many patterns were given."""
+        return len(self._parts()[2])
+
+    def pattern(self, idx: int) -> ExprRef:
+        """Return a pattern."""
+        patterns = self._parts()[2]
+        return self._open(patterns[idx]) if 0 <= idx < len(patterns) else refuse("no such pattern")
+
+    def shown_parts(self) -> tuple[list[str], ExprRef]:
+        """Return the names of the variables, and the body with these names."""
+        variables, body, _ = self._parts()
+        return [str(var) for var in variables], wrap(body)
+
+
+VARIABLE = re.compile(r"\(:var (\d+)\)")
+
+
+def variable(place: int, sort: zorn.Sort) -> zorn.Term:
+    """Return the constant that stands for a variable without its quantifier."""
+    return zorn.Const(f"(:var {place})", sort)
+
+
+def variable_index(expr: ExprRef) -> int | None:
+    """Return the number of such a variable, or nothing for other terms."""
+    function = expr.handle.function
+    found = VARIABLE.fullmatch(function.name) if function is not None else None
+    return int(found[1]) if found else None
+
+
 class FPRMRef(ExprRef):
     """A way to round."""
 
@@ -991,8 +1097,10 @@ class FPRMRef(ExprRef):
 def wrap(handle: zorn.Term) -> ExprRef:
     """Return the class of Z3 that fits a term."""
     sort = handle.sort
+    if handle.op == "#pattern":
+        return PatternRef(handle)
     if sort == zorn.BoolSort():
-        return BoolRef(handle)
+        return QuantifierRef(handle) if handle.op in ("forall", "exists") else BoolRef(handle)
     if sort == zorn.IntSort():
         return IntNumRef(handle) if handle.op == "value" else ArithRef(handle)
     if sort == zorn.RealSort():

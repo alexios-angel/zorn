@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
+use rustc_hash::FxHashMap;
 use zorn_solver::{Answer, Limits, Solver};
-use zorn_term::{Copies, FunctionValue, Model, Term, default_value};
+use zorn_term::{Copies, FunctionValue, Model, Sort, Term, default_value};
 
 use crate::answer::{Outcome, PyAnswer};
 use crate::store::{with_store, with_store_detached};
@@ -116,6 +117,12 @@ impl Session {
                 default: default_value(terms, terms.signature(copy).result),
             };
             model.set_function(function, found.function(copy).cloned().unwrap_or_else(default));
+        }
+        let sizes: FxHashMap<Sort, u32> = found.sizes().collect();
+        for (sort, copy) in self.copies.sorts() {
+            if let Some(&size) = sizes.get(&copy) {
+                model.set_size(sort, size);
+            }
         }
         model
     }

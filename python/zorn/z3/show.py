@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
     from zorn.z3.terms import ExprRef
@@ -149,6 +149,7 @@ FLOATS = {
     "ite": "If",
     "select": "Select",
 }
+QUANTIFIERS = {"forall": "ForAll", "exists": "Exists"}
 # These put the numbers that belong to the operator in front of the argument.
 NUMBERS_FIRST = {"sign_extend", "zero_extend", "repeat", "extract"}
 
@@ -284,15 +285,22 @@ class TermPrinter:
     def __init__(self) -> None:
         """Start to count."""
         self.visited = 0
+        # How many variables the quantifiers around a term bind.
+        self.num_bound = 0
 
     def term(self, expr: ExprRef, depth: int = 0) -> Layout:
         """Return the layout of a term."""
         self.visited += 1
         if depth > options["max_depth"] or self.visited > options["max_visited"]:
             return text("...")
-        op, args = written(expr), expr.children()
+        op = written(expr)
+        if op in QUANTIFIERS:
+            return self.quantifier(expr, depth)
+        args = expr.children()
         if not args:
-            return text(expr.leaf_name())
+            place = expr.free_index()
+            is_var = place is not None
+            return text(f"Var({place + self.num_bound})" if is_var else expr.leaf_name())
         if expr.handle.sort.format is not None:
             return self.floating(expr, depth)
         if op in INFIX or (op == "distinct" and len(args) == 2):
@@ -303,6 +311,16 @@ class TermPrinter:
             place = Layout(["[", self.term(args[1], depth + 1), "]"], indent=2)
             return text(self.term(args[0], depth + 1), place)
         return self.prefix(expr, depth)
+
+    def quantifier(self, expr: Any, depth: int) -> Layout:
+        """Write the variables and the formula about them."""
+        names, body = expr.shown_parts()
+        shown = [text(name) for name in names]
+        variables = shown[0] if len(shown) == 1 else brackets(shown)
+        self.num_bound += len(names)
+        inside = self.term(body, depth + 1)
+        self.num_bound -= len(names)
+        return call(QUANTIFIERS[expr.op()], [variables, inside])
 
     def prefix(self, expr: ExprRef, depth: int) -> Layout:
         """Write the operator in front of its arguments."""

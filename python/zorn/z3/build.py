@@ -24,6 +24,8 @@ from zorn.z3.terms import (
     FPRef,
     FuncDeclRef,
     IntNumRef,
+    PatternRef,
+    QuantifierRef,
     RatNumRef,
     SortRef,
     apply,
@@ -31,6 +33,8 @@ from zorn.z3.terms import (
     get_args,
     guarded,
     refuse,
+    variable,
+    variable_index,
     wrap,
     wrap_sort,
 )
@@ -505,6 +509,75 @@ def substitute(t: Any, *m: Any) -> Any:
     )
 
 
+# Quantifiers.
+
+
+def ForAll(
+    vs: Any,
+    body: Any,
+    weight: int = 1,
+    qid: str = "",
+    skid: str = "",
+    patterns: Any = (),
+    no_patterns: Any = (),
+) -> Any:
+    """Return the formula that is true if the body is, whatever these constants are."""
+    # These help Z3's search and name things in its logs. No answer depends on them.
+    del weight, qid, skid
+    return _quantifier(zorn.ForAll, vs, body, patterns, no_patterns)
+
+
+def Exists(
+    vs: Any,
+    body: Any,
+    weight: int = 1,
+    qid: str = "",
+    skid: str = "",
+    patterns: Any = (),
+    no_patterns: Any = (),
+) -> Any:
+    """Return the formula that is true if some values of these constants make the body true."""
+    # These help Z3's search and name things in its logs. No answer depends on them.
+    del weight, qid, skid
+    return _quantifier(zorn.Exists, vs, body, patterns, no_patterns)
+
+
+def _quantifier(build: Any, vs: Any, body: Any, patterns: Any, no_patterns: Any) -> Any:
+    if no_patterns:
+        refuse("a quantifier has no option no_patterns here")
+    names = [vs] if isinstance(vs, ExprRef) else list(vs)
+    if not names:
+        return _formula(body)
+    if isinstance(patterns, ExprRef):
+        patterns = [patterns]
+    parts = [one.children() if isinstance(one, PatternRef) else [one] for one in patterns]
+    handles = [[term.handle for term in part] for part in parts]
+    names = [name.handle for name in names]
+    return wrap(guarded(build, names, _formula(body).handle, patterns=handles))
+
+
+def MultiPattern(*args: ExprRef) -> Any:
+    """Return a pattern of several terms, which all have to be there."""
+    return PatternRef(guarded(zorn.apply, "#pattern", *[arg.handle for arg in args]))
+
+
+def Var(idx: int, s: SortRef) -> Any:
+    """Return a variable without its quantifier. The one that was bound last has number 0."""
+    return wrap(variable(idx, s.handle))
+
+
+def get_var_index(a: Any) -> int:
+    """Return the number of a `Var`."""
+    place = variable_index(a) if isinstance(a, ExprRef) else None
+    return place if place is not None else refuse(f"{a!r} isn't a variable")
+
+
+def substitute_vars(t: Any, *m: Any) -> Any:
+    """Replace `Var(0)` by the first of these terms, `Var(1)` by the second, and so on."""
+    pairs = [(variable(place, new.handle.sort), new.handle) for place, new in enumerate(m)]
+    return wrap(guarded(zorn.substitute, t.handle, pairs))
+
+
 def simplify(a: Any, *arguments: Any, **keywords: Any) -> Any:
     """Return a simpler term that is always equal."""
     if arguments or keywords:
@@ -533,12 +606,27 @@ def is_expr(a: Any) -> bool:
 
 def is_app(a: Any) -> bool:
     """Return whether it is an operator or a function with its arguments."""
-    return isinstance(a, ExprRef)
+    return isinstance(a, ExprRef) and not is_quantifier(a) and not is_var(a)
 
 
 def is_const(a: Any) -> bool:
     """Return whether it is a term without arguments."""
-    return isinstance(a, ExprRef) and a.num_args() == 0
+    return is_app(a) and a.num_args() == 0
+
+
+def is_quantifier(a: Any) -> bool:
+    """Return whether it is a `ForAll` or an `Exists`."""
+    return isinstance(a, QuantifierRef)
+
+
+def is_var(a: Any) -> bool:
+    """Return whether it is a variable without its quantifier."""
+    return isinstance(a, ExprRef) and variable_index(a) is not None
+
+
+def is_pattern(a: Any) -> bool:
+    """Return whether it is a `MultiPattern`."""
+    return isinstance(a, PatternRef)
 
 
 def is_app_of(a: Any, k: int) -> bool:

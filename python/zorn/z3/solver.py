@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import zorn
-from zorn.z3.build import Bool, Const, Implies, K, Not, Or, Update, is_const, simplify
+from zorn.z3.build import Bool, Const, Implies, K, Not, Or, Update, is_const, is_var, simplify
 from zorn.z3.show import Layout, Shown, TermPrinter, brackets, options, render, row, shorten, text
 from zorn.z3.terms import (
     ArraySortRef,
@@ -261,9 +262,12 @@ class ModelRef(Shown):
 
     def get_universe(self, s: SortRef) -> AstVector | None:
         """Return the elements of a declared sort."""
-        self._see_all()
-        elements = [term for (sort, _), term in self._elements.items() if sort == s.handle]
-        return AstVector(elements) if elements else None
+        if s not in self.sorts():
+            return None
+        # Some elements may have no name, and matter only for quantified formulas.
+        seen = {number for sort, number in self._elements if sort == s.handle}
+        numbers = sorted(seen.union(range(self._model.size(s.handle))))
+        return AstVector([self._element(s, number) for number in numbers])
 
     def sexpr(self) -> str:
         """Return the definitions in SMT-LIB."""
@@ -335,6 +339,8 @@ class Solver(Shown):
             name = str(name).lstrip(":")
             if name == "unsat_core" and value:
                 continue  # A tracked formula is always in the core.
+            if name in ("auto_config", "mbqi"):
+                continue  # How Z3 searches. Zorn always looks for models of quantified formulas.
             if name not in LIMITS:
                 refuse(f"a solver has no option {name!r} here. There are: {', '.join(LIMITS)}")
             limit, units = LIMITS[name]
@@ -472,7 +478,7 @@ def _declared(formulas: AstVector) -> tuple[list[SortRef], list[FuncDeclRef]]:
     functions: dict[FuncDeclRef, None] = {}
     while open_terms:
         decl = (term := open_terms.pop()).decl()
-        if decl.function is not None:
+        if decl.function is not None and not is_var(term):
             functions[decl] = None
         for sort in map(wrap_sort, decl.sorts):
             parts = [sort.domain(), sort.range()] if isinstance(sort, ArraySortRef) else [sort]
@@ -502,6 +508,8 @@ def parse_smt2_string(s: str, sorts: Any = None, decls: Any = None) -> AstVector
         if decl.name() != name:
             refuse(f"{name} has to have its own name, not {decl.name()}")
         known.append(decl.sexpr())
+    # Z3 skips the questions of a script, and so do we with those at its end.
+    s = re.sub(r"(\s*\((check-sat|get-model|exit)\))+\s*$", "", s)
     # They go on the first line, so that an error still names the right line.
     return AstVector(wrap(term) for term in guarded(zorn.parse, " ".join([*known, s])))
 
