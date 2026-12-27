@@ -555,6 +555,7 @@ name = "zorn-cli"
 version = "0.1.0"
 dependencies = [
  "zorn-check",
+ "zorn-horn",
  "zorn-opt",
  "zorn-sat",
  "zorn-smtlib",

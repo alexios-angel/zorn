@@ -124,6 +124,10 @@ numbers, arrays, datatypes and unknown functions, with `push`, `pop`, assumption
 cores, proofs, and limits on steps, time and memory. `forall` and `exists` work for all of these but
 floating-point numbers.
 
+After `(set-logic HORN)`, `check-sat` looks for definitions of the unknown predicates that make all
+clauses true, and `(get-model)` prints them. This is how programs with loops and recursive functions
+are checked. There are no values of terms, unsat cores, assumptions or goals for these questions.
+
 `maximize`, `minimize` and `assert-soft` set goals, and `(get-objectives)` prints how far they got. The
 option `:opt.priority` is `lex`, `box` or `pareto`, as in Z3. If a goal has no end, those after it are
 about models in which it's at least 2^40.

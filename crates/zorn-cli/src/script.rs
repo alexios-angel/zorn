@@ -4,9 +4,12 @@ use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::time::Duration;
 
+use zorn_horn::Outcome;
 use zorn_opt::{Goal, Optimizer, Optimum, Priority};
-use zorn_smtlib::{Command, Error, Reader, Script, Written, show_model, show_term, show_value};
-use zorn_solver::{Answer, Limits, Solver};
+use zorn_smtlib::{
+    Command, Error, Reader, Script, Written, show_model, show_predicates, show_term, show_value,
+};
+use zorn_solver::{Answer, Limits, Reason, Solver};
 use zorn_term::{Evaluator, Model, Rational, Sort, Term, Value, quoted};
 
 /// What a script can set with `set-option`.
@@ -111,6 +114,10 @@ pub(crate) struct Session<W> {
     optimizer: Optimizer,
     /// How the script wrote the terms that it wants to be large or small.
     goals: BTreeMap<Term, String>,
+    /// Whether the assertions are Horn clauses, and the question is what their predicates mean.
+    is_horn: bool,
+    /// What the last question about Horn clauses found.
+    outcome: Option<Outcome>,
     /// The settings from the command line. A reset goes back to them.
     initial: Settings,
     settings: Settings,
@@ -130,6 +137,8 @@ impl<W: Write> Session<W> {
             solver: Solver::new(),
             optimizer: Optimizer::default(),
             goals: BTreeMap::new(),
+            is_horn: false,
+            outcome: None,
             initial: settings.clone(),
             settings,
             last: Last::None,
@@ -172,7 +181,8 @@ impl<W: Write> Session<W> {
     /// Run one command. Returns what it has to say, if anything.
     fn execute(&mut self, command: Command) -> Result<Option<String>, String> {
         match command {
-            Command::Declare(_) | Command::Done | Command::Exit | Command::SetLogic(_) => {}
+            Command::Declare(_) | Command::Done | Command::Exit => {}
+            Command::SetLogic(name) => self.is_horn = name == "HORN",
             Command::SetOption { name, value } => {
                 if name == "produce-unsat-cores" && self.solver.assertions().len() > 0 {
                     return Err(format!("{name} has to be set before the first assertion"));
@@ -216,6 +226,7 @@ impl<W: Write> Session<W> {
             }
             Command::GetAssignment => self.assignment()?,
             Command::GetInfo(name) => self.info(&name),
+            Command::GetModel if self.is_horn => self.predicates()?,
             Command::GetModel => show_model(terms, self.model()?, self.script.functions()),
             Command::GetObjectives => self.objectives()?,
             Command::GetOption(name) => {
@@ -263,6 +274,7 @@ impl<W: Write> Session<W> {
             Command::Reset => {
                 self.solver = Solver::new();
                 self.settings = self.initial.clone();
+                self.is_horn = false;
                 self.forget_goals();
             }
             Command::ResetAssertions => {
@@ -289,6 +301,7 @@ impl<W: Write> Session<W> {
         } else {
             let limits = &self.settings.limits;
             let answer = match self.optimizer.goals() {
+                _ if self.is_horn => self.check_clauses(&terms),
                 [] => self.solver.check(&terms, limits),
                 _ => self.optimizer.check(&mut self.solver, &terms, limits),
             };
@@ -304,14 +317,44 @@ impl<W: Write> Session<W> {
         reply.to_string()
     }
 
+    /// Is there a meaning for the unknown predicates that makes all clauses true?
+    fn check_clauses(&mut self, assumptions: &[Term]) -> Answer {
+        if !assumptions.is_empty() || !self.optimizer.goals().is_empty() {
+            let what = "a question about Horn clauses with assumptions or goals";
+            return Answer::Unknown(Reason::Unsupported(what.into()));
+        }
+        let outcome = zorn_horn::solve(&mut self.solver, &self.settings.limits);
+        let answer = match &outcome {
+            Ok(Outcome::Sat(_)) => Answer::Sat,
+            Ok(Outcome::Unsat(_)) => Answer::Unsat,
+            Err(reason) => Answer::Unknown(reason.clone()),
+        };
+        self.outcome = outcome.ok();
+        answer
+    }
+
+    /// What the unknown predicates of Horn clauses mean.
+    fn predicates(&mut self) -> Result<String, String> {
+        let (Last::Sat, Some(Outcome::Sat(invariants))) = (&self.last, &self.outcome) else {
+            return Err(NO_MODEL.into());
+        };
+        let definitions = invariants.definitions(&mut self.solver, &self.settings.limits);
+        let definitions = definitions.map_err(|reason| reason.to_string())?;
+        let meanings = definitions.iter().map(|one| (one.function, one.body)).collect();
+        Ok(show_predicates(self.solver.terms(), &meanings, self.script.functions()))
+    }
+
     fn model(&self) -> Result<&Model, String> {
+        if self.is_horn {
+            return Err("the values of terms aren't supported for Horn clauses".into());
+        }
         let model = match self.optimizer.goals() {
             [] => self.solver.model(),
             _ => self.optimizer.model(),
         };
         match (&self.last, model) {
             (Last::Sat, Some(model)) => Ok(model),
-            _ => Err("there is no model, because the last answer isn't sat".into()),
+            _ => Err(NO_MODEL.into()),
         }
     }
 
@@ -352,6 +395,9 @@ impl<W: Write> Session<W> {
     }
 
     fn core(&self) -> Result<&zorn_solver::Core, String> {
+        if self.is_horn {
+            return Err("an unsat core of Horn clauses isn't supported".into());
+        }
         match self.last {
             Last::Unsat => Ok(self.solver.core()),
             _ => Err("there is no core, because the last answer isn't unsat".into()),
@@ -373,7 +419,13 @@ impl<W: Write> Session<W> {
             return Err("there is no proof, because the last answer isn't unsat".into());
         }
         let assumptions: Vec<Term> = self.assumptions.iter().map(|written| written.term).collect();
-        let proof = self.solver.prove(&assumptions, &self.settings.limits);
+        let limits = &self.settings.limits;
+        let proof = match &self.outcome {
+            Some(Outcome::Unsat(instances)) if self.is_horn => {
+                zorn_horn::prove(&mut self.solver, instances, limits)
+            }
+            _ => self.solver.prove(&assumptions, limits),
+        };
         Ok(proof.map_err(|reason| reason.to_string())?.show(self.solver.terms()))
     }
 
@@ -415,6 +467,8 @@ impl<W: Write> Session<W> {
         list("\n ", numbers.into_iter().map(|(name, number)| format!(":{name} {number}")))
     }
 }
+
+const NO_MODEL: &str = "there is no model, because the last answer isn't sat";
 
 /// Text as a string of SMT-LIB, which writes a quotation mark twice.
 fn string(text: &str) -> String {
