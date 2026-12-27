@@ -3,6 +3,10 @@
 
 use zorn_term::{Op, Term, Terms};
 
+/// A clause with this rule follows from the two before it. It isn't needed, but it implies
+/// more than they do.
+pub(crate) const RESOLUTION: &str = "resolution";
+
 /// One clause about a connective. The connective is number 1 and its arguments follow
 /// from 2 on. A negative number stands for a negation.
 pub(crate) struct Gate {
@@ -27,15 +31,26 @@ pub(crate) fn gates(terms: &Terms, formula: Term) -> Vec<Gate> {
         let signs = std::iter::once(gate).chain(numbers.clone().map(|number| sign * number));
         Gate { rule, signs: signs.collect(), place: None }
     };
-    let table: &[(&'static str, &[i32])] = match terms.op(formula) {
+    match terms.op(formula) {
         Op::And => {
             let last = one_for_all("and_neg", 1, -1);
-            return one_for_each("and_pos", -1, 1).chain([last]).collect();
+            one_for_each("and_pos", -1, 1).chain([last]).collect()
         }
         Op::Or => {
             let last = one_for_all("or_pos", -1, 1);
-            return one_for_each("or_neg", 1, -1).chain([last]).collect();
+            one_for_each("or_neg", 1, -1).chain([last]).collect()
         }
+        op => {
+            let gate =
+                |&(rule, signs): &(_, &[i32])| Gate { rule, signs: signs.into(), place: None };
+            fixed_clauses(op).iter().map(gate).collect()
+        }
+    }
+}
+
+/// The clauses of a connective that always has the same number of arguments.
+fn fixed_clauses(op: Op) -> &'static [(&'static str, &'static [i32])] {
+    match op {
         Op::True => &[("true", &[1])],
         Op::False => &[("false", &[-1])],
         Op::Xor => &[
@@ -53,10 +68,11 @@ pub(crate) fn gates(terms: &Terms, formula: Term) -> Vec<Gate> {
         Op::Ite => &[
             ("ite_pos1", &[-1, 2, 4]),
             ("ite_pos2", &[-1, -2, 3]),
+            (RESOLUTION, &[-1, 3, 4]),
             ("ite_neg1", &[1, 2, -4]),
             ("ite_neg2", &[1, -2, -3]),
+            (RESOLUTION, &[1, -3, -4]),
         ],
         op => unreachable!("{} isn't a connective", op.name()),
-    };
-    table.iter().map(|&(rule, signs)| Gate { rule, signs: signs.into(), place: None }).collect()
+    }
 }

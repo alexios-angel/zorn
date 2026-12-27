@@ -9,7 +9,7 @@ use zorn_term::{Bits, Op, SortKind, Term, Terms, Value};
 
 use crate::circuits::circuit;
 use crate::equality::{explain, signed};
-use crate::gates::gates;
+use crate::gates::{RESOLUTION, gates};
 use crate::proof::{Arg, Proof, Step, StepId};
 
 /// What every part of the solver needs while it works on a question.
@@ -177,26 +177,25 @@ impl Textbook {
                     self.add_clause(terms, sat, step);
                 }
             }
-            Kind::Connective => {
-                for gate in gates(terms, formula) {
-                    let mut part = |sign: &i32| {
-                        let place = sign.unsigned_abs() as usize;
-                        let part =
-                            if place == 1 { formula } else { terms.args(formula)[place - 2] };
-                        if *sign > 0 { part } else { terms.make(Op::Not, &[part]) }
-                    };
-                    let clause = gate.signs.iter().map(&mut part).collect();
-                    let args = gate.place.map(|place| Arg::Number(place as i64));
-                    let step = Step {
-                        clause,
-                        rule: gate.rule,
-                        premises: Vec::new(),
-                        args: args.into_iter().collect(),
-                    };
-                    let step = self.proof.add(step);
-                    self.add_clause(terms, sat, step);
-                }
-            }
+            Kind::Connective => self.define_connective(terms, sat, formula),
+        }
+    }
+
+    fn define_connective(&mut self, terms: &mut Terms, sat: &mut Solver, formula: Term) {
+        let mut parts = vec![formula];
+        parts.extend(terms.args(formula));
+        for gate in gates(terms, formula) {
+            let part = |&sign: &i32| {
+                let part = parts[sign.unsigned_abs() as usize - 1];
+                if sign > 0 { part } else { terms.make(Op::Not, &[part]) }
+            };
+            let clause = gate.signs.iter().map(part).collect();
+            let last = self.proof.steps().len() as StepId;
+            let premises = if gate.rule == RESOLUTION { vec![last - 2, last - 1] } else { vec![] };
+            let args = gate.place.map(|place| Arg::Number(place as i64));
+            let args = args.into_iter().collect();
+            let step = self.proof.add(Step { clause, rule: gate.rule, premises, args });
+            self.add_clause(terms, sat, step);
         }
     }
 
