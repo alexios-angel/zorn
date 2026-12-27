@@ -17,7 +17,7 @@ from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
 
-from formulas import THEORIES, Writer
+from formulas import THEORIES, write_script
 from shrink import shrink
 from solvers import JUDGES, RELEASE, ZORN, Node, Reply, ask, found_judges, parse, show, split
 
@@ -90,6 +90,46 @@ def cores_are_right(judges: Iterable[str], script: list[Node], replies: list[lis
     return True
 
 
+def meaning_question(model: str, clauses: list[str]) -> list[str]:
+    """Ask if a clause can be false when its predicates are what the model says."""
+    if not model:
+        return []
+    wrong = f"(assert (not (and true {' '.join(clauses)})))"
+    return ["(push 1)", *map(show, parse(model)[0]), wrong, "(check-sat)", "(pop 1)"]
+
+
+def meanings_script(script: list[Node], models: list[str]) -> str:
+    """Ask for each model whether it fits the clauses that hold at that point."""
+    lines, clauses, levels = [], [], []
+    models = models[::-1]
+    for command in script:
+        match command:
+            case ["declare-fun", *_]:
+                pass  # Each model has a definition.
+            case ["assert", clause]:
+                clauses.append(show(clause))
+            case ["push", count]:
+                levels += [len(clauses)] * int(str(count))
+            case ["pop", count]:
+                kept = len(levels) - int(str(count))
+                del clauses[min([*levels[kept:], len(clauses)]) :], levels[kept:]
+            case ["check-sat"]:
+                lines += meaning_question(models.pop(), clauses)
+            case ["set-logic", _]:
+                lines.append("(set-logic ALL)")
+            case _:
+                lines.append(show(command))
+    return "\n".join(lines)
+
+
+def meanings_are_right(judges: Iterable[str], script: list[Node], replies: list[list[str]]) -> bool:
+    """Ask another solver whether the predicates of each model make all clauses true."""
+    models = [model if answer == "sat" else "" for answer, model, *_ in replies]
+    text = meanings_script(script, models)
+    answers = [ask(JUDGES[name], text, SECONDS) for name in judges]
+    return all("sat" not in judge.answers for judge in answers if "error" not in judge.text)
+
+
 def compare(judges: dict[str, Reply], mine: Reply) -> Counter[str]:
     """Count on how many questions the solvers agree, and on how many they don't."""
     counts = Counter(mine.answers)
@@ -133,7 +173,10 @@ def examine(names: list[str], script: list[Node]) -> Counter[str]:
         counts["unsupported"] = num_unsupported(script)
         counts["unknown"] -= counts["unsupported"]
     counts.update(check_replies(text, mine.text))
-    counts["wrong core"] = int(not cores_are_right(judges, script, replies))
+    if ["set-logic", "HORN"] in script:
+        counts["wrong model"] += not meanings_are_right(judges, script, replies)
+    else:
+        counts["wrong core"] = int(not cores_are_right(judges, script, replies))
     return counts
 
 
@@ -148,7 +191,7 @@ def read(theories: list[str], source: Path | int) -> list[Node]:
         script = parse(source.read_text())
         # The questions about models and cores are added later.
         return [one for one in script if not str(one[0]).startswith(("get-", "echo", "exit"))]
-    return parse("\n".join(Writer(source, theories).write()))
+    return parse("\n".join(write_script(source, theories)))
 
 
 def examine_source(theories: list[str], judges: list[str], source: Path | int) -> Counter[str]:
@@ -194,7 +237,7 @@ def main() -> None:
     parser.add_argument("files", nargs="*", type=Path, help="scripts, instead of random ones")
     parser.add_argument("--count", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=0, help="the first seed")
-    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,numbers,uf")
+    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,horn")
     parser.add_argument("--jobs", type=int, default=5)
     parser.add_argument("--keep", type=Path, default=RELEASE.parent / "fuzz")
     options = parser.parse_args()

@@ -411,6 +411,8 @@ class Scope:
 class Writer:
     """Writes one script, command by command."""
 
+    LOGIC = "ALL"
+
     def __init__(self, seed: int, theories: Iterable[str]) -> None:
         """Choose what the script is about, and declare a constant of every sort."""
         self.rng = random.Random(seed)
@@ -426,13 +428,17 @@ class Writer:
             self.sorts += THEORIES[name].sorts(rng, self.sorts)
             # Two theories can choose the same bit-vectors.
             self.sorts = list(dict.fromkeys(self.sorts))
-        self.commands = [*OPTIONS[: 1 + self.has_names], "(set-logic ALL)"]
+        self.commands = [*OPTIONS[: 1 + self.has_names], f"(set-logic {self.LOGIC})"]
         self.commands += [f"(declare-sort {sort} 0)" for sort in self.sorts if sort in "UV"]
         self.commands += [declare_datatypes()] * ("data" in names)
         tables = [core, *(THEORIES[name].operations for name in names)]
         self.scopes = [Scope(table(rng, self.sorts)) for table in tables]
         self.scopes.append(Scope())
         self.num_fixed = len(self.scopes)
+        self.declare_first()
+
+    def declare_first(self) -> None:
+        """Declare constants, so that there are terms of every sort."""
         for sort in self.sorts * 2:
             self.declare((), sort)
 
@@ -562,13 +568,72 @@ class Writer:
         return self.commands
 
 
+class ClauseWriter(Writer):
+    """Writes a script with Horn clauses about some predicates."""
+
+    LOGIC = "HORN"
+
+    def declare_first(self) -> None:
+        """Declare the predicates. Only they may be unknown."""
+        self.predicates: list[Operation] = []
+        for _ in range(self.rng.randint(1, 4)):
+            params = tuple(self.rng.choices(self.sorts, k=self.rng.choice([0, 1, 1, 2, 2, 3])))
+            self.predicates.append(Operation(self.name("p"), params, BOOL))
+            name = self.predicates[-1].head
+            self.commands.append(f"(declare-fun {name} ({' '.join(params)}) Bool)")
+
+    def atom(self) -> str:
+        """Write a predicate with its arguments."""
+        predicate = self.rng.choice(self.predicates)
+        args = [self.term(sort, self.rng.choice([0, 0, 1, 2])) for sort in predicate.params]
+        return predicate.write(args) if args else predicate.head
+
+    def atoms(self, joined: str) -> str:
+        """Write a predicate, or now and then two parts that are joined by `and` or by `or`."""
+        if self.rng.random() < 0.85:
+            return self.atom()
+        other = self.atom() if self.rng.random() < 0.6 else self.term(BOOL, 1)
+        return f"({joined} {self.atom()} {other})"
+
+    def clause(self) -> None:
+        """Assert that some predicates and formulas lead to a predicate, or to a contradiction."""
+        # Every sort has a variable, because some have no other terms without arguments.
+        sorts = [*self.sorts, *self.rng.choices(self.sorts, k=self.rng.randint(0, 2))]
+        bound = [Operation(self.name("q"), (), sort) for sort in sorts]
+        self.scopes.append(Scope(bound * 4))
+        parts = [self.atoms("or") for _ in range(self.rng.choice([0, 1, 1, 1, 2]))]
+        depths = self.rng.choices(range(self.depth + 1), k=self.rng.choice([0, 1, 1, 2]))
+        parts += [self.term(BOOL, depth) for depth in depths]
+        head = self.atoms("and") if self.rng.random() < 0.7 else "false"
+        self.scopes.pop()
+        listed = " ".join(f"({name.head} {name.result})" for name in bound)
+        body = f"(=> {' '.join(['true', *parts])} {head})"
+        self.commands.append(f"(assert (forall ({listed}) {body}))")
+
+    def write(self) -> list[str]:
+        """Write all commands."""
+        for _ in range(self.rng.choice([1, 1, 2, 3])):
+            for _ in range(self.rng.randint(2, 6)):
+                self.clause()
+            self.check()
+            self.rng.choice([self.push, self.pop])()
+        return self.commands
+
+
+def write_script(seed: int, theories: Iterable[str]) -> list[str]:
+    """Write a script about some theories. With `horn` among them, it has Horn clauses."""
+    names = [name for name in theories if name != "horn"]
+    writer = Writer if names == [*theories] else ClauseWriter
+    return writer(seed, names).write()
+
+
 def main() -> None:
     """Print one script."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,numbers,uf")
+    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,horn")
     options = parser.parse_args()
-    print("\n".join(Writer(options.seed, options.theories.split(",")).write()))
+    print("\n".join(write_script(options.seed, options.theories.split(","))))
 
 
 if __name__ == "__main__":
