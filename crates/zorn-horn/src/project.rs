@@ -7,7 +7,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_rewrite::solve_equation;
-use zorn_term::{Evaluator, Linear, Model, Op, Rational, Sort, Term, Terms, Value};
+use zorn_term::{Evaluator, Linear, Model, Op, Rational, Sort, SortKind, Term, Terms, Value};
 
 /// Literals about the constants that are kept, true in the model. Wherever they are true, there
 /// are values for the other constants that make the formulas true. The error says which sort
@@ -362,13 +362,37 @@ fn solutions(
         (Op::Eq, &[a, b]) => {
             let mut found = [(a, b), (b, a)].to_vec();
             found.retain(|&(constant, _)| is_wanted(terms, constant));
-            if matches!(terms.sort(a), Sort::INT | Sort::REAL) {
-                found.extend(solve_equation(terms, a, b, is_wanted));
+            match terms.sort_kind(terms.sort(a)) {
+                SortKind::Int | SortKind::Real => {
+                    found.extend(solve_equation(terms, a, b, is_wanted));
+                }
+                SortKind::BitVec(_) => found.extend(solve_bits(terms, a, b, is_wanted)),
+                _ => {}
             }
             found
         }
         _ => Vec::new(),
     }
+}
+
+/// What some wanted constants have to be if two sums of bit-vectors are equal.
+fn solve_bits(
+    terms: &mut Terms,
+    a: Term,
+    b: Term,
+    is_wanted: impl Fn(&Terms, Term) -> bool,
+) -> Vec<(Term, Term)> {
+    use Op::{BvAdd, BvMul, BvNeg, BvNot, BvSub, BvXor};
+    let is_sum = |term| matches!(terms.op(term), BvAdd | BvMul | BvNeg | BvNot | BvSub | BvXor);
+    let (mut seen, mut wanted) = (FxHashSet::default(), Vec::new());
+    let is_new = |term| (is_sum(term) || is_wanted(terms, term)) && seen.insert(term);
+    terms.visit(&[a, b], is_new, |term| wanted.push(term));
+    wanted.retain(|&term| is_wanted(terms, term));
+    let solve = |constant| {
+        let by = terms.undo(a, b, constant).or_else(|| terms.undo(b, a, constant))?;
+        Some((constant, by))
+    };
+    wanted.into_iter().filter_map(solve).collect()
 }
 
 /// A sum that is at most 0, or less.

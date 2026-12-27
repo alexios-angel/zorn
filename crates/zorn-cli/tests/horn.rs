@@ -326,6 +326,28 @@ fn what_isnt_a_clause_is_refused_by_name() {
     }
 }
 
+/// The step says what the number was before it. A search that doesn't solve that equation goes
+/// through all numbers.
+#[test]
+fn equations_of_bit_vectors_are_solved() {
+    let start = "(forall ((n Word)) (loop #x00000000 n))";
+    let inside = "(forall ((k Word) (n Word))
+        (=> (and (loop k n) (bvsgt (bvsub n k) #x00000000)) (inside k n)))";
+    let step = "(forall ((k Word) (n Word) (next Word))
+        (=> (and (inside k n) (= k (bvsub next #x00000001))) (loop next n)))";
+    let after = "(forall ((k Word) (n Word))
+        (=> (and (loop k n) (bvsle (bvsub n k) #x00000000) (bvsgt n #x00000000)) (after k n)))";
+    for (answer, end) in [("sat", "(= n k)"), ("unsat", "(distinct n #x00000003)")] {
+        let end = format!("(forall ((k Word) (n Word)) (=> (after k n) {end}))");
+        let question = Question {
+            sorts: "(define-sort Word () (_ BitVec 32))",
+            predicates: &["(loop (Word Word))", "(inside (Word Word))", "(after (Word Word))"],
+            clauses: &[start, inside, step, after, &end],
+        };
+        question.check(answer);
+    }
+}
+
 #[test]
 fn what_horn_clauses_cant_do_is_refused_by_name() {
     let script = "(set-logic HORN) (set-option :produce-unsat-cores true)
