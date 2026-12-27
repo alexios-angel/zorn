@@ -27,15 +27,16 @@ impl Numbers {
         columns.sort_unstable();
         columns.dedup();
         let rows: Vec<Vec<Rational>> = sums.iter().map(|parts| row(&columns, parts)).collect();
-        let (factors, value) = combination(&rows, &values)?;
+        let (factors, value) = combination(rows, values)?;
         let mut parts: Vec<(Unknown, Rational)> = columns.into_iter().zip(factors).collect();
         parts.retain(|(_, factor)| !factor.is_zero());
         let is_small = parts.iter().all(|(_, factor)| factor.abs() < Rational::from(MAX_FACTOR));
         is_small.then_some((parts, value))
     }
 
-    /// Whole sums that are at a bound and don't depend on each other, with their values. Those
-    /// that can have no other value come first, then the shorter ones.
+    /// Whole sums that are at a bound, with their values. First come those without a row, which
+    /// don't depend on each other. Among these, the ones that can have no other value come first,
+    /// then the shorter ones.
     fn tight_sums(&self) -> Vec<(Vec<(Unknown, Rational)>, Rational)> {
         let mut found = Vec::new();
         for place in 0..self.entries.len() {
@@ -44,16 +45,17 @@ impl Numbers {
             let is_tight =
                 |side| self.bound(unknown, side).is_some_and(|bound| bound.point == entry.point);
             let sides = [Side::Lower, Side::Upper].map(is_tight);
-            if entry.row.is_some() || !entry.is_whole || sides == [false; 2] {
+            if !entry.is_whole || sides == [false; 2] {
                 continue;
             }
             let itself = vec![(unknown, Rational::ONE)];
             let parts = self.definitions.get(&unknown).cloned().unwrap_or(itself);
-            found.push((sides != [true; 2], parts.len(), parts, entry.point.number.clone()));
+            let order = (entry.row.is_some(), sides != [true; 2], parts.len());
+            found.push((order, parts, entry.point.number.clone()));
         }
-        found.sort_by_key(|&(is_open, length, ..)| (is_open, length));
+        found.sort_by_key(|&(order, ..)| order);
         found.truncate(MAX_SUMS);
-        found.into_iter().map(|(_, _, parts, value)| (parts, value)).collect()
+        found.into_iter().map(|(_, parts, value)| (parts, value)).collect()
     }
 }
 
@@ -68,17 +70,27 @@ fn row(columns: &[Unknown], parts: &[(Unknown, Rational)]) -> Vec<Rational> {
 
 /// Add up multiples of the rows so that all factors are whole, but not the value. There is
 /// such a combination exactly if no whole numbers give all rows their values. The rows have
-/// whole factors and don't depend on each other.
-fn combination(rows: &[Vec<Rational>], values: &[Rational]) -> Option<(Vec<Rational>, Rational)> {
-    let mut table = rows.to_vec();
+/// whole factors, and some numbers, whole or not, give them these values.
+fn combination(
+    mut rows: Vec<Vec<Rational>>,
+    mut values: Vec<Rational>,
+) -> Option<(Vec<Rational>, Rational)> {
+    let mut table = rows.clone();
     let mut solution: Vec<Rational> = Vec::new();
-    for (place, value) in values.iter().enumerate() {
-        clear_right_of(&mut table, place);
+    while let Some(value) = values.get(solution.len()) {
+        let place = solution.len();
+        if !clear_right_of(&mut table, place) {
+            // The rows before this one say the same already.
+            table.remove(place);
+            rows.remove(place);
+            values.remove(place);
+            continue;
+        }
         let known = table[place].iter().zip(&solution).map(|(factor, value)| factor * value);
         let rest = known.fold(value.clone(), |rest, part| &rest - &part);
         let value = &rest / &table[place][place];
         if !value.is_integer() {
-            return Some(add_up(&multiples(&table, place), rows, values));
+            return Some(add_up(&multiples(&table, place), &rows, &values));
         }
         solution.push(value);
     }
@@ -105,19 +117,19 @@ fn add_up(
 
 /// Make all factors of a row zero that are to the right of its place on the diagonal. This
 /// adds multiples of columns to others, which is like giving other names to the unknowns.
-fn clear_right_of(table: &mut [Vec<Rational>], place: usize) {
+/// Returns whether there is anything on the diagonal then.
+fn clear_right_of(table: &mut [Vec<Rational>], place: usize) -> bool {
     loop {
         let row = &table[place];
         let used = (place..row.len()).filter(|&column| !row[column].is_zero());
-        let smallest = used.min_by_key(|&column| row[column].abs());
-        let smallest = smallest.expect("the row doesn't depend on those before");
+        let Some(smallest) = used.min_by_key(|&column| row[column].abs()) else { return false };
         table[place..].iter_mut().for_each(|row| row.swap(place, smallest));
         for column in place + 1..table[place].len() {
             let times = (&table[place][column] / &table[place][place]).floor();
             subtract(&mut table[place..], place, column, &times);
         }
         if table[place][place + 1..].iter().all(Rational::is_zero) {
-            return;
+            return true;
         }
     }
 }
@@ -190,8 +202,12 @@ mod tests {
             let (mut rows, values, is_possible) = triangle(&mut random);
             rename(&mut random, &mut rows);
             let exact = |row: Vec<i64>| row.into_iter().map(Rational::from).collect();
-            let rows: Vec<Vec<Rational>> = rows.into_iter().map(exact).collect();
-            let found = combination(&rows, &exact(values));
+            let mut rows: Vec<Vec<Rational>> = rows.into_iter().map(exact).collect();
+            let mut values = exact(values);
+            // A row that follows from the first two changes nothing.
+            rows.insert(2, rows[0].iter().zip(&rows[1]).map(|(a, b)| a - b).collect());
+            values.insert(2, &values[0] - &values[1]);
+            let found = combination(rows.clone(), values);
             assert_eq!(found.is_none(), is_possible, "{rows:?}");
             counts[usize::from(is_possible)] += 1;
             if let Some((sum, value)) = found {
