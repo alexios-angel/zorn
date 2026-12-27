@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from collections.abc import Iterable
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -51,13 +52,13 @@ def wrong_reply(script: str, replies: str) -> list[str]:
     return [kind for kind in UNCHECKED if kind in result.stdout][:1] or UNCHECKED[-1:]
 
 
-def core_script(script: list[Node], cores: list[list[Node]]) -> str:
+def core_script(script: list[Node], cores: list[list[Node]], has_names: bool) -> str:
     """Ask each question again with nothing but the assumptions in its core."""
     lines = []
     cores = cores[::-1]
     for command in script:
         match command:
-            case ["assert", ["!", formula, ":named", name]]:
+            case ["assert", ["!", formula, ":named", name]] if has_names:
                 lines.append(f"(define-fun {name} () Bool {show(formula)})")
                 lines.append(f"(declare-fun with-{name} () Bool)")
                 lines.append(f"(assert (=> with-{name} {name}))")
@@ -68,15 +69,19 @@ def core_script(script: list[Node], cores: list[list[Node]]) -> str:
     return "\n".join(lines)
 
 
-def cores_are_right(script: list[Node], replies: list[list[str]]) -> bool:
-    """Ask a judge whether the assumptions and assertions in each core are enough."""
-    cores = []
+def cores_are_right(judges: Iterable[str], script: list[Node], replies: list[list[str]]) -> bool:
+    """Ask a judge that can read the script whether what is in each core is enough."""
+    cores, has_names = [], any(len(reply) > 4 for reply in replies)
     for answer, _, _, assumptions, *names in replies:
         named = [f"with-{name}" for name in parse(names[0])[0]] if names else []
         cores.append([*parse(assumptions)[0], *named] if answer == "unsat" else [])
-    judge = ask(JUDGES[found_judges()[0]], core_script(script, cores), SECONDS)
-    pairs = zip(replies, judge.answers, strict=False)
-    return all(judged != "sat" for (answer, *_), judged in pairs if answer == "unsat")
+    text = core_script(script, cores, has_names)
+    for name in judges:
+        judge = ask(JUDGES[name], text, SECONDS)
+        if "error" not in judge.text:
+            pairs = zip(replies, judge.answers, strict=False)
+            return all(judged != "sat" for (answer, *_), judged in pairs if answer == "unsat")
+    return True
 
 
 def compare(judges: dict[str, Reply], mine: Reply) -> Counter[str]:
@@ -122,7 +127,7 @@ def examine(names: list[str], script: list[Node]) -> Counter[str]:
         counts["unsupported"] = num_unsupported(script)
         counts["unknown"] -= counts["unsupported"]
     counts.update(wrong_reply(text, mine.text))
-    counts["wrong core"] = int(not cores_are_right(script, replies))
+    counts["wrong core"] = int(not cores_are_right(judges, script, replies))
     return counts
 
 
@@ -183,7 +188,7 @@ def main() -> None:
     parser.add_argument("files", nargs="*", type=Path, help="scripts, instead of random ones")
     parser.add_argument("--count", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=0, help="the first seed")
-    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,uf,arrays")
+    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,numbers,uf")
     parser.add_argument("--jobs", type=int, default=5)
     parser.add_argument("--keep", type=Path, default=RELEASE.parent / "fuzz")
     options = parser.parse_args()

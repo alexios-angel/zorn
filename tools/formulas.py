@@ -28,11 +28,20 @@ PRODUCT_OVERFLOWS = ("bvumulo", "bvsmulo")
 
 
 class Operation(NamedTuple):
-    """What a term can start with. Without parameters it is a whole term."""
+    """What a term can start with. Without parameters it is a whole term.
+
+    The arguments come after the head, or take the place of each {} in it.
+    """
 
     head: str
     params: tuple[str, ...]
     result: str
+
+    def write(self, args: list[str]) -> str:
+        """Write a term with these arguments."""
+        if "{}" in self.head:
+            return self.head.format(*args)
+        return f"({self.head} {' '.join(args)})"
 
 
 class Theory(NamedTuple):
@@ -117,6 +126,50 @@ def two_widths(rng: random.Random, wide: int, narrow: int, has_rest: bool) -> It
         yield Operation("concat", (short, bit_vector(wide - narrow)), long)
 
 
+def number_sorts(rng: random.Random, _: list[str]) -> list[str]:
+    """Choose whole numbers, real ones or both."""
+    return rng.choice([["Int"], ["Real"], ["Int", "Real"]])
+
+
+def number(rng: random.Random, sort: str) -> str:
+    """Write a number that isn't negative. Most are small, so that they meet."""
+    value = rng.choice([0, 1, 2, 3, rng.randint(0, 12), rng.randint(0, 1 << 40)])
+    if sort == "Int":
+        return str(value)
+    return rng.choice([f"{value}.0", f"{value}.{rng.randint(1, 99)}", f"(/ {value}.0 7.0)"])
+
+
+def numbers(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
+    """Give the operations of linear arithmetic: only constants are factors and divisors."""
+    for sort in sorts:
+        if sort not in ("Int", "Real"):
+            continue
+        for _ in range(3):
+            yield Operation(number(rng, sort), (), sort)
+        yield Operation(f"(- {number(rng, sort)})", (), sort)
+        for head in ("+", "+", "-", "-"):
+            yield Operation(head, (sort,) * rng.choice([2, 2, 3]), sort)
+        yield Operation("-", (sort,), sort)
+        for _ in range(2):
+            yield Operation(f"* {number(rng, sort)}", (sort,), sort)
+        yield Operation(f"(* {{}} (- {number(rng, sort)}))", (sort,), sort)
+        for head in ("<", "<=", ">", ">="):
+            yield from [Operation(head, (sort,) * rng.choice([2, 2, 2, 3]), BOOL)] * 2
+    if "Int" in sorts:
+        divisor = rng.choice([1, 2, 3, 7, 10, 256])
+        yield Operation(f"(div {{}} {divisor})", ("Int",), "Int")
+        yield Operation(f"(mod {{}} {divisor})", ("Int",), "Int")
+        yield Operation(f"(div {{}} (- {divisor}))", ("Int",), "Int")
+        yield Operation("abs", ("Int",), "Int")
+        yield Operation(f"(_ divisible {divisor})", ("Int",), BOOL)
+    if "Real" in sorts:
+        yield Operation(f"(/ {{}} {rng.randint(1, 9)}.0)", ("Real",), "Real")
+    if {"Int", "Real"} <= set(sorts):
+        yield Operation("to_real", ("Int",), "Real")
+        yield Operation("to_int", ("Real",), "Int")
+        yield Operation("is_int", ("Real",), BOOL)
+
+
 def declared_sorts(rng: random.Random, _: list[str]) -> list[str]:
     """Choose how many sorts the script declares."""
     return ["U", "V"][: rng.choice([0, 1, 1, 2])]
@@ -140,7 +193,8 @@ def arrays(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
         yield Operation("select", (sort, place), element)
         yield from [Operation("store", (sort, place, element), sort)] * 3
         # cvc5 only takes literals here, so terms that aren't are rare.
-        literal = {BOOL: "false"}.get(element, element.replace("(_ BitVec", "(_ bv1"))
+        known = {BOOL: "false", "Int": "1", "Real": "1.5"}
+        literal = known.get(element, element.replace("(_ BitVec", "(_ bv1"))
         if element not in ("U", "V"):
             yield Operation(f"((as const {sort}) {literal})", (), sort)
         if rng.random() < 0.1:
@@ -149,6 +203,7 @@ def arrays(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
 
 THEORIES = {
     "bv": Theory(bit_vector_sorts, bit_vectors),
+    "numbers": Theory(number_sorts, numbers),
     # Its functions are declared while the script is written.
     "uf": Theory(declared_sorts, lambda _rng, _sorts: iter(())),
     # This comes last, because its places and elements have the other sorts.
@@ -210,7 +265,7 @@ class Writer:
         fitting = [scope.inner[sort] for scope in self.scopes if scope.inner[sort]]
         operation = self.rng.choice(self.rng.choice(fitting))
         args = [self.term(param, depth - 1) for param in operation.params]
-        text = f"({operation.head} {' '.join(args)})"
+        text = operation.write(args)
         if len(text) < 200:
             self.scopes[-1].add(Operation(text, (), sort))
         return text
@@ -315,7 +370,7 @@ def main() -> None:
     """Print one script."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,uf,arrays")
+    parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,numbers,uf")
     options = parser.parse_args()
     print("\n".join(Writer(options.seed, options.theories.split(",")).write()))
 
