@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
 zorn-proof.workspace = true
 zorn-rewrite.workspace = true
 zorn-smtlib.workspace = true

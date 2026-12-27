@@ -83,11 +83,17 @@ Zorn can't do yet, such as powers, quantifiers and tactics, isn't there or raise
 ## What it can do
 
 Formulas about truth values, fixed-width integers (bit-vectors), integers, reals, floating-point
-numbers, arrays and unknown functions, with `push`, `pop`, assumptions, models, unsat cores, proofs, and limits on steps, time
-and memory. An array can hold other arrays, but they can't be its indices yet. Unknown integers and
-reals can't be multiplied or divided by each other, and there are no proofs about them or about
-floating-point numbers. Those can't be turned into reals or back unless they are known, and arrays of
-them can't be compared.
+numbers, arrays and unknown functions, with `push`, `pop`, assumptions, models, unsat cores, proofs,
+and limits on steps, time and memory. `forall` and `exists` work for all of these but floating-point
+numbers.
+
+- An array can hold other arrays, but they can't be its indices yet.
+- Unknown integers and reals can't be multiplied or divided by each other.
+- Floating-point numbers can't be turned into reals or back unless they are known, and arrays of them
+  can't be compared.
+- There are no proofs yet about integers, reals, floating-point numbers or quantifiers.
+- For some questions with quantifiers there is no way to know when to stop, so set a limit. A model
+  says how many elements each declared sort has, in a comment.
 
 Anything else is refused by name, with the file and the line, and the answer is `unknown`. The same
 goes for limits: `(get-info :reason-unknown)` tells which one it was. Every model is checked against

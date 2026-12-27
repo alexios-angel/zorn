@@ -3,15 +3,32 @@
 use std::collections::HashMap;
 
 use zorn_smtlib::{Chunk, Command, Script};
-use zorn_term::{Evaluator, Model, Op, Term, Terms, Value};
+use zorn_term::{Model, Op, Term, Terms, Value};
 
+use crate::quantifier::Trial;
 use crate::replay::{Step, inside, items};
 
-/// Check that a model makes all assertions true.
-///
+/// Check that a model makes all assertions true. Returns whether that is certain: a
+/// quantifier can have too many values to try them all.
+pub(crate) fn check_model(steps: &[Step], model: &str) -> Result<bool, String> {
+    let mut judge = read_again(steps, model)?;
+    let mut trial = Trial::new(&mut judge.terms, &judge.elements, &judge.names);
+    let mut is_certain = true;
+    for (formula, line) in judge.formulas {
+        match trial.is_true(formula) {
+            Some(true) => {}
+            Some(false) => {
+                return Err(format!("the assertion in line {line} is false in the model"));
+            }
+            None => is_certain = false,
+        }
+    }
+    Ok(is_certain)
+}
+
 /// The script is read again, with the definitions of the model in place of its
 /// declarations. Then the formulas only consist of values, and can be worked out.
-pub(crate) fn check_model(steps: &[Step], model: &str) -> Result<(), String> {
+fn read_again(steps: &[Step], model: &str) -> Result<Judge, String> {
     let definitions = definitions(model)?;
     let mut judge = Judge { script: Script::with_model(), ..Judge::default() };
     let by_zero = [Op::Div, Op::IntDiv, Op::Mod].map(Terms::by_zero_name);
@@ -32,13 +49,8 @@ pub(crate) fn check_model(steps: &[Step], model: &str) -> Result<(), String> {
             }
         }
     }
-    let mut values = Evaluator::new(&judge.terms, &judge.elements);
-    for (formula, line) in judge.formulas {
-        if !values.value(formula).as_bool() {
-            return Err(format!("the assertion in line {line} is false in the model"));
-        }
-    }
-    Ok(())
+    judge.declare_sorts(model)?;
+    Ok(judge)
 }
 
 /// The definitions in a model, by their names.
@@ -60,7 +72,8 @@ struct Judge {
     script: Script,
     /// Every element of a sort that a script declares. They are all different.
     elements: Model,
-    num_elements: u32,
+    /// The names of these elements, as constants.
+    names: Vec<Term>,
     declared: Vec<String>,
     /// The formulas, and the lines that they are from.
     formulas: Vec<(Term, usize)>,
@@ -71,6 +84,24 @@ impl Judge {
         let command = self.script.command(&mut self.terms, chunk);
         if let Command::Assert { formula, .. } = command.map_err(|error| error.message)? {
             self.formulas.push((formula, chunk.error(String::new()).line));
+        }
+        Ok(())
+    }
+
+    /// Declare the elements that no definition names. A comment in the model says how many
+    /// a sort has, if there are quantifiers.
+    fn declare_sorts(&mut self, model: &str) -> Result<(), String> {
+        for line in model.lines() {
+            let Some(rest) = line.trim_start().strip_prefix("; cardinality of ") else { continue };
+            let (sort, size) = rest.rsplit_once(" is ").ok_or("a sort has no size")?;
+            let size: usize = size.parse().map_err(|_| format!("{size} isn't a size"))?;
+            for number in 0..size {
+                self.declare_elements(&format!("(as @{sort}_{number} {sort})"))?;
+            }
+            let end = format!(" {sort})");
+            if self.declared.iter().filter(|element| element.ends_with(&end)).count() != size {
+                return Err(format!("{sort} has more elements than {size}"));
+            }
         }
         Ok(())
     }
@@ -89,9 +120,9 @@ impl Judge {
             let declaration = chunk(&format!("(declare-const {name} {sort})"));
             match self.script.command(&mut self.terms, &declaration) {
                 Ok(Command::Declare(function)) => {
-                    let value = Value::Element(self.num_elements);
+                    let value = Value::Element(self.names.len() as u32);
                     self.elements.set(&self.terms, function, Vec::new(), value);
-                    self.num_elements += 1;
+                    self.names.push(self.terms.apply(function, &[])?);
                 }
                 other => return Err(format!("{element} can't be declared: {other:?}")),
             }

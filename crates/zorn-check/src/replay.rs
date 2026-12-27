@@ -1,5 +1,7 @@
 //! Going through a script together with the replies that Zorn printed for it.
 
+use std::fmt;
+
 use zorn_smtlib::{Chunk, Command, Reader, Script, Written};
 use zorn_term::{Term, Terms};
 
@@ -36,10 +38,21 @@ pub struct Checked {
     pub answers: [usize; 3],
     /// Models that make every formula true.
     pub models: usize,
+    /// Models with a quantifier that has too many values to try them all. No fault was found.
+    pub open_models: usize,
     /// Proofs that there is no model.
     pub proofs: usize,
     /// Proofs that Zorn refused by name.
     pub refused: usize,
+}
+
+impl fmt::Display for Checked {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Checked { answers: [sat, unsat, unknown], models, open_models, proofs, refused } = self;
+        writeln!(out, "{sat} sat, {unsat} unsat, {unknown} unknown")?;
+        write!(out, "{models} right models, {open_models} open models, ")?;
+        write!(out, "{proofs} right proofs, {refused} proofs refused by zorn")
+    }
 }
 
 /// Check every reply of a script that can be checked. An error says what is wrong.
@@ -120,9 +133,12 @@ impl<'r> Replay<'r> {
             let num_steps = self.steps.len();
             self.steps.append(&mut self.assumptions);
             let checked = check_model(&self.steps, model);
-            checked.map_err(|error| format!("wrong model: {error}"))?;
+            let is_certain = checked.map_err(|error| format!("wrong model: {error}"))?;
             self.steps.truncate(num_steps);
-            self.checked.models += 1;
+            match is_certain {
+                true => self.checked.models += 1,
+                false => self.checked.open_models += 1,
+            }
         }
         Ok(())
     }
@@ -163,15 +179,20 @@ pub(crate) fn inside(list: &str) -> Vec<&str> {
 }
 
 /// The words and lists that a text consists of, without looking into the lists.
+/// Comments are left out.
 pub(crate) fn items(text: &str) -> impl Iterator<Item = &str> {
     let mut rest = text;
     std::iter::from_fn(move || {
         rest = rest.trim_start();
+        while rest.starts_with(';') {
+            rest = rest.split_once('\n').map_or("", |(_, rest)| rest).trim_start();
+        }
         let (mut depth, mut quote) = (0, None);
         let end = rest.char_indices().find_map(|(place, char)| {
             match (quote, char) {
                 (Some(open), _) if open == char => quote = None,
                 (Some(_), _) => return None,
+                (None, ';') => quote = Some('\n'),
                 (None, '"' | '|') => quote = Some(char),
                 (None, '(') => depth += 1,
                 (None, ')') => depth -= 1,

@@ -9,8 +9,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_proof::{Context, Textbook};
 use zorn_rewrite::solve_equation;
 use zorn_sat::Stop;
-use zorn_term::{Op, Sort, SortKind, Term, Terms};
+use zorn_term::{Evaluator, Model, Op, Sort, SortKind, Term, Terms};
 
+use crate::engine::has_quantifier;
 use crate::skeleton::use_structure;
 
 /// New definitions can lead to others. After this many rounds, the rest stays as it is.
@@ -69,10 +70,19 @@ impl Simplifier {
         }
     }
 
-    /// Constants that don't occur in the simplified formulas, with their values. Work
-    /// them out from the last to the first.
-    pub(crate) fn definitions(&self) -> &[(Term, Term)] {
-        &self.definitions
+    /// Add the constants to a model that don't occur in the simplified formulas.
+    pub(crate) fn complete(&self, terms: &Terms, model: &mut Model) {
+        let mut values = Evaluator::new(terms, model);
+        let mut defined = Vec::new();
+        for &(constant, definition) in self.definitions.iter().rev() {
+            let value = values.value(definition);
+            values.set(constant, value.clone());
+            defined.push((constant, value));
+        }
+        for (constant, value) in defined {
+            let function = terms.function(constant).expect("a constant is a function");
+            model.set(terms, function, Vec::new(), value);
+        }
     }
 
     /// Add formulas that are true on this level, and use what they define. Together
@@ -215,7 +225,10 @@ impl Simplifier {
     ) -> Vec<Term> {
         let mut rest = Vec::new();
         for &fact in facts {
-            let found = possible_definitions(cx.terms, fact).into_iter().find(|pair| {
+            // Nobody can work out a definition with a quantifier in it.
+            let has_quantifier = cx.terms.has_quantifiers() && has_quantifier(cx.terms, &[fact]);
+            let pairs = if has_quantifier { vec![] } else { possible_definitions(cx.terms, fact) };
+            let found = pairs.into_iter().find(|pair| {
                 let constant = &pair.0;
                 // A constant that was used before has to keep its meaning there.
                 let place = self.places.get(constant.index()).map_or(0, |&place| place as usize);

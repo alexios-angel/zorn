@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_term::{
     ArrayValue, Function, Model, Op, Rational, Sort, SortKind, Term, Terms, Value, quoted,
 };
@@ -12,33 +12,104 @@ use crate::floats::{show_float, show_rounding};
 /// A term as SMT-LIB writes it. Parts that occur more than once are written once,
 /// with `let`.
 pub fn show_term(terms: &Terms, root: Term) -> String {
+    let mut text = String::new();
+    write_shared(&mut text, terms, root, &mut FxHashMap::default());
+    text
+}
+
+/// Add a term to a text, with a `let` for each part that occurs more than once and has no
+/// name yet.
+fn write_shared(text: &mut String, terms: &Terms, root: Term, names: &mut Names) {
     let mut uses: FxHashMap<Term, u32> = FxHashMap::default();
     let mut order = Vec::new();
     let is_new = |term| {
         let count = uses.entry(term).or_default();
         *count += 1;
-        *count == 1
+        *count == 1 && !names.contains_key(&term)
     };
     terms.visit(&[root], is_new, |term| order.push(term));
-    // SMT-LIB keeps names that start with a dot for solvers.
-    let mut names: FxHashMap<Term, String> = FxHashMap::default();
-    let mut text = String::new();
-    for term in order {
-        if term != root && uses[&term] > 1 && !terms.args(term).is_empty() {
-            let name = format!(".{}", names.len() + 1);
-            write!(text, "(let (({name} ").expect("writing to a string can't fail");
-            write_term(&mut text, terms, term, &names);
-            text.push_str(")) ");
-            names.insert(term, name);
-        }
+    let is_shared = |term: &Term| *term != root && uses[term] > 1 && !terms.args(*term).is_empty();
+    let shared: Vec<Term> = order.into_iter().filter(is_shared).collect();
+    for &term in &shared {
+        // SMT-LIB keeps names that start with a dot for solvers.
+        let name = format!(".{}", names.len() + 1);
+        write!(text, "(let (({name} ").expect("writing to a string can't fail");
+        write_term(text, terms, term, names);
+        text.push_str(")) ");
+        names.insert(term, name);
     }
-    write_term(&mut text, terms, root, &names);
-    text.push_str(&")".repeat(names.len()));
-    text
+    write_term(text, terms, root, names);
+    text.push_str(&")".repeat(shared.len()));
+    shared.iter().for_each(|term| drop(names.remove(term)));
 }
 
+/// `(forall ((x Int)) body)`. What is shared inside of the body gets its names there, because
+/// it may contain the variables.
+fn write_quantifier(text: &mut String, terms: &Terms, term: Term, names: &mut Names) {
+    let (vars, body, patterns) = terms.quantifier(term);
+    let taken = names_inside(terms, term, names);
+    write!(text, "({} (", terms.op(term).name()).expect("writing to a string can't fail");
+    let mut hidden = Vec::new();
+    for &var in vars {
+        let name = variable_name(terms, var, &taken);
+        let space = if var == vars[0] { "" } else { " " };
+        write!(text, "{space}({name} {})", terms.show_sort(terms.sort(var)))
+            .expect("writing to a string can't fail");
+        hidden.push((var, names.insert(var, name)));
+    }
+    text.push_str(") ");
+    if !patterns.is_empty() {
+        text.push_str("(! ");
+    }
+    write_shared(text, terms, body, names);
+    for &pattern in patterns {
+        text.push_str(" :pattern (");
+        terms.args(pattern).iter().for_each(|&term| write_term(text, terms, term, names));
+        text.push(')');
+    }
+    text.push_str(if patterns.is_empty() { ")" } else { "))" });
+    for (var, name) in hidden.into_iter().rev() {
+        match name {
+            Some(name) => names.insert(var, name),
+            None => names.remove(&var),
+        };
+    }
+}
+
+/// The names of all that a quantifier mentions but doesn't bind.
+fn names_inside(terms: &Terms, quantifier: Term, names: &Names) -> FxHashSet<String> {
+    let (vars, ..) = terms.quantifier(quantifier);
+    let (mut seen, mut found) = (FxHashSet::default(), FxHashSet::default());
+    let is_new = |term| seen.insert(term);
+    terms.visit_all(&[quantifier], is_new, |term| {
+        if let Some(function) = terms.function(term) {
+            found.insert(quoted(&terms.signature(function).name).to_string());
+        } else if let (Op::Var, false, Some(name)) =
+            (terms.op(term), vars.contains(&term), names.get(&term))
+        {
+            found.insert(name.clone());
+        }
+    });
+    found
+}
+
+/// The name of a variable, with a number if something else has that name.
+fn variable_name(terms: &Terms, var: Term, taken: &FxHashSet<String>) -> String {
+    let name = terms.variable_name(var);
+    let names = (0..).map(|number| match number {
+        0 => quoted(name).to_string(),
+        _ => quoted(&format!("{name}!{number}")).to_string(),
+    });
+    let mut free = names.filter(|name| !taken.contains(name));
+    free.next().expect("there are more names than terms")
+}
+
+/// How terms are written that have a name.
+type Names = FxHashMap<Term, String>;
+
 /// Add a term to a text. Parts that have a name are written as that name.
-pub fn write_term(text: &mut String, terms: &Terms, term: Term, names: &FxHashMap<Term, String>) {
+// ponytail: this calls itself once for each quantifier around another one.
+pub fn write_term(text: &mut String, terms: &Terms, term: Term, names: &mut Names) {
     enum Next {
         Term(Term),
         Close,
@@ -54,6 +125,10 @@ pub fn write_term(text: &mut String, terms: &Terms, term: Term, names: &FxHashMa
         }
         if let Some(name) = names.get(&term) {
             text.push_str(name);
+            continue;
+        }
+        if terms.is_quantifier(term) {
+            write_quantifier(text, terms, term, names);
             continue;
         }
         let args = terms.args(term);
@@ -76,6 +151,8 @@ fn head(terms: &Terms, term: Term) -> String {
             let function = terms.function(term).expect("an application has a function");
             quoted(&terms.signature(function).name).to_string()
         }
+        // Only somebody who looks into a quantifier meets a variable without a name.
+        Op::Var => quoted(terms.variable_name(term)).to_string(),
         Op::BvValue => terms.bits_of(term).expect("a value").to_string(),
         Op::NumValue => show_number(terms.sort(term), &terms.number_of(term).expect("a value")),
         Op::ConstArray => format!("(as const {})", terms.show_sort(terms.sort(term))),
@@ -133,13 +210,19 @@ fn show_array(
 }
 
 /// A model as an answer to `get-model`. What a division by zero gives belongs to it too, and
-/// what SMT-LIB leaves open about floating-point numbers, if the model says so.
+/// what SMT-LIB leaves open about floating-point numbers, if the model says so. The sizes of the
+/// sorts are comments, because SMT-LIB has no command for them.
 pub fn show_model(
     terms: &Terms,
     model: &Model,
     functions: impl Iterator<Item = Function>,
 ) -> String {
     let mut text = String::from("(\n");
+    // Without quantifiers, elements that nothing names make no difference.
+    for (sort, size) in model.sizes().filter(|_| terms.has_quantifiers()) {
+        writeln!(text, "  ; cardinality of {} is {size}", terms.show_sort(sort))
+            .expect("writing to a string can't fail");
+    }
     let by_zero = [Op::Div, Op::IntDiv, Op::Mod].map(|op| terms.known_by_zero(op));
     let by_zero = by_zero.into_iter().flatten().filter(|&one| model.function(one).is_some());
     let is_open_case = |one: &Function| terms.signature(*one).name.starts_with(Terms::OPEN_CASE);

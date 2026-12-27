@@ -1,0 +1,5 @@
+(declare-fun c2 () Real)
+(declare-fun c5 () Real)
+(define-fun d18 ((a15 Real) (a16 Real)) Bool (forall ((q17 Real)) (>= q17 a16)))
+(assert (d18 c2 (ite (d18 1.88 0.0) c5 c2)))
+(check-sat)

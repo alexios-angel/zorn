@@ -124,7 +124,7 @@ impl<'a> Writer<'a> {
     }
 
     fn term(&mut self, term: Term) {
-        write_term(&mut self.text, self.terms, term, &self.names);
+        write_term(&mut self.text, self.terms, term, &mut self.names);
     }
 
     /// Give names to the terms of a step that are used again.

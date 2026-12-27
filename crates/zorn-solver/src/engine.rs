@@ -5,6 +5,8 @@
 //! method. All other functions, and what is read
 //! from arrays, are unknowns at first, and get lemmas once a model contradicts them.
 
+mod quantifiers;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_array::{Clash, Lemma, Parts, check_arrays, congruence, difference, wrong_applications};
 use zorn_bv::Circuits;
@@ -21,12 +23,22 @@ use crate::encoder::Encoder;
 use crate::numbers::{NumberTerms, comparison, definition, is_unknown_number, sides};
 use crate::simplify::Simplifier;
 use crate::theories::Theories;
+use quantifiers::Quantifier;
+pub(crate) use quantifiers::{has_quantifier, work_out};
 
 /// What a question depends on.
 #[derive(Default)]
 struct Relevant {
     terms: FxHashSet<Term>,
     gates: FxHashSet<usize>,
+}
+
+/// The elements of uninterpreted sorts in a model.
+#[derive(Default)]
+struct Elements {
+    /// Counted for each sort from 0, by the number of their class.
+    numbers: FxHashMap<u32, u32>,
+    sizes: FxHashMap<Sort, u32>,
 }
 
 /// The search for one session, or for one proof, depending on how formulas are encoded.
@@ -46,6 +58,7 @@ pub(crate) struct Engine<E> {
     /// be told the right result. There is no number any more once a circuit defines them.
     products: Vec<(Term, Option<u32>)>,
     facts: Facts,
+    quantifiers: Vec<Quantifier>,
     /// Formulas that the search has to decide with an equation, because lemmas say with them
     /// what it means.
     meanings: FxHashMap<Term, Vec<Term>>,
@@ -131,6 +144,10 @@ impl<E: Encoder> Engine<E> {
             _ if belongs_to_classes(cx.terms, leaf) => self.add_to_classes(cx, leaf),
             Op::Apply => self.meet_application(cx, leaf),
             Op::Le | Op::Lt => self.meet_comparison(cx, leaf),
+            Op::Forall => {
+                self.quantifiers.push(Quantifier::new(cx.terms, leaf));
+                Ok(())
+            }
             Op::Eq if is_array(cx.terms, cx.terms.args(leaf)[0]) => self.meet_equation(cx, leaf),
             Op::Eq => self.meet_number_equation(cx, leaf),
             Op::BvMul | Op::BvUdiv | Op::BvUrem => {
@@ -226,7 +243,7 @@ impl<E: Encoder> Engine<E> {
         let args = cx.terms.args(term);
         let needs_search = match cx.terms.op(term) {
             Op::Apply => !args.is_empty(),
-            Op::Select | Op::ArrayDiff => true,
+            Op::Select | Op::ArrayDiff | Op::Forall => true,
             Op::Eq => is_array(cx.terms, args[0]),
             _ => false,
         };
@@ -386,12 +403,18 @@ impl<E: Encoder> Engine<E> {
     }
 
     /// The value that the search found for an unknown.
-    fn unknown_value(&self, terms: &Terms, unknown: Term, step: &Rational) -> Value {
+    fn unknown_value(
+        &self,
+        terms: &Terms,
+        unknown: Term,
+        step: &Rational,
+        elements: &Elements,
+    ) -> Value {
         if let Some(number) = self.numbers.value(&self.theories.numbers, unknown, step) {
             return Value::Number(number);
         }
         match self.theories.classes.class(unknown) {
-            Some(class) if !terms.is_bool(unknown) => Value::Element(class),
+            Some(class) if !terms.is_bool(unknown) => Value::Element(elements.numbers[&class]),
             _ => self.encoder.value(terms, unknown, &self.sat).expect("it was met"),
         }
     }
@@ -405,9 +428,9 @@ impl<E: Encoder> Engine<E> {
     ) -> Result<(Evaluator<'a>, Vec<Term>), Vec<Clash>> {
         let mut values = Evaluator::new(terms, nothing);
         let unknowns = self.only_relevant(&self.unknowns);
-        let step = self.theories.numbers.step();
+        let (step, elements) = (self.theories.numbers.step(), self.elements(terms));
         for &unknown in &unknowns {
-            values.set(unknown, self.unknown_value(terms, unknown, &step));
+            values.set(unknown, self.unknown_value(terms, unknown, &step, &elements));
         }
         let is_name = |&term: &Term| matches!(values.value(term), Value::Element(_));
         let names = unknowns.into_iter().filter(is_name).collect();
@@ -425,12 +448,40 @@ impl<E: Encoder> Engine<E> {
     pub(crate) fn model(&self, terms: &Terms) -> Model {
         let nothing = Model::default();
         let (mut values, arrays) = self.values(terms, &nothing).expect("the model is right");
+        self.fill_model(terms, &mut values, &arrays)
+    }
+
+    /// The elements of uninterpreted sorts: one for each class of equal terms.
+    fn elements(&self, terms: &Terms) -> Elements {
+        let mut elements = Elements::default();
+        for &unknown in self.unknowns.iter().filter(|&&unknown| self.is_relevant(unknown)) {
+            let class = self.theories.classes.class(unknown);
+            let Some(class) = class.filter(|_| !terms.is_bool(unknown)) else { continue };
+            elements.numbers.entry(class).or_insert_with(|| {
+                let size = elements.sizes.entry(terms.sort(unknown)).or_default();
+                *size += 1;
+                *size - 1
+            });
+        }
+        elements
+    }
+
+    /// The model in which the unknowns and these arrays have these values.
+    fn fill_model(&self, terms: &Terms, values: &mut Evaluator<'_>, arrays: &[Term]) -> Model {
         let mut model = Model::default();
-        for unknown in self.only_relevant(&self.unknowns).into_iter().chain(arrays) {
+        for (sort, size) in self.elements(terms).sizes {
+            model.set_size(sort, size);
+        }
+        for unknown in self.only_relevant(&self.unknowns).into_iter().chain(arrays.iter().copied())
+        {
             if let Some(function) = terms.function(unknown) {
                 let args = terms.args(unknown).iter().map(|&arg| values.value(arg)).collect();
                 model.set(terms, function, args, values.value(unknown));
             }
+        }
+        // Then fewer instances of the quantifiers are false.
+        if !self.quantifiers.is_empty() {
+            model.use_common_defaults();
         }
         model
     }
@@ -514,8 +565,12 @@ impl Engine<Circuits> {
         cx: &mut Context<'_>,
         assumptions: &[Lit],
     ) -> Result<bool, Reason> {
-        while let Some(broken) = self.try_model(cx, assumptions)? {
-            if broken.is_empty() && !self.correct_products(cx)? {
+        while let Some(mut broken) = self.try_model(cx, assumptions)? {
+            let is_right = broken.is_empty() && !self.correct_products(cx)?;
+            if is_right {
+                broken = self.instantiate(cx)?;
+            }
+            if is_right && broken.is_empty() {
                 return Ok(true);
             }
             // The search has to decide what a lemma says, or it would break it again.
@@ -608,6 +663,9 @@ impl Engine<Textbook> {
         };
         if cx.terms.has_floats() && has_term(cx.terms, formulas, is_about_floats) {
             return Err(Reason::Unsupported("a proof about floating-point numbers".into()));
+        }
+        if has_quantifier(cx.terms, formulas) {
+            return Err(Reason::Unsupported("a proof about quantifiers".into()));
         }
         let (facts, encoder) = Simplifier::add_with_reasons(cx, formulas)?;
         let needed = Engine::<Circuits>::contradiction(cx, &facts)?;

@@ -169,7 +169,7 @@ def test_a_text_becomes_formulas():
         "(assert (= x 1))": "1:12",
         "\n(assert": "2:",
         "(check-sat)": "Solver",
-        "(assert (forall ((x Bool)) x))": "forall",
+        "(assert (match x ((y y))))": "match",
     }
     for text, hint in faults.items():
         with pytest.raises(ValueError, match=hint):

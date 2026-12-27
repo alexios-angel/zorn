@@ -77,6 +77,9 @@ impl Floats {
             Op::Eq | Op::Distinct if words.hides_floats(args[0]) => {
                 Err("an equation between arrays with floating-point numbers".into())
             }
+            Op::Var if words.is_about_floats(term) => {
+                Err("a quantifier about floating-point numbers".into())
+            }
             // NaN is equal to itself here, and the two zeros aren't equal.
             Op::Eq | Op::Distinct => Ok(words.make(op, &self.exact_args(words, &args))),
             Op::Ite => {
@@ -193,7 +196,7 @@ impl Floats {
         if self.functions.iter().all(|(function, copy)| function == copy) {
             return plain;
         }
-        let mut model = Model::default();
+        let mut model = plain.without_functions();
         let changed: FxHashMap<Function, Function> =
             self.functions.iter().map(|(&function, &copy)| (copy, function)).collect();
         for copy in plain.functions() {
@@ -356,6 +359,14 @@ impl Words<'_> {
             FpAdd | FpSub | FpMul | FpDiv | FpFma | FpSqrt | FpRem | FpRound | ToFpUnsigned => true,
             _ => false,
         }
+    }
+
+    /// Whether a term is a floating-point number, a way to round, or an array of these.
+    fn is_about_floats(&self, term: Term) -> bool {
+        self.with_terms(|terms| {
+            let sort = terms.sort(term);
+            plain_sort(terms, sort) != sort
+        })
     }
 
     /// Whether a term is an array with floating-point numbers inside. Two arrays of bits can

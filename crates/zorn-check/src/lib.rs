@@ -9,5 +9,6 @@ pub mod lrat;
 mod model;
 mod polynomial;
 mod proof;
+mod quantifier;
 pub mod replay;
 mod rewriting;

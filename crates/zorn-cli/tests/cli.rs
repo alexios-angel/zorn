@@ -4,6 +4,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::thread;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_zorn");
 
@@ -176,6 +177,12 @@ fn a_dimacs_formula_gets_a_model_or_a_proof() {
     assert_eq!(zorn_check::lrat::check_lrat(&clauses, &proof), Ok(vec![]));
 }
 
+/// A line of a script, and after a question what shows that the answer is right.
+fn with_requests(line: &str) -> String {
+    let is_question = line.starts_with("(check-sat");
+    format!("{line}\n{}", if is_question { "(get-model) (get-proof)\n" } else { "" })
+}
+
 /// Each of these scripts showed a fault once. Every answer has to be right, which the
 /// models and proofs tell.
 #[test]
@@ -185,16 +192,14 @@ fn faults_dont_come_back() {
     for file in fs::read_dir(folder).unwrap() {
         let path = file.unwrap().path();
         let script = fs::read_to_string(&path).unwrap();
-        let ask = |line: &str| {
-            let is_question = line.starts_with("(check-sat");
-            format!("{line}\n{}", if is_question { "(get-model) (get-proof)\n" } else { "" })
-        };
-        let script: String = script.lines().map(ask).collect();
+        let script: String = script.lines().map(with_requests).collect();
         let (reply, _) = run(&["-in", "-T:20"], &script);
         let checked = zorn_check::replay::check_replies(&script, &reply)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        let answers = [checked.models, checked.proofs, 0];
-        assert_eq!(checked.answers, answers, "{}", path.display());
+        // Not every quantifier can be tried for all values, and there are no proofs about them.
+        let num_checked = [checked.models + checked.open_models, checked.proofs + checked.refused];
+        assert_eq!(checked.answers[..2], num_checked, "{}", path.display());
+        assert_eq!(checked.answers[2], 0, "{}", path.display());
         num_scripts += 1;
     }
     assert!(num_scripts > 0, "there are no scripts");
@@ -229,19 +234,26 @@ fn an_array_that_needs_a_small_sort_is_refused_by_name() {
 fn scripts_from_oxiz_are_never_answered_wrongly() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/oxiz");
     let list = fs::read_to_string(folder.join("expected.txt")).unwrap();
-    let (mut right, mut refused) = (0, 0);
-    for line in list.lines().filter(|line| !line.starts_with('#')) {
-        let (script, expected) = line.split_once(' ').unwrap();
-        let path = folder.join(script);
-        let (reply, _) = run(&["-T:20", path.to_str().unwrap()], "");
-        let is_answer = |line: &&str| ["sat", "unsat", "unknown", "timeout"].contains(line);
-        let answers: Vec<&str> = reply.lines().filter(is_answer).collect();
-        if answers.join(" ") == expected {
-            right += 1;
-        } else {
-            assert!(answers.iter().all(|answer| *answer == "unknown"), "{script}: {answers:?}");
-            refused += 1;
-        }
-    }
-    assert_eq!((right, refused), (124, 93), "right answers, and refused questions");
+    let scripts: Vec<&str> = list.lines().filter(|line| !line.starts_with('#')).collect();
+    let count = |part: &[&str]| part.iter().filter(|line| is_answered(&folder, line)).count();
+    let num_right: usize = thread::scope(|scope| {
+        let parts = scripts.chunks(scripts.len().div_ceil(4));
+        let threads: Vec<_> = parts.map(|part| scope.spawn(move || count(part))).collect();
+        threads.into_iter().map(|thread| thread.join().unwrap()).sum()
+    });
+    // A few of the others need a model that Zorn can't find, so the time ends them.
+    assert_eq!((num_right, scripts.len() - num_right), (167, 50), "right answers, and no answers");
+}
+
+/// Whether the answers to a script are what its line in the list says. None may be wrong.
+fn is_answered(folder: &Path, line: &str) -> bool {
+    let (script, expected) = line.split_once(' ').unwrap();
+    let path = folder.join(script);
+    let (reply, _) = run(&["-T:10", path.to_str().unwrap()], "");
+    let is_answer = |line: &&str| ["sat", "unsat", "unknown", "timeout"].contains(line);
+    let answers: Vec<&str> = reply.lines().filter(is_answer).collect();
+    let is_right = answers.join(" ") == expected;
+    let is_open = answers.iter().all(|answer| ["unknown", "timeout"].contains(answer));
+    assert!(is_right || is_open, "{script}: {answers:?}");
+    is_right
 }

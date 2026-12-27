@@ -19,6 +19,7 @@ zorn-bv.workspace = true
 zorn-euf.workspace = true
 zorn-fp.workspace = true
 zorn-proof.workspace = true
+zorn-quant.workspace = true
 zorn-rewrite.workspace = true
 zorn-sat.workspace = true
 zorn-term.workspace = true

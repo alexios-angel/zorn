@@ -242,8 +242,8 @@ impl Script {
         lexer: &'a mut Lexer<'t>,
     ) -> TermReader<'a, 't> {
         let (names, sorts) = (&mut self.names, &mut self.sorts);
-        let (named, outer_name) = (Vec::new(), None);
-        TermReader { lexer, terms, names, sorts, named, outer_name, is_proof: false }
+        let (named, outer_name, patterns) = (Vec::new(), None, Vec::new());
+        TermReader { lexer, terms, names, sorts, named, outer_name, patterns, is_proof: false }
     }
 
     /// Read a term of a proof about this script. It can use the names of the script.

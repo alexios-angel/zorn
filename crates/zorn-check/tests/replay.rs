@@ -126,3 +126,31 @@ fn open_cases_of_floats_are_part_of_the_model() {
         assert!(error.contains(&format!("line {line} is false in the model")), "{error}");
     }
 }
+
+/// Few values are all tried. Of many, a few can only show that a model is wrong.
+#[test]
+fn quantifiers_are_tried_for_values() {
+    let check = |sort: &str, formula: &str, value: &str| {
+        let script = format!("(declare-sort U 0) (declare-const a {sort}) (assert {formula})");
+        let reply = format!("sat (\n ; cardinality of U is 2\n (define-fun a () {sort} {value}))");
+        check_replies(&format!("{script} (check-sat) (get-model)"), &reply)
+            .map(|checked| (checked.models, checked.open_models))
+            .map_err(|error| assert!(error.contains("false in the model"), "{error}"))
+    };
+    let word = "(_ BitVec 3)";
+    let least = "(forall ((x (_ BitVec 3))) (bvule a x))";
+    assert_eq!(check(word, least, "#b000"), Ok((1, 0)));
+    assert_eq!(check(word, least, "#b111"), Err(()));
+    let next = "(forall ((x (_ BitVec 3))) (exists ((y (_ BitVec 3))) (= (bvadd x a) y)))";
+    assert_eq!(check(word, next, "#b101"), Ok((1, 0)));
+    // The second element has no name in the model.
+    assert_eq!(check("U", "(forall ((x U)) (= x a))", "(as @U_0 U)"), Err(()));
+    assert_eq!(check("U", "(exists ((x U)) (distinct x a))", "(as @U_0 U)"), Ok((1, 0)));
+    assert_eq!(check("Int", "(forall ((x Int)) (< x a))", "5"), Err(()));
+    assert_eq!(check("Int", "(forall ((x Int)) (< (* 2 x) (+ a (* 2 x))))", "5"), Ok((0, 1)));
+    assert_eq!(check("Int", "(exists ((x Int)) (= (* 3 x) a))", "3000"), Ok((1, 0)));
+    // It doesn't matter whether there is such a number.
+    let either = "(or (exists ((x Int)) (= (* 3 x) a)) (= a 5000))";
+    assert_eq!(check("Int", either, "5000"), Ok((1, 0)));
+    assert_eq!(check("Int", either, "5001"), Ok((0, 1)));
+}

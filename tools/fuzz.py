@@ -40,7 +40,10 @@ def with_requests(script: list[Node]) -> tuple[str, int]:
 
 
 def wrong_reply(script: str, replies: str) -> list[str]:
-    """Let zorn-check go through the models and proofs. Returns the kind of a wrong one."""
+    """Let zorn-check go through the models and proofs. Returns the kind of a wrong one.
+
+    Models that it can't be certain about are counted too, but aren't faults.
+    """
     with tempfile.TemporaryDirectory() as folder:
         files = [Path(folder, "script.smt2"), Path(folder, "replies")]
         files[0].write_text(script)
@@ -48,7 +51,7 @@ def wrong_reply(script: str, replies: str) -> list[str]:
         command = [RELEASE / "zorn-check", *files]
         result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode == 0:
-        return []
+        return ["open model"] * int(result.stdout.split(" open models")[0].split()[-1])
     return [kind for kind in UNCHECKED if kind in result.stdout][:1] or UNCHECKED[-1:]
 
 

@@ -543,6 +543,7 @@ dependencies = [
 name = "zorn-check"
 version = "0.1.0"
 dependencies = [
+ "rustc-hash",
  "zorn-proof",
  "zorn-rewrite",
  "zorn-smtlib",
@@ -650,6 +651,7 @@ dependencies = [
  "zorn-euf",
  "zorn-fp",
  "zorn-proof",
+ "zorn-quant",
  "zorn-rewrite",
  "zorn-sat",
  "zorn-smtlib",

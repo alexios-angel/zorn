@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use num_bigint::{BigInt, BigUint};
+use rustc_hash::FxHashSet;
 use zorn_term::{Bits, Op, Rational, Sort, SortKind, Term, Terms};
 
 use crate::floats::short_name;
@@ -25,6 +26,17 @@ enum Open<'t> {
     Body { names_before: usize },
     /// `(! term`
     Annotated,
+    /// `(forall (variables) `. Until its end, the variables are constants.
+    Quantifier(Quantifier),
+}
+
+/// A quantifier whose body is being read, and how many names and patterns there were before.
+struct Quantifier {
+    op: Op,
+    vars: Vec<Term>,
+    names: usize,
+    named: usize,
+    patterns: usize,
 }
 
 /// Reads terms, with a stack of its own, so that deep nesting does no harm.
@@ -35,6 +47,8 @@ pub(crate) struct TermReader<'a, 't> {
     pub(crate) sorts: &'a mut Names<SortMeaning>,
     /// The names that `:named` gave to terms. The caller decides what becomes of them.
     pub(crate) named: Vec<(String, Term)>,
+    /// The patterns that belong to the quantifiers that are open.
+    pub(crate) patterns: Vec<Term>,
     /// The name that `:named` gave to the whole term.
     pub(crate) outer_name: Option<String>,
     /// Whether the term is from a proof, which has some operators of its own.
@@ -64,52 +78,79 @@ impl<'t> TermReader<'_, 't> {
             };
             // The term may complete the one around it, and so on.
             loop {
-                let Some(around) = open.last_mut() else { return Ok(term) };
-                match around {
-                    Open::Application { at, first, .. } => {
-                        stack.push(term);
-                        if !self.lexer.skip_if(Token::Close)? {
-                            break;
-                        }
-                        let (at, first) = (*at, *first);
-                        let Some(Open::Application { head, .. }) = open.pop() else {
-                            unreachable!("it was just there")
-                        };
-                        self.lexer.at = at;
-                        term = self.apply(&head, &stack[first..])?;
-                        stack.truncate(first);
-                    }
-                    Open::Bindings { names, first } => {
-                        stack.push(term);
-                        self.lexer.close()?;
-                        if self.lexer.skip_if(Token::Open)? {
-                            names.push(self.lexer.symbol()?);
-                            break;
-                        }
-                        self.lexer.close()?;
-                        let names_before = self.names.len();
-                        for (name, term) in names.iter().zip(stack.drain(*first..)) {
-                            self.names.add(name, Meaning::Term(term));
-                        }
-                        *around = Open::Body { names_before };
-                        break;
-                    }
-                    Open::Body { names_before } => {
-                        self.lexer.close()?;
-                        self.names.forget(*names_before);
-                        open.pop();
-                    }
-                    Open::Annotated => {
-                        let before = self.named.len();
-                        self.attributes(term)?;
-                        open.pop();
-                        if open.is_empty() {
-                            self.outer_name = self.named.get(before).map(|(name, _)| name.clone());
-                        }
-                    }
+                let Some(around) = open.pop() else { return Ok(term) };
+                match self.put(around, term, &mut open, &mut stack)? {
+                    Some(complete) => term = complete,
+                    None => break,
                 }
             }
         }
+    }
+
+    /// Put a term into what was open around it. Returns that if it's complete now, and opens it
+    /// again otherwise.
+    fn put(
+        &mut self,
+        around: Open<'t>,
+        term: Term,
+        open: &mut Vec<Open<'t>>,
+        stack: &mut Vec<Term>,
+    ) -> Result<Option<Term>> {
+        match around {
+            Open::Application { head, at, first } => {
+                stack.push(term);
+                if !self.lexer.skip_if(Token::Close)? {
+                    open.push(Open::Application { head, at, first });
+                    return Ok(None);
+                }
+                self.lexer.at = at;
+                let result = self.apply(&head, &stack[first..])?;
+                stack.truncate(first);
+                Ok(Some(result))
+            }
+            Open::Bindings { names, first } => {
+                stack.push(term);
+                open.push(self.bind(names, first, stack)?);
+                Ok(None)
+            }
+            Open::Body { names_before } => {
+                self.lexer.close()?;
+                self.names.forget(names_before);
+                Ok(Some(term))
+            }
+            Open::Quantifier(quantifier) => {
+                self.lexer.close()?;
+                self.quantify(quantifier, term).map(Some)
+            }
+            Open::Annotated => {
+                let before = self.named.len();
+                self.attributes(term)?;
+                if open.is_empty() {
+                    self.outer_name = self.named.get(before).map(|(name, _)| name.clone());
+                }
+                Ok(Some(term))
+            }
+        }
+    }
+
+    /// After a term in the bindings of a `let`: another binding, or the body.
+    fn bind(
+        &mut self,
+        mut names: Vec<&'t str>,
+        first: usize,
+        stack: &mut Vec<Term>,
+    ) -> Result<Open<'t>> {
+        self.lexer.close()?;
+        if self.lexer.skip_if(Token::Open)? {
+            names.push(self.lexer.symbol()?);
+            return Ok(Open::Bindings { names, first });
+        }
+        self.lexer.close()?;
+        let names_before = self.names.len();
+        for (name, term) in names.iter().zip(stack.drain(first..)) {
+            self.names.add(name, Meaning::Term(term));
+        }
+        Ok(Open::Body { names_before })
     }
 
     /// Read what follows an opening parenthesis, up to the first argument. Some
@@ -130,7 +171,15 @@ impl<'t> TermReader<'_, 't> {
             }
             Token::Symbol("_") => return self.indexed_value().map(Some),
             Token::Symbol("as") => return self.qualified_constant().map(Some),
-            Token::Symbol(name @ ("forall" | "exists" | "match" | "lambda" | "choice")) => {
+            Token::Symbol("forall") => {
+                open.push(self.variables(Op::Forall)?);
+                return Ok(None);
+            }
+            Token::Symbol("exists") => {
+                open.push(self.variables(Op::Exists)?);
+                return Ok(None);
+            }
+            Token::Symbol(name @ ("match" | "lambda" | "choice")) => {
                 return self.lexer.wrong(format!("{name} isn't supported yet"));
             }
             Token::Symbol(name) => self.head(name, Vec::new())?,
@@ -139,6 +188,62 @@ impl<'t> TermReader<'_, 't> {
         };
         open.push(Open::Application { head, at, first });
         Ok(None)
+    }
+
+    /// `((name sort) ...)` after `forall` or `exists`.
+    fn variables(&mut self, op: Op) -> Result<Open<'t>> {
+        let before = [self.names.len(), self.named.len(), self.patterns.len()];
+        let (mut vars, mut names) = (Vec::new(), Vec::new());
+        self.lexer.open()?;
+        self.lexer.open()?;
+        loop {
+            let name = self.lexer.symbol()?;
+            let sort = self.sort()?;
+            self.lexer.close()?;
+            // For a proof, two formulas are the same if only the names of variables differ.
+            vars.push(self.terms.fresh(if self.is_proof { "" } else { name }, sort));
+            names.push(name);
+            if self.lexer.skip_if(Token::Close)? {
+                break;
+            }
+            self.lexer.open()?;
+        }
+        for (name, &var) in names.iter().zip(&vars) {
+            self.names.add(name, Meaning::Term(var));
+        }
+        let [names, named, patterns] = before;
+        Ok(Open::Quantifier(Quantifier { op, vars, names, named, patterns }))
+    }
+
+    /// Bind the variables of a quantifier, after its body was read.
+    fn quantify(&mut self, quantifier: Quantifier, body: Term) -> Result<Term> {
+        let Quantifier { op, vars, names, named, patterns } = quantifier;
+        self.names.forget(names);
+        let named: Vec<Term> = self.named[named..].iter().map(|&(_, term)| term).collect();
+        let (mut seen, mut is_open) = (FxHashSet::default(), false);
+        self.terms.visit_all(
+            &named,
+            |term| seen.insert(term),
+            |term| is_open |= vars.contains(&term),
+        );
+        if is_open {
+            return self.lexer.wrong("a term with a name can't contain variables of a quantifier");
+        }
+        let patterns = self.patterns.split_off(patterns);
+        let result = self.terms.quantify(op, &vars, body, &patterns);
+        result.or_else(|error| self.lexer.wrong(error))
+    }
+
+    /// `(terms)` after `:pattern`.
+    fn pattern(&mut self) -> Result<()> {
+        self.lexer.open()?;
+        let mut parts = vec![self.read()?];
+        while !self.lexer.skip_if(Token::Close)? {
+            parts.push(self.read()?);
+        }
+        let pattern = self.terms.make(Op::Pattern, &parts);
+        self.patterns.push(pattern);
+        Ok(())
     }
 
     /// The function with this name.
@@ -350,6 +455,7 @@ impl<'t> TermReader<'_, 't> {
                     }
                     self.named.push((name.to_string(), term));
                 }
+                Token::Keyword("pattern") => self.pattern()?,
                 // Other attributes are notes that don't change what is true.
                 Token::Keyword(_) => {
                     let next_is_value = {
@@ -436,6 +542,7 @@ impl<'t> TermReader<'_, 't> {
             sorts: self.sorts,
             named: Vec::new(),
             outer_name: None,
+            patterns: Vec::new(),
             is_proof: false,
         };
         let result = reader.sort();

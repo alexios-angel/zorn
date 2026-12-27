@@ -270,7 +270,14 @@ fn errors_say_where_and_what() {
             "1:13: @div0 is a name that belongs to the solver",
         ),
         ("(assert (= x z))", "1:14: unknown or unsupported function z"),
-        ("(assert (forall ((q S)) (= q s)))", "1:10: forall isn't supported yet"),
+        ("(assert (match s ((q a))))", "1:10: match isn't supported yet"),
+        ("(assert (forall () a))", "1:18: expected an opening parenthesis"),
+        ("(assert (forall ((q S)) q))", "1:26: the body of forall is a formula, not S"),
+        ("(assert (forall ((q S)) (= q s)) q)", "1:34: expected a closing parenthesis"),
+        (
+            "(assert (exists ((q S)) (! (= q s) :named n)))",
+            "1:45: a term with a name can't contain variables of a quantifier",
+        ),
         ("(assert x)", "1:9: only a formula can be asserted, not a term of sort (_ BitVec 8)"),
         ("(declare-const r RegLan)", "1:18: the sort RegLan isn't supported yet"),
         ("(maximize x)", "1:2: the command maximize isn't supported"),
@@ -287,6 +294,48 @@ fn errors_say_where_and_what() {
         session.read(DECLARATIONS);
         assert_eq!(session.error(text), expected);
     }
+}
+
+#[test]
+fn quantifiers_survive_printing_and_reading() {
+    let formulas = [
+        "(forall ((q S)) (= q s))",
+        "(exists ((q S) (n (_ BitVec 8))) (and (= n x) (= (f q n) s)))",
+        "(forall ((q S)) (exists ((r S)) (distinct q r)))",
+        "(forall ((n (_ BitVec 8))) (! (= (f s n) s) :pattern ((f s n)) :pattern (n (f s x))))",
+        "(and (forall ((q S)) (= q s)) (exists ((q Bool)) q))",
+        // Shared parts get their names inside of the quantifier, unless they are outside too.
+        "(forall ((q S)) (let ((.2 (f q x))) (= .2 (f .2 y))))",
+        "(let ((.1 (f s x))) (and (= .1 (f .1 y)) (forall ((q S)) (= q .1))))",
+    ];
+    let mut session = Session::default();
+    session.read(DECLARATIONS);
+    for formula in formulas {
+        assert_eq!(session.assertions(&format!("(assert {formula})")), [formula]);
+    }
+}
+
+#[test]
+fn names_of_variables_stay_apart() {
+    let mut session = Session::default();
+    session.read(DECLARATIONS);
+    // Inside of the quantifier, `x` is another number than the one outside.
+    for (text, expected) in [
+        (
+            "(let ((outer x)) (forall ((x (_ BitVec 8))) (= x outer)))",
+            "(forall ((x!1 (_ BitVec 8))) (= x!1 x))",
+        ),
+        (
+            "(forall ((n S)) (let ((outer n)) (exists ((n S)) (= n outer))))",
+            "(forall ((n S)) (exists ((n!1 S)) (= n!1 n)))",
+        ),
+    ] {
+        assert_eq!(session.assertions(&format!("(assert {text})")), [expected]);
+        let again = session.assertions(&format!("(assert {expected})"));
+        assert_eq!(again, [expected]);
+    }
+    // After the quantifier, the name has its old meaning.
+    assert_eq!(session.assertions("(assert (and (forall ((a S)) (= a s)) a))").len(), 1);
 }
 
 #[test]

@@ -2,15 +2,16 @@
 
 use std::sync::Arc;
 
+use rustc_hash::FxHashSet;
 use zorn_bv::Circuits;
 use zorn_fp::Floats;
 use zorn_proof::{Context, Proof};
 use zorn_rewrite::Rewriter;
 use zorn_sat::{Budget, Interrupt, Lit};
-use zorn_term::{Evaluator, Model, Term, Terms};
+use zorn_term::{Evaluator, Model, Op, SortKind, Term, Terms, Value};
 
 use crate::answer::{Answer, Limits, Reason};
-use crate::engine::Engine;
+use crate::engine::{Engine, work_out};
 use crate::simplify::Simplifier;
 
 /// Formulas that are asserted together, and questions about them.
@@ -252,7 +253,7 @@ impl Solver {
         let all: Vec<Lit> = levels.chain(tracked).chain(lits.iter().copied()).collect();
         let cx = &mut Context { terms: &mut self.terms, rewriter: &mut self.rewriter, budget };
         if self.engine.solve(cx, &all)? {
-            return self.checked_model(assumptions).map(Some);
+            return self.checked_model(assumptions, budget).map(Some);
         }
         self.core = self.found_core(&lits);
         Ok(None)
@@ -335,28 +336,47 @@ impl Solver {
     }
 
     /// The model that was found, after working out every formula in it.
-    fn checked_model(&self, assumptions: &[Term]) -> Result<Model, Reason> {
+    fn checked_model(
+        &mut self,
+        assumptions: &[Term],
+        budget: &mut Budget,
+    ) -> Result<Model, Reason> {
         let model = self.engine.model(&self.terms);
         let mut model = self.floats.model(&self.terms, model);
-        let mut values = Evaluator::new(&self.terms, &model);
-        let mut defined = Vec::new();
-        for &(constant, definition) in self.simplifier.definitions().iter().rev() {
-            let value = values.value(definition);
-            values.set(constant, value.clone());
-            defined.push((constant, value));
-        }
-        for (constant, value) in defined {
-            let function = self.terms.function(constant).expect("a constant is a function");
-            model.set(&self.terms, function, Vec::new(), value);
+        self.simplifier.complete(&self.terms, &mut model);
+        let formulas: Vec<Term> = self.assertions().chain(assumptions.iter().copied()).collect();
+        let mut quantifiers = Vec::new();
+        if self.terms.has_quantifiers() {
+            let cx = &mut Context { terms: &mut self.terms, rewriter: &mut self.rewriter, budget };
+            quantifiers = work_out(cx, &model, &formulas)?;
+            name_sizes(&self.terms, &mut model, &formulas);
         }
         let mut values = Evaluator::new(&self.terms, &model);
-        for (number, formula) in self.assertions().chain(assumptions.iter().copied()).enumerate() {
-            if !values.value(formula).as_bool() {
-                return Err(Reason::WrongModel(number));
-            }
+        for (quantifier, is_true) in quantifiers {
+            values.set(quantifier, Value::Bool(is_true));
         }
-        Ok(model)
+        match formulas.iter().position(|&formula| !values.value(formula).as_bool()) {
+            Some(number) => Err(Reason::WrongModel(number)),
+            None => Ok(model),
+        }
     }
+}
+
+/// Say how many elements each sort has that a variable in these formulas ranges over.
+fn name_sizes(terms: &Terms, model: &mut Model, formulas: &[Term]) {
+    let mut seen = FxHashSet::default();
+    terms.visit_all(
+        formulas,
+        |term| seen.insert(term),
+        |term| {
+            let sort = terms.sort(term);
+            if terms.op(term) == Op::Var
+                && matches!(terms.sort_kind(sort), SortKind::Uninterpreted { .. })
+            {
+                model.set_size(sort, model.size(sort));
+            }
+        },
+    );
 }
 
 /// The formula with bit-vectors in place of its floating-point numbers.

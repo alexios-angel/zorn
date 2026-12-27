@@ -14,11 +14,8 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     match check(script, replies) {
-        Ok(Checked { answers: [sat, unsat, unknown], models, proofs, refused }) => {
-            println!("{sat} sat, {unsat} unsat, {unknown} unknown");
-            println!(
-                "{models} right models, {proofs} right proofs, {refused} proofs refused by zorn"
-            );
+        Ok(checked) => {
+            println!("{checked}");
             ExitCode::SUCCESS
         }
         Err(error) => {

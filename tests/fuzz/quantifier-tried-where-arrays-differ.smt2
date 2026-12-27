@@ -1,0 +1,6 @@
+(declare-fun c2 () (_ BitVec 3))
+(declare-fun c3 () (Array (_ BitVec 3) Bool))
+(declare-fun c4 () (Array (_ BitVec 3) (Array (_ BitVec 3) Bool)))
+(declare-fun c6 () (_ BitVec 3))
+(assert (exists ((q9 (Array (_ BitVec 3) Bool))) (forall ((q10 (_ BitVec 3))) (select q9 (bvurem q10 c2)))))
+(check-sat-assuming ((select (select c4 c2) (ite (distinct (select c4 c2) c3 (select c4 (_ bv4 3))) c6 (_ bv1 3))) true))

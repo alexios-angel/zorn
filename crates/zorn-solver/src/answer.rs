@@ -54,6 +54,9 @@ pub enum Reason {
     /// The assertion with this number is false in the model that was found. That is
     /// a fault in the solver, and this keeps it from giving a wrong answer.
     WrongModel(usize),
+    /// A model makes an instance of a quantifier false that it has to make true. That is a
+    /// fault in the solver too.
+    WrongInstance,
     /// There is no proof, because there is a model. The answer that said otherwise was
     /// wrong, which is a fault in the solver.
     WrongUnsat,
@@ -75,6 +78,12 @@ impl fmt::Display for Reason {
             Reason::Unsupported(what) => write!(f, "{what} isn't supported"),
             Reason::WrongModel(number) => {
                 write!(f, "a fault in Zorn: assertion {number} is false in the model it found")
+            }
+            Reason::WrongInstance => {
+                write!(
+                    f,
+                    "a fault in Zorn: an instance of a quantifier is false in the model it found"
+                )
             }
             Reason::WrongUnsat => {
                 write!(f, "a fault in Zorn: there is a model, so the answer unsat was wrong")
