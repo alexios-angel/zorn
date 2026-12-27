@@ -63,9 +63,10 @@ Zorn can't do yet, such as integers, quantifiers and tactics, isn't there or rai
 
 ## What it can do
 
-Formulas about truth values, fixed-width integers (bit-vectors), arrays and unknown functions, with
-`push`, `pop`, assumptions, models, unsat cores, proofs, and limits on steps, time and memory. An
-array can't hold other arrays yet.
+Formulas about truth values, fixed-width integers (bit-vectors), integers, reals, arrays and unknown
+functions, with `push`, `pop`, assumptions, models, unsat cores, proofs, and limits on steps, time
+and memory. An array can't hold other arrays yet. Unknown integers and reals can't be multiplied or
+divided by each other, there are no proofs about them, and the Python package doesn't have them.
 
 Anything else is refused by name, with the file and the line, and the answer is `unknown`. The same
 goes for limits: `(get-info :reason-unknown)` tells which one it was. Every model is checked against
@@ -82,7 +83,7 @@ through the proofs and models that `zorn` printed for a script, and works out ea
 $ zorn script.smt2 > replies
 $ zorn-check script.smt2 replies
 2 sat, 3 unsat, 0 unknown
-2 right models, 3 right proofs
+2 right models, 3 right proofs, 0 proofs refused by zorn
 ```
 
 An answer counts as checked only if the script asks for a model or a proof after it.
@@ -105,6 +106,7 @@ pre-commit install
 | `zorn-sat` | the search: a SAT solver that theories can take part in |
 | `zorn-bv` | circuits for truth values and bit-vectors |
 | `zorn-euf` | equality and unknown functions |
+| `zorn-arith` | sums of integers and reals, with bounds |
 | `zorn-array` | lemmas for functions and arrays, added when a model needs them |
 | `zorn-proof` | proofs: a simpler way to clauses, with a reason for each |
 | `zorn-solver` | sessions that bring all of these together |

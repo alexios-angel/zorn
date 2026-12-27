@@ -624,6 +624,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "rustc-hash",
+ "zorn-arith",
  "zorn-array",
  "zorn-bv",
  "zorn-check",

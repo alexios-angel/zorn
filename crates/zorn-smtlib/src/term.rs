@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
-use num_bigint::BigUint;
-use zorn_term::{Bits, Op, Sort, SortKind, Term, Terms};
+use num_bigint::{BigInt, BigUint};
+use zorn_term::{Bits, Op, Rational, Sort, SortKind, Term, Terms};
 
 use crate::lexer::{Lexer, Result, Token};
 use crate::names::{Macro, Meaning, Names, SortMacro, SortMeaning};
@@ -232,11 +232,10 @@ impl<'t> TermReader<'_, 't> {
             }
             Token::Hex(text) => Ok(self.terms.bits(&digits(text, 16, 4))),
             Token::Binary(text) => Ok(self.terms.bits(&digits(text, 2, 1))),
-            Token::Numeral(text) => {
-                self.lexer.wrong(format!("the integer {text} isn't supported yet"))
-            }
+            Token::Numeral(text) => Ok(self.terms.number(Sort::INT, &decimal(text, ""))),
             Token::Decimal(text) => {
-                self.lexer.wrong(format!("the real {text} isn't supported yet"))
+                let (whole, part) = text.split_once('.').expect("a decimal has a point");
+                Ok(self.terms.number(Sort::REAL, &decimal(whole, part)))
             }
             Token::String(_) => self.lexer.wrong("strings aren't supported yet"),
             Token::Keyword(name) => self.lexer.wrong(format!("unexpected attribute :{name}")),
@@ -245,7 +244,10 @@ impl<'t> TermReader<'_, 't> {
     }
 
     fn apply(&mut self, head: &Head, args: &[Term]) -> Result<Term> {
+        let real = self.with_reals(head, args);
+        let args = real.as_deref().unwrap_or(args);
         let result = match head {
+            Head::Op(op @ (Op::Div | Op::IntDiv | Op::Mod), _) => self.divide(*op, args),
             Head::Op(op, params) => self.terms.add(*op, params, args),
             Head::Meaning(Meaning::Function(function)) => self.terms.apply(*function, args),
             Head::Meaning(Meaning::Term(term)) if args.is_empty() => Ok(*term),
@@ -253,6 +255,62 @@ impl<'t> TermReader<'_, 't> {
             Head::Meaning(Meaning::Macro(definition)) => self.expand(definition, args),
         };
         result.or_else(|error| self.lexer.wrong(error))
+    }
+
+    /// The arguments with whole numbers as reals, wherever the function takes reals. Scripts
+    /// write `(< x 1)` for a real `x`, and in the logics of reals that is right.
+    fn with_reals(&mut self, head: &Head, args: &[Term]) -> Option<Vec<Term>> {
+        let is_whole = |&arg: &Term| self.terms.sort(arg) == Sort::INT;
+        if !args.iter().any(is_whole) {
+            return None;
+        }
+        let becomes_real = |place| is_whole(&args[place]) && self.takes_real(head, args, place);
+        let real: Vec<bool> = (0..args.len()).map(becomes_real).collect();
+        let pairs = args.iter().zip(real);
+        Some(pairs.map(|(&arg, real)| if real { to_real(self.terms, arg) } else { arg }).collect())
+    }
+
+    fn takes_real(&self, head: &Head, args: &[Term], place: usize) -> bool {
+        use Op::*;
+        let sort = |term: Term| self.terms.sort(term);
+        let of_array = |sort| match *self.terms.sort_kind(sort) {
+            SortKind::Array { index, element } => Some(if place == 1 { index } else { element }),
+            _ => None,
+        };
+        let wanted = match head {
+            Head::Op(Div | ToInt | IsInt, _) => Some(Sort::REAL),
+            Head::Op(Add | Sub | Mul | Le | Lt | Ge | Gt | Eq | Distinct | Ite, _) => {
+                args.iter().map(|&arg| sort(arg)).find(|&sort| sort == Sort::REAL)
+            }
+            Head::Op(Select | Store, _) => of_array(sort(args[0])),
+            Head::Op(ConstArray, params) => self.terms.element_of(params[0]),
+            Head::Meaning(Meaning::Function(function)) => {
+                self.terms.signature(*function).params.get(place).copied()
+            }
+            Head::Meaning(Meaning::Macro(definition)) => {
+                definition.params.get(place).map(|&param| sort(param))
+            }
+            _ => None,
+        };
+        wanted == Some(Sort::REAL)
+    }
+
+    /// A division. If a model said what it gives for the divisor zero, that is written out.
+    fn divide(&mut self, op: Op, args: &[Term]) -> std::result::Result<Term, String> {
+        let name = Terms::by_zero_name(op).expect("it is a division");
+        let Some(Meaning::Macro(by_zero)) = self.names.get(name).cloned() else {
+            return self.terms.add(op, &[], args);
+        };
+        self.terms.add(op, &[], args)?;
+        let zero = self.terms.number(self.terms.sort(args[0]), &Rational::ZERO);
+        let mut result = args[0];
+        for &by in &args[1..] {
+            let is_zero = self.terms.make(Op::Eq, &[by, zero]);
+            let otherwise = self.terms.make(op, &[result, by]);
+            let result_for_zero = self.expand(&by_zero, &[result])?;
+            result = self.terms.make(Op::Ite, &[is_zero, result_for_zero, otherwise]);
+        }
+        Ok(result)
     }
 
     fn expand(
@@ -341,12 +399,14 @@ impl<'t> TermReader<'_, 't> {
             }
             (Some(_), _, _) => self.lexer.wrong(format!("{name} takes another number of sorts")),
             (None, "Bool", []) => Ok(Sort::BOOL),
+            (None, "Int", []) => Ok(Sort::INT),
+            (None, "Real", []) => Ok(Sort::REAL),
             (None, "Array", &[index, element]) => Ok(self.terms.array_sort(index, element)),
             (None, "Array", _) => self.lexer.wrong("Array takes two sorts"),
             (
                 None,
-                "Int" | "Real" | "String" | "RegLan" | "Float16" | "Float32" | "Float64"
-                | "Float128" | "RoundingMode" | "Seq",
+                "String" | "RegLan" | "Float16" | "Float32" | "Float64" | "Float128"
+                | "RoundingMode" | "Seq",
                 _,
             ) => self.lexer.wrong(format!("the sort {name} isn't supported yet")),
             (None, _, _) => self.lexer.wrong(format!("unknown or unsupported sort {name}")),
@@ -371,5 +431,20 @@ impl<'t> TermReader<'_, 't> {
         let result = reader.sort();
         self.sorts.forget(before);
         result.or_else(|wrong| self.lexer.wrong(wrong.message))
+    }
+}
+
+/// The number `whole.part`.
+fn decimal(whole: &str, part: &str) -> Rational {
+    let digits = [whole, part].concat();
+    let numer = BigInt::parse_bytes(digits.as_bytes(), 10).expect("checked digits");
+    Rational::new(numer, BigInt::from(10).pow(part.len() as u32))
+}
+
+/// A whole number as a real one.
+pub(crate) fn to_real(terms: &mut Terms, term: Term) -> Term {
+    match terms.number_of(term) {
+        Some(number) => terms.number(Sort::REAL, &number),
+        None => terms.make(Op::ToReal, &[term]),
     }
 }

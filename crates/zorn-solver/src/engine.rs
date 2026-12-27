@@ -1,21 +1,26 @@
 //! The search for a model: circuits, clauses, classes of equal terms, and lemmas.
 //!
 //! Formulas and bit-vectors become circuits. Terms of uninterpreted sorts, and the
-//! functions on them, go to the congruence closure. All other functions, and what is read
+//! functions on them, go to the congruence closure, and comparisons of numbers to the simplex
+//! method. All other functions, and what is read
 //! from arrays, are unknowns at first, and get lemmas once a model contradicts them.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_array::{Clash, Lemma, Parts, check_arrays, congruence, difference, wrong_applications};
 use zorn_bv::Circuits;
-use zorn_euf::{Congruence, shared_equations};
+use zorn_euf::shared_equations;
 use zorn_proof::{Context, Proof, Textbook};
 use zorn_rewrite::Facts;
 use zorn_sat::{Lit, Outcome, Theory};
-use zorn_term::{Bits, Evaluator, Function, Model, Op, Sort, SortKind, Term, Terms, Value};
+use zorn_term::{
+    Bits, Evaluator, Function, Model, Op, Rational, Sort, SortKind, Term, Terms, Value,
+};
 
 use crate::answer::Reason;
 use crate::encoder::Encoder;
+use crate::numbers::{NumberTerms, comparison, definition, is_unknown_number, sides};
 use crate::simplify::Simplifier;
+use crate::theories::Theories;
 
 /// What a question depends on.
 #[derive(Default)]
@@ -29,7 +34,8 @@ struct Relevant {
 pub(crate) struct Engine<E> {
     encoder: E,
     sat: zorn_sat::Solver,
-    classes: Congruence,
+    theories: Theories,
+    numbers: NumberTerms,
     /// Terms whose value comes from the search, not from the values of other terms.
     unknowns: Vec<Term>,
     /// The applications among them that only lemmas speak about.
@@ -40,9 +46,9 @@ pub(crate) struct Engine<E> {
     /// be told the right result. There is no number any more once a circuit defines them.
     products: Vec<(Term, Option<u32>)>,
     facts: Facts,
-    /// For each equation between arrays, the formula that says that they have the same
-    /// element at the place where they differ, if they do.
-    witnesses: FxHashMap<Term, Term>,
+    /// Formulas that the search has to decide with an equation, because lemmas say with them
+    /// what it means.
+    meanings: FxHashMap<Term, Vec<Term>>,
     /// Everything in the arguments of the applications, and in the arrays.
     met: FxHashSet<Term>,
     /// What the current question depends on, unless that is everything.
@@ -54,7 +60,7 @@ pub(crate) struct Engine<E> {
 
 impl<E: Encoder> Engine<E> {
     pub(crate) fn bytes(&self) -> usize {
-        self.encoder.bytes() + self.sat.bytes() + self.classes.bytes()
+        self.encoder.bytes() + self.sat.bytes() + self.theories.bytes()
     }
 
     /// Whether this engine can't answer questions any more. That happens if a limit
@@ -101,7 +107,7 @@ impl<E: Encoder> Engine<E> {
 
     /// The encoder counts its own memory, and that of the terms.
     fn count_bytes(&self, cx: &mut Context<'_>) {
-        cx.budget.set_bytes_elsewhere(self.sat.bytes() + self.classes.bytes());
+        cx.budget.set_bytes_elsewhere(self.sat.bytes() + self.theories.bytes());
     }
 
     /// Give the terms that the circuits don't look into to those who do.
@@ -112,7 +118,7 @@ impl<E: Encoder> Engine<E> {
             if leaves.is_empty() {
                 return Ok(());
             }
-            self.classes.backtrack(0);
+            self.theories.backtrack(0);
             for leaf in leaves {
                 self.unknowns.push(leaf);
                 self.meet(cx, leaf)?;
@@ -124,7 +130,9 @@ impl<E: Encoder> Engine<E> {
         match cx.terms.op(leaf) {
             _ if belongs_to_classes(cx.terms, leaf) => self.add_to_classes(cx, leaf),
             Op::Apply => self.meet_application(cx, leaf),
-            Op::Eq => self.meet_equation(cx, leaf),
+            Op::Le | Op::Lt => self.meet_comparison(cx, leaf),
+            Op::Eq if is_array(cx.terms, cx.terms.args(leaf)[0]) => self.meet_equation(cx, leaf),
+            Op::Eq => self.meet_number_equation(cx, leaf),
             Op::BvMul | Op::BvUdiv | Op::BvUrem => {
                 self.products.push((leaf, Some(0)));
                 let args = cx.terms.args(leaf).to_vec();
@@ -148,8 +156,52 @@ impl<E: Encoder> Engine<E> {
         self.parts.equations.push(equation);
         self.meet_args(cx, equation)?;
         let lemma = difference(cx.terms, equation);
-        self.witnesses.insert(equation, cx.rewriter.rewrite(cx.terms, lemma.clause[1]));
+        self.meanings.insert(equation, vec![cx.rewriter.rewrite(cx.terms, lemma.clause[1])]);
         self.add_lemma(cx, &lemma, true)
+    }
+
+    /// Bind the literal of a comparison to a bound on a sum.
+    fn meet_comparison(&mut self, cx: &mut Context<'_>, formula: Term) -> Result<(), Reason> {
+        let (parts, limit) = comparison(cx.terms, formula);
+        parts.iter().try_for_each(|&(term, _)| self.meet_number(cx, term))?;
+        let lit = self.build_literal(cx, formula)?;
+        let numbers = &mut self.theories.numbers;
+        let sum = self.numbers.sum(numbers, parts);
+        numbers.bind(lit, sum, &limit);
+        self.sat.observe(lit.var());
+        Ok(())
+    }
+
+    /// Say that an equation of numbers is true exactly if neither side is larger.
+    fn meet_number_equation(&mut self, cx: &mut Context<'_>, equal: Term) -> Result<(), Reason> {
+        let [low, high] = sides(cx.terms, equal).map(|side| cx.rewriter.rewrite(cx.terms, side));
+        let [not_equal, not_low, not_high] =
+            [equal, low, high].map(|formula| cx.terms.make(Op::Not, &[formula]));
+        self.meanings.insert(equal, vec![low, high]);
+        let clauses = [vec![not_equal, low], vec![not_equal, high], vec![equal, not_low, not_high]];
+        clauses.into_iter().try_for_each(|clause| {
+            self.add_lemma(cx, &Lemma { rule: "la_equality", clause }, false)
+        })
+    }
+
+    /// Add an unknown number, and say what it is if the simplex method can't know.
+    fn meet_number(&mut self, cx: &mut Context<'_>, term: Term) -> Result<(), Reason> {
+        if !self.numbers.add(cx.terms, &mut self.theories.numbers, term) {
+            return Ok(());
+        }
+        self.unknowns.push(term);
+        match cx.terms.op(term) {
+            Op::Apply => return self.meet_application(cx, term),
+            Op::Select | Op::ArrayDiff => return self.meet_read(cx, term),
+            _ => {}
+        }
+        let mut clauses = definition(cx.terms, term)?;
+        for formula in clauses.iter_mut().flatten() {
+            *formula = cx.rewriter.rewrite(cx.terms, *formula);
+        }
+        clauses.into_iter().try_for_each(|clause| {
+            self.add_lemma(cx, &Lemma { rule: "la_definition", clause }, false)
+        })
     }
 
     /// Remember an application that needs lemmas.
@@ -194,9 +246,10 @@ impl<E: Encoder> Engine<E> {
                 Ok(self.encoder.build(cx, &mut self.sat, term)?)
             }
             SortKind::Bool | SortKind::BitVec(_) => Ok(()),
-            SortKind::Int | SortKind::Real => {
-                Err(Reason::Unsupported("a function or an array over numbers".into()))
+            SortKind::Int | SortKind::Real if is_unknown_number(cx.terms, term) => {
+                self.meet_number(cx, term)
             }
+            SortKind::Int | SortKind::Real => Ok(()),
         }
     }
 
@@ -206,7 +259,7 @@ impl<E: Encoder> Engine<E> {
         while let Some(&term) = open.last() {
             let before = open.len();
             if belongs_to_classes(cx.terms, term) {
-                let is_missing = |arg: &&Term| !self.classes.contains(**arg);
+                let is_missing = |arg: &&Term| !self.theories.classes.contains(**arg);
                 open.extend(cx.terms.args(term).iter().filter(is_missing));
             }
             if open.len() == before {
@@ -219,18 +272,18 @@ impl<E: Encoder> Engine<E> {
 
     /// Add a term to the congruence closure, which has all its parts already.
     fn add_class(&mut self, cx: &mut Context<'_>, term: Term) -> Result<(), Reason> {
-        if self.classes.contains(term) {
+        if self.theories.classes.contains(term) {
             return Ok(());
         }
         let is_transparent = belongs_to_classes(cx.terms, term);
         if is_transparent {
-            self.classes.add(cx.terms, term);
+            self.theories.classes.add(cx.terms, term);
         } else {
-            self.classes.add_opaque(cx.terms, term);
+            self.theories.classes.add_opaque(cx.terms, term);
         }
         if cx.terms.is_bool(term) {
             let lit = self.build_literal(cx, term)?;
-            self.classes.bind(term, lit);
+            self.theories.classes.bind(term, lit);
             self.sat.observe(lit.var());
             return Ok(());
         }
@@ -269,12 +322,21 @@ impl<E: Encoder> Engine<E> {
         cx: &mut Context<'_>,
         assumptions: &[Lit],
     ) -> Result<Option<Vec<Term>>, Reason> {
-        let elsewhere = cx.terms.bytes() + self.encoder.bytes() + self.classes.bytes();
+        let elsewhere = cx.terms.bytes() + self.encoder.bytes() + self.theories.bytes();
         cx.budget.set_bytes_elsewhere(elsewhere);
-        match self.sat.solve(assumptions, &mut self.classes, cx.budget) {
+        match self.sat.solve(assumptions, &mut self.theories, cx.budget) {
             Outcome::Unsat => return Ok(None),
             Outcome::Unknown(stop) => return Err(stop.into()),
             Outcome::Sat => {}
+        }
+        let is_relevant =
+            |term| self.relevant.as_ref().is_none_or(|relevant| relevant.terms.contains(&term));
+        let branch = self.numbers.branch(cx.terms, &mut self.theories.numbers, is_relevant);
+        if let Some(formula) = branch {
+            let formula = cx.rewriter.rewrite(cx.terms, formula);
+            self.num_lemmas += 1;
+            self.literal(cx, formula)?;
+            return Ok(Some(vec![formula]));
         }
         let lemmas = self.broken_lemmas(cx.terms)?;
         self.num_lemmas += lemmas.len() as u64;
@@ -320,6 +382,17 @@ impl<E: Encoder> Engine<E> {
         Ok(self.encoder.lemma(cx, &mut self.sat, lemma, simplify)?)
     }
 
+    /// The value that the search found for an unknown.
+    fn unknown_value(&self, terms: &Terms, unknown: Term, step: &Rational) -> Value {
+        if let Some(number) = self.numbers.value(&self.theories.numbers, unknown, step) {
+            return Value::Number(number);
+        }
+        match self.theories.classes.class(unknown) {
+            Some(class) if !terms.is_bool(unknown) => Value::Element(class),
+            _ => self.encoder.value(terms, unknown, &self.sat).expect("it was met"),
+        }
+    }
+
     /// An evaluator that knows the values of all unknowns, and the arrays among them, unless
     /// what is read from arrays contradicts what is written.
     fn values<'a>(
@@ -328,17 +401,13 @@ impl<E: Encoder> Engine<E> {
         nothing: &'a Model,
     ) -> Result<(Evaluator<'a>, Vec<Term>), Vec<Clash>> {
         let mut values = Evaluator::new(terms, nothing);
-        let mut names = Vec::new();
-        for unknown in self.only_relevant(&self.unknowns) {
-            let value = match self.classes.class(unknown) {
-                Some(class) if !terms.is_bool(unknown) => {
-                    names.push(unknown);
-                    Value::Element(class)
-                }
-                _ => self.encoder.value(terms, unknown, &self.sat).expect("it was met"),
-            };
-            values.set(unknown, value);
+        let unknowns = self.only_relevant(&self.unknowns);
+        let step = self.theories.numbers.step();
+        for &unknown in &unknowns {
+            values.set(unknown, self.unknown_value(terms, unknown, &step));
         }
+        let is_name = |&term: &Term| matches!(values.value(term), Value::Element(_));
+        let names = unknowns.into_iter().filter(is_name).collect();
         let parts = Parts {
             arrays: self.only_relevant(&self.parts.arrays),
             reads: self.only_relevant(&self.parts.reads),
@@ -425,15 +494,15 @@ impl Engine<Circuits> {
         let mut vars = Vec::new();
         let mut open = formulas.to_vec();
         while !open.is_empty() {
-            let (mut wires, mut witnesses) = (Vec::new(), Vec::new());
+            let (mut wires, mut meanings) = (Vec::new(), Vec::new());
             let is_new = |term| relevant.terms.insert(term);
             terms.visit(&open, is_new, |term| {
                 wires.extend(self.encoder.wires(terms, term).unwrap_or_default());
-                witnesses.extend(self.witnesses.get(&term));
+                meanings.extend(self.meanings.get(&term).into_iter().flatten());
             });
             let is_new = |gate| relevant.gates.insert(gate);
             self.encoder.visit_vars(&wires, is_new, |var| vars.push(var));
-            open = witnesses;
+            open = meanings;
         }
         self.sat.add_relevant(vars);
     }
@@ -527,6 +596,9 @@ impl Engine<Circuits> {
 impl Engine<Textbook> {
     /// Prove that these formulas have no model.
     pub(crate) fn prove(cx: &mut Context<'_>, formulas: &[Term]) -> Result<Proof, Reason> {
+        if has_numbers(cx.terms, formulas) {
+            return Err(Reason::Unsupported("a proof about numbers".into()));
+        }
         let (facts, encoder) = Simplifier::add_with_reasons(cx, formulas)?;
         let needed = Engine::<Circuits>::contradiction(cx, &facts)?;
         let mut engine = Engine { encoder, ..Engine::default() };
@@ -543,6 +615,13 @@ impl Engine<Textbook> {
         }
         Ok(engine.encoder.proof(cx.terms, &engine.sat))
     }
+}
+
+fn has_numbers(terms: &Terms, formulas: &[Term]) -> bool {
+    let (mut seen, mut found) = (FxHashSet::default(), false);
+    let is_number = |term| matches!(terms.sort(term), Sort::INT | Sort::REAL);
+    terms.visit(formulas, |term| seen.insert(term), |term| found |= is_number(term));
+    found
 }
 
 fn is_array(terms: &Terms, term: Term) -> bool {

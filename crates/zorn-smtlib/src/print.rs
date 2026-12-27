@@ -3,7 +3,9 @@
 use std::fmt::Write;
 
 use rustc_hash::FxHashMap;
-use zorn_term::{ArrayValue, Function, Model, Op, Sort, SortKind, Term, Terms, Value, quoted};
+use zorn_term::{
+    ArrayValue, Function, Model, Op, Rational, Sort, SortKind, Term, Terms, Value, quoted,
+};
 
 /// A term as SMT-LIB writes it. Parts that occur more than once are written once,
 /// with `let`.
@@ -73,6 +75,7 @@ fn head(terms: &Terms, term: Term) -> String {
             quoted(&terms.signature(function).name).to_string()
         }
         Op::BvValue => terms.bits_of(term).expect("a value").to_string(),
+        Op::NumValue => show_number(terms.sort(term), &terms.number_of(term).expect("a value")),
         Op::ConstArray => format!("(as const {})", terms.show_sort(terms.sort(term))),
         _ if op.num_params() == 0 => op.name().to_string(),
         _ => {
@@ -87,6 +90,7 @@ pub fn show_value(terms: &Terms, sort: Sort, value: &Value) -> String {
     match (value, terms.sort_kind(sort)) {
         (Value::Bool(value), _) => value.to_string(),
         (Value::Bits(bits), _) => bits.to_string(),
+        (Value::Number(number), _) => show_number(sort, number),
         (Value::Element(number), SortKind::Uninterpreted { name, .. }) => {
             let element = format!("@{name}_{number}");
             format!("(as {} {})", quoted(&element), terms.show_sort(sort))
@@ -96,6 +100,17 @@ pub fn show_value(terms: &Terms, sort: Sort, value: &Value) -> String {
         }
         (value, kind) => panic!("{value:?} isn't a value of {kind:?}"),
     }
+}
+
+/// SMT-LIB has no negative numerals, and writes a fraction as a division.
+fn show_number(sort: Sort, number: &Rational) -> String {
+    let point = if sort == Sort::REAL { ".0" } else { "" };
+    let size = number.abs();
+    let text = match size.is_integer() {
+        true => format!("{size}{point}"),
+        false => format!("(/ {}{point} {}{point})", size.numer(), size.denom()),
+    };
+    if number.is_negative() { format!("(- {text})") } else { text }
 }
 
 fn show_array(
@@ -113,14 +128,17 @@ fn show_array(
     text
 }
 
-/// A model as an answer to `get-model`.
+/// A model as an answer to `get-model`. What a division by zero gives belongs to it too, if
+/// the model says so.
 pub fn show_model(
     terms: &Terms,
     model: &Model,
     functions: impl Iterator<Item = Function>,
 ) -> String {
     let mut text = String::from("(\n");
-    for function in functions {
+    let by_zero = [Op::Div, Op::IntDiv, Op::Mod].map(|op| terms.known_by_zero(op));
+    let by_zero = by_zero.into_iter().flatten().filter(|&one| model.function(one).is_some());
+    for function in functions.chain(by_zero) {
         let signature = terms.signature(function);
         let params: Vec<String> = (signature.params.iter().enumerate())
             .map(|(place, &sort)| format!("(x!{place} {})", terms.show_sort(sort)))

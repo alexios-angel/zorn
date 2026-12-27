@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use zorn_smtlib::{Chunk, Command, Script};
-use zorn_term::{Evaluator, Model, Term, Terms, Value};
+use zorn_term::{Evaluator, Model, Op, Term, Terms, Value};
 
 use crate::replay::{Step, inside, items};
 
@@ -19,7 +19,13 @@ pub(crate) fn check_model(steps: &[Step], model: &str) -> Result<(), String> {
         };
         definitions.insert(name.trim_matches('|'), item);
     }
-    let mut judge = Judge::default();
+    let mut judge = Judge { script: Script::with_model(), ..Judge::default() };
+    for op in [Op::Div, Op::IntDiv, Op::Mod] {
+        let name = Terms::by_zero_name(op).expect("it is a division");
+        if let Some(definition) = definitions.get(name) {
+            judge.run(&chunk(definition))?;
+        }
+    }
     for step in steps {
         match &step.declared {
             None => judge.run(&step.chunk)?,

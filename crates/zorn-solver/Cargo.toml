@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 rustc-hash.workspace = true
+zorn-arith.workspace = true
 zorn-array.workspace = true
 zorn-bv.workspace = true
 zorn-euf.workspace = true

@@ -1,7 +1,7 @@
 //! Scripts are read, and what was read is printed again.
 
 use zorn_smtlib::{Command, Reader, Script, show_model, show_term, show_value};
-use zorn_term::{Bits, Evaluator, Model, Terms, Value};
+use zorn_term::{Bits, Evaluator, Model, Op, Rational, Sort, Terms, Value};
 
 /// A script that is read piece by piece.
 #[derive(Default)]
@@ -83,6 +83,67 @@ fn shared_parts_are_printed_once() {
     assert_eq!(session.assertions(&format!("(assert {expected})")), printed);
 }
 
+/// The second column is what the terms are printed as. A whole number becomes a real one
+/// where a real is needed.
+#[test]
+fn numbers_are_whole_or_real() {
+    let mut session = Session::default();
+    session.read(
+        "(declare-const n Int) (declare-const r Real) (declare-fun g (Real Int) Real)
+         (declare-const t (Array Int Real)) (define-fun twice ((q Real)) Real (* 2 q))
+         (define-const third Real (/ 1 3))",
+    );
+    for (text, expected) in [
+        ("(< n 10 (- 3))", "(< n 10 (- 3))"),
+        ("(= r 1.50)", "(= r (/ 3.0 2.0))"),
+        ("(= r (- 0.25))", "(= r (- (/ 1.0 4.0)))"),
+        ("(<= r 7)", "(<= r 7.0)"),
+        ("(= (+ n 1) r)", "(= (to_real (+ n 1)) r)"),
+        ("(> (/ n 2) third)", "(> (/ (to_real n) 2.0) (/ 1.0 3.0))"),
+        ("(= (g 1 2) (twice n))", "(= (g 1.0 2) (* 2.0 (to_real n)))"),
+        ("(= t (store t 3 4))", "(= t (store t 3 4.0))"),
+        ("(= t ((as const (Array Int Real)) 0))", "(= t ((as const (Array Int Real)) 0.0))"),
+        ("(= (select t n) (ite (= n 0) 1 r))", "(= (select t n) (ite (= n 0) 1.0 r))"),
+        ("((_ divisible 3) (mod (div n 2) (abs n)))", "((_ divisible 3) (mod (div n 2) (abs n)))"),
+        ("(is_int (to_real (to_int r)))", "(is_int (to_real (to_int r)))"),
+    ] {
+        assert_eq!(session.assertions(&format!("(assert {text})")), [expected], "{text}");
+    }
+    let show = |sort, numer: i64, denom: i64| {
+        let value = Value::Number(Rational::new(numer.into(), denom.into()));
+        show_value(&session.terms, sort, &value)
+    };
+    assert_eq!(show(Sort::INT, -3, 1), "(- 3)");
+    assert_eq!(show(Sort::REAL, -3, 1), "(- 3.0)");
+    assert_eq!(show(Sort::REAL, 3, -7), "(- (/ 3.0 7.0))");
+}
+
+/// A model that says so is read back with the same meaning.
+#[test]
+fn models_say_what_a_division_by_zero_gives() {
+    let mut session = Session::default();
+    session.read("(declare-const n Int)");
+    let mut model = Model::default();
+    assert_eq!(
+        show_model(&session.terms, &model, session.script.functions()),
+        "(\n  (define-fun n () Int\n    0)\n)"
+    );
+    let function = session.terms.by_zero(Op::Mod);
+    model.set(&session.terms, function, vec![Value::Number(4.into())], Value::Number(9.into()));
+    let shown = show_model(&session.terms, &model, session.script.functions());
+    let definition = "(define-fun @mod0 ((x!0 Int)) Int\n    (ite (= x!0 4) 9\n    0))";
+    assert!(shown.contains(definition), "{shown}");
+
+    let mut session = Session { script: Script::with_model(), ..Session::default() };
+    let results =
+        session.read(&format!("{definition} (eval (mod 4 0)) (eval (mod 5 0)) (eval (mod 4 3))"));
+    let values = results[1..].iter().map(|result| {
+        let Ok(Command::Eval(term)) = result else { panic!("{result:?}") };
+        Evaluator::new(&session.terms, &Model::default()).value(*term)
+    });
+    assert_eq!(values.collect::<Vec<_>>(), [9, 0, 1].map(|number| Value::Number(number.into())));
+}
+
 #[test]
 fn let_binds_all_names_at_once() {
     let mut session = Session::default();
@@ -160,11 +221,16 @@ fn errors_say_where_and_what() {
             "(assert\n  (bvadd x a))",
             "2:3: bvadd needs arguments of one sort, not (_ BitVec 8) and Bool",
         ),
-        ("(assert (= x 5))", "1:14: the integer 5 isn't supported yet"),
+        ("(assert (= x 5))", "1:9: = needs arguments of one sort, not (_ BitVec 8) and Int"),
+        ("(assert (= \"x\" 5))", "1:12: strings aren't supported yet"),
+        (
+            "(define-fun @div0 ((x Real)) Real x)",
+            "1:13: @div0 is a name that belongs to the solver",
+        ),
         ("(assert (= x z))", "1:14: unknown or unsupported function z"),
         ("(assert (forall ((q S)) (= q s)))", "1:10: forall isn't supported yet"),
         ("(assert x)", "1:9: only a formula can be asserted, not a term of sort (_ BitVec 8)"),
-        ("(declare-const r Real)", "1:18: the sort Real isn't supported yet"),
+        ("(declare-const r Float32)", "1:18: the sort Float32 isn't supported yet"),
         ("(maximize x)", "1:2: the command maximize isn't supported"),
         ("(declare-const x Bool)", "1:16: x has a meaning already"),
         ("(define-fun g () Bool x)", "1:23: the definition has the sort (_ BitVec 8), not Bool"),

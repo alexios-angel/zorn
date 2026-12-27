@@ -3,12 +3,12 @@
 use std::fmt;
 use std::rc::Rc;
 
-use zorn_term::{Function, Sort, Term, Terms};
+use zorn_term::{Function, Op, Sort, Term, Terms};
 
 use crate::lexer::{Lexer, Result, Token};
 use crate::names::{Macro, Meaning, Names, SortMacro, SortMeaning};
 use crate::reader::Chunk;
-use crate::term::TermReader;
+use crate::term::{TermReader, to_real};
 
 /// One command of a script.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -123,6 +123,8 @@ pub struct Script {
     scopes: Vec<Scope>,
     /// Whether `pop` keeps declarations and definitions.
     has_global_declarations: bool,
+    /// Whether the definitions are those of a model.
+    is_model: bool,
 }
 
 /// Commands that ask or tell something. If one is refused, later answers are right
@@ -136,6 +138,11 @@ impl Script {
     /// A script without any names yet.
     pub fn new() -> Script {
         Script::default()
+    }
+
+    /// A script that can define what a division by zero gives, as models do.
+    pub fn with_model() -> Script {
+        Script { is_model: true, ..Script::default() }
     }
 
     /// Read one command.
@@ -308,12 +315,16 @@ impl Script {
         let name = lexer.symbol()?;
         let is_taken = match command {
             "declare-sort" | "define-sort" => {
-                name == "Bool" || name == "Array" || self.sorts.get(name).is_some()
+                matches!(name, "Bool" | "Int" | "Real" | "Array") || self.sorts.get(name).is_some()
             }
             _ => self.names.get(name).is_some(),
         };
         if is_taken {
             return lexer.wrong(format!("{name} has a meaning already"));
+        }
+        let by_zero = [Op::Div, Op::IntDiv, Op::Mod].map(Terms::by_zero_name);
+        if !self.is_model && by_zero.contains(&Some(name)) {
+            return lexer.wrong(format!("{name} is a name that belongs to the solver"));
         }
         match command {
             "declare-const" => return self.declare(terms, lexer, name, false),
@@ -391,7 +402,10 @@ impl Script {
         }
         let body = self.term(terms, lexer);
         self.names.forget(before);
-        let body = body?;
+        let mut body = body?;
+        if (sort, terms.sort(body)) == (Sort::REAL, Sort::INT) {
+            body = to_real(terms, body);
+        }
         if terms.sort(body) != sort {
             let (found, sort) = (terms.show_sort(terms.sort(body)), terms.show_sort(sort));
             return lexer.wrong(format!("the definition has the sort {found}, not {sort}"));

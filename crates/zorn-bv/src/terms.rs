@@ -216,7 +216,7 @@ fn num_wires(terms: &Terms, term: Term) -> usize {
 /// Whether a term is a new bit-vector or truth value for the circuits.
 fn is_leaf(terms: &Terms, term: Term) -> bool {
     match terms.op(term) {
-        Op::Apply | Op::Select | Op::ArrayDiff => true,
+        Op::Apply | Op::Select | Op::ArrayDiff | Op::Le | Op::Lt => true,
         Op::Eq => {
             let sort = terms.sort(terms.args(term)[0]);
             !matches!(terms.sort_kind(sort), SortKind::Bool | SortKind::BitVec(_))

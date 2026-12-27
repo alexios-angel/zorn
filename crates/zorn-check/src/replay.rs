@@ -38,6 +38,8 @@ pub struct Checked {
     pub models: usize,
     /// Proofs that there is no model.
     pub proofs: usize,
+    /// Proofs that Zorn refused by name.
+    pub refused: usize,
 }
 
 /// Check every reply of a script that can be checked. An error says what is wrong.
@@ -125,10 +127,12 @@ impl<'r> Replay<'r> {
         Ok(())
     }
 
-    /// Check a proof. Without one, the reply is an error that Zorn was right to give.
+    /// Check a proof. After another answer, the reply is an error that Zorn was right to give.
     fn proof(&mut self) -> Result<(), String> {
         let proof = self.reply()?;
-        if self.answer == "unsat" {
+        if proof.starts_with("(error") && proof.contains("isn't supported") {
+            self.checked.refused += 1;
+        } else if self.answer == "unsat" {
             let steps = self.steps.iter().chain(&self.assumptions);
             let facts: Vec<Term> = steps.filter_map(|step| step.formula).collect();
             let checked = check_proof(&mut self.terms, self.script.clone(), &facts, proof);

@@ -39,8 +39,8 @@ pub struct Parts {
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Place {
     Term(Term),
-    /// A place that no term stands for.
-    Value(Value),
+    /// A place that no term stands for, with its sort.
+    Value(Value, Sort),
     /// Where these arrays differ, if they do. No term stands for it yet.
     Difference([Term; 2]),
 }
@@ -175,7 +175,7 @@ impl Search<'_, '_, '_> {
     fn value_of(&mut self, place: &Place) -> Value {
         match place {
             Place::Term(term) => self.values.value(*term),
-            Place::Value(value) => value.clone(),
+            Place::Value(value, _) => value.clone(),
             // No other element has this number.
             Place::Difference(_) => Value::Element(u32::MAX),
         }
@@ -340,8 +340,8 @@ impl Search<'_, '_, '_> {
                 return;
             }
         }
-        // All places of a bit-vector sort were tried then. Other sorts have more elements
-        // than those that have names.
+        // One of the places wasn't written, or they were all that there are. Only other sorts
+        // can have more elements than those that have names.
         let sort = self.terms.sort_kind(self.sorts(group[0]).0);
         self.needs_small_sort |= matches!(sort, SortKind::Uninterpreted { .. });
     }
@@ -352,11 +352,17 @@ impl Search<'_, '_, '_> {
         let is_write = |&&array: &&usize| self.terms.op(self.arrays[array]) == Op::Store;
         let count = group.iter().filter(is_write).count() as u64 + 1;
         match *self.terms.sort_kind(sort) {
-            SortKind::Bool => [false, true].map(|value| Place::Value(Value::Bool(value))).into(),
+            SortKind::Bool => {
+                [false, true].map(|value| Place::Value(Value::Bool(value), sort)).into()
+            }
             SortKind::BitVec(width) => {
                 let numbers = (0..count).take_while(|&number| number < 1 << width.min(63));
                 let bits = numbers.map(|number| Value::Bits(Bits::new(width, number)));
-                bits.map(Place::Value).collect()
+                bits.map(|bits| Place::Value(bits, sort)).collect()
+            }
+            SortKind::Int | SortKind::Real => {
+                let numbers = (0..count as i64).map(|number| Value::Number(number.into()));
+                numbers.map(|number| Place::Value(number, sort)).collect()
             }
             _ => {
                 let named = self.names.iter().filter(|&&name| self.terms.sort(name) == sort);
@@ -437,8 +443,9 @@ impl Place {
     fn term(&self, terms: &mut Terms) -> Term {
         match self {
             Place::Term(term) => *term,
-            Place::Value(Value::Bits(bits)) => terms.bits(bits),
-            Place::Value(value) => terms.bool(value.as_bool()),
+            Place::Value(Value::Bits(bits), _) => terms.bits(bits),
+            Place::Value(Value::Number(number), sort) => terms.number(*sort, number),
+            Place::Value(value, _) => terms.bool(value.as_bool()),
             Place::Difference(arrays) => terms.make(Op::ArrayDiff, arrays),
         }
     }

@@ -23,9 +23,11 @@
 mod answer;
 mod encoder;
 mod engine;
+mod numbers;
 mod session;
 mod simplify;
 mod skeleton;
+mod theories;
 
 pub use answer::{Answer, Limits, Reason};
 pub use session::{Core, Solver};
