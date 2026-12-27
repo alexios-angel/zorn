@@ -25,11 +25,16 @@ enum Goals<'a> {
 impl Rule {
     /// The result for this term, if the rule applies.
     pub(crate) fn apply(&self, terms: &mut Terms, term: Term) -> Option<Term> {
-        let done = Goals::Done(&self.conditions);
-        let letters = solve(terms, &Goals::Term(&self.pattern, term, &done), Letters::default())?;
+        let letters = self.letters(terms, term)?;
         let sort = terms.sort(term);
         let result = build(terms, &self.result, width_of(terms, sort), &letters);
         Some(result.unwrap_or_else(|error| panic!("rule {}: {error}", self.name)))
+    }
+
+    /// What the letters stand for in this term, if the rule applies.
+    pub(crate) fn letters(&self, terms: &Terms, term: Term) -> Option<Letters> {
+        let done = Goals::Done(&self.conditions);
+        solve(terms, &Goals::Term(&self.pattern, term, &done), Letters::default())
     }
 }
 

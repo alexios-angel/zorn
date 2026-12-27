@@ -20,5 +20,5 @@ mod rewriter;
 mod rules;
 mod sum;
 
-pub use rewriter::{Reason, Rewriter};
+pub use rewriter::{Reason, Rewriter, letters};
 pub use rules::{RULES, RuleText};

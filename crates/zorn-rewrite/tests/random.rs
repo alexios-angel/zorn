@@ -1,6 +1,6 @@
 //! Random terms keep their value when they are rewritten.
 
-use zorn_rewrite::Rewriter;
+use zorn_rewrite::{RULES, Reason, Rewriter, letters};
 use zorn_term::{Bits, Evaluator, Model, Op, Sort, SortKind, Term, Terms, Value, values_equal};
 
 /// A small random number generator (Steele and others, "Fast Splittable Pseudorandom
@@ -263,4 +263,19 @@ fn contradictions_are_seen() {
     let mut rewriter = Rewriter::new();
     assert_eq!(rewriter.rewrite(&mut terms, outer), no);
     assert_eq!(rewriter.rewrite(&mut terms, doubled), once);
+}
+
+#[test]
+fn letters_come_in_the_order_of_the_pattern() {
+    let mut terms = Terms::new();
+    let byte = terms.bit_vec_sort(8);
+    let (x, y) = (terms.constant("x", byte), terms.constant("y", byte));
+    let pair = terms.make(Op::Concat, &[y, x]);
+    let low = terms.make_indexed(Op::Extract, &[5, 2], &[pair]);
+    let mut rewriter = Rewriter::new();
+    let result = rewriter.rewrite(&mut terms, low);
+    assert_eq!(result, terms.make_indexed(Op::Extract, &[5, 2], &[x]));
+    let Some((Reason::Rule(rule), _)) = rewriter.steps(low).next() else { panic!("no rule") };
+    assert_eq!(RULES[rule as usize].0, "extract-concat-low");
+    assert_eq!(letters(&terms, rule, low), [y, x]);
 }

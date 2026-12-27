@@ -8,6 +8,15 @@ use crate::pattern::Rule;
 use crate::rules::RULES;
 use crate::sum::{simplify_equation, simplify_product, simplify_sum};
 
+/// The terms that the letters of a rule stand for in a term that it was applied to, in the
+/// order in which its pattern first has them.
+pub fn letters(terms: &Terms, rule: u16, term: Term) -> Vec<Term> {
+    let rules = &BY_OP[terms.op(term) as usize];
+    let (_, rule) = rules.iter().find(|(place, _)| *place == rule).expect("a rule of the table");
+    let letters = rule.letters(terms, term).expect("the rule was applied");
+    letters.terms.into_iter().flatten().collect()
+}
+
 /// The rules for each operator, with their places in the table.
 static BY_OP: LazyLock<Vec<Vec<(u16, Rule)>>> = LazyLock::new(|| {
     let mut by_op: Vec<Vec<(u16, Rule)>> = Op::ALL.iter().map(|_| Vec::new()).collect();
