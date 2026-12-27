@@ -89,6 +89,16 @@ def compare(judges: dict[str, Reply], mine: Reply) -> Counter[str]:
     return counts
 
 
+def num_unsupported(script: list[Node]) -> int:
+    """Count the questions that zorn leaves open because it can't do something, by name."""
+    lines = []
+    for command in script:
+        lines.append(show(command))
+        if str(command[0]).startswith("check-sat"):
+            lines.append("(get-info :reason-unknown)")
+    return ask(ZORN, "\n".join(lines), SECONDS).text.count("isn't supported")
+
+
 def examine(names: list[str], script: list[Node]) -> Counter[str]:
     """Count the answers to a script, and the faults in them."""
     text, num_requests = with_requests(script)
@@ -101,12 +111,16 @@ def examine(names: list[str], script: list[Node]) -> Counter[str]:
     # When nobody can read a script, the script is at fault.
     if not judges:
         return Counter(["scripts", "not judged"])
-    counts = compare(judges, mine) + Counter(["scripts"])
     size, items = 1 + num_requests, split(mine.text)
     replies = [items[start : start + size] for start in range(0, len(items), size)]
-    # One line more or less than expected is an error message.
+    # One line more or less than expected is an error message, and then the other solvers
+    # got another question.
     if len(items) != size * sum(str(command[0]).startswith("check-sat") for command in script):
-        return counts + Counter(["refused"])
+        return Counter(["scripts", "refused"])
+    counts = compare(judges, mine) + Counter(["scripts"])
+    if counts["unknown"]:
+        counts["unsupported"] = num_unsupported(script)
+        counts["unknown"] -= counts["unsupported"]
     counts.update(wrong_reply(text, mine.text))
     counts["wrong core"] = int(not cores_are_right(script, replies))
     return counts
