@@ -34,7 +34,7 @@ def with_requests(script: list[Node]) -> tuple[str, int]:
     lines = []
     for command in script:
         lines.append(show(command))
-        lines += requests if command[0].startswith("check-sat") else []
+        lines += requests if str(command[0]).startswith("check-sat") else []
     return "\n".join(lines), len(requests)
 
 
@@ -105,7 +105,7 @@ def examine(names: list[str], script: list[Node]) -> Counter[str]:
     size, items = 1 + num_requests, parse(mine.text)
     replies = [items[start : start + size] for start in range(0, len(items), size)]
     # One line more or less than expected is an error message.
-    if len(items) != size * sum(command[0].startswith("check-sat") for command in script):
+    if len(items) != size * sum(str(command[0]).startswith("check-sat") for command in script):
         return counts + Counter(["refused"])
     counts.update(wrong_reply(text, mine.text))
     counts["wrong core"] = int(not cores_are_right(script, replies))
@@ -122,7 +122,7 @@ def read(theories: list[str], source: Path | int) -> list[Node]:
     if isinstance(source, Path):
         script = parse(source.read_text())
         # The questions about models and cores are added later.
-        return [one for one in script if not one[0].startswith(("get-", "echo", "exit"))]
+        return [one for one in script if not str(one[0]).startswith(("get-", "echo", "exit"))]
     return parse("\n".join(Writer(source, theories).write()))
 
 
