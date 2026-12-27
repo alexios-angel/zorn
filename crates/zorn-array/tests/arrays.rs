@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use zorn_array::{Parts, check_arrays};
+use zorn_array::{Clash, Parts, check_arrays};
 use zorn_smtlib::{Reader, Script};
 use zorn_term::{Bits, Evaluator, Model, Op, SortKind, Term, Terms, Value};
 
@@ -16,6 +16,12 @@ const DECLARATIONS: &str = "
 struct World {
     terms: Terms,
     script: Script,
+}
+
+/// The elements of an array at 0 and 1.
+fn elements(array: &Value) -> [u64; 2] {
+    let element = |place| array.as_array().select(&Value::Bits(Bits::new(1, place)));
+    [0, 1].map(|place| element(place).as_bits().to_biguint().try_into().unwrap())
 }
 
 impl World {
@@ -62,13 +68,14 @@ impl World {
         for (term, number) in known {
             values.set(term, self.value(term, number));
         }
-        let arrays = check_arrays(&self.terms, &parts, &mut values).map_err(|clashes| {
-            let mut clause = |clash: &zorn_array::Clash| clash.lemma(&mut self.terms).clause;
-            clashes.iter().map(|clash| clause(clash).into_iter().collect()).collect::<Vec<_>>()
-        })?;
-        let array = arrays[0].1.as_array();
-        let at = |place| array.select(&Value::Bits(Bits::new(1, place))).as_bits().to_biguint();
-        Ok([at(0), at(1)].map(|number| number.try_into().unwrap()))
+        match check_arrays(&self.terms, &parts, &mut values) {
+            Ok(arrays) => Ok(elements(&values.value(arrays[0]))),
+            Err(clashes) => Err(clashes.iter().map(|clash| self.lemma(clash)).collect()),
+        }
+    }
+
+    fn lemma(&mut self, clash: &Clash) -> HashSet<Term> {
+        clash.lemma(&mut self.terms).clause.into_iter().collect()
     }
 
     fn value(&self, term: Term, number: u64) -> Value {

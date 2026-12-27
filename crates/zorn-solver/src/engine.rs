@@ -232,14 +232,15 @@ impl<E: Encoder> Engine<E> {
         };
         match *cx.terms.sort_kind(cx.terms.sort(term)) {
             SortKind::Uninterpreted { .. } => self.add_to_classes(cx, term),
-            SortKind::Array { index, element } => {
-                let is_nested = |sort| matches!(cx.terms.sort_kind(sort), SortKind::Array { .. });
-                if is_nested(index) || is_nested(element) {
-                    return Err(Reason::Unsupported("an array of arrays".into()));
+            SortKind::Array { index, .. } => {
+                if matches!(cx.terms.sort_kind(index), SortKind::Array { .. }) {
+                    return Err(Reason::Unsupported("an array with arrays as its indices".into()));
                 }
                 self.parts.arrays.push(term);
-                if needs_search {
-                    self.applications.push(term);
+                match cx.terms.op(term) {
+                    Op::Select => self.parts.reads.push(term),
+                    _ if needs_search => self.applications.push(term),
+                    _ => {}
                 }
                 Ok(())
             }
@@ -416,9 +417,7 @@ impl<E: Encoder> Engine<E> {
             names,
         };
         let arrays = check_arrays(terms, &parts, &mut values)?;
-        let known = arrays.iter().map(|&(array, _)| array).collect();
-        arrays.into_iter().for_each(|(array, value)| values.set(array, value));
-        Ok((values, known))
+        Ok((values, arrays))
     }
 
     /// The model that the search found.

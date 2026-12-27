@@ -1,0 +1,25 @@
+; Two rows have to be compared as arrays, and not only by name.
+(set-logic QF_ABV)
+(define-sort Row () (Array (_ BitVec 2) (_ BitVec 4)))
+(declare-const m (Array (_ BitVec 2) Row))
+(declare-const n (Array (_ BitVec 2) Row))
+(declare-const row Row)
+(declare-const i (_ BitVec 2))
+(declare-const j (_ BitVec 2))
+(declare-const x (_ BitVec 4))
+; Two names of a place name the same row.
+(check-sat-assuming ((= i j) (not (= (select (select m i) i) (select (select m j) j)))))
+(check-sat-assuming ((not (= (select (select m i) i) (select (select m j) i)))))
+; A changed row leaves its other elements alone.
+(push)
+(assert (= n (store m i (store (select m i) j x))))
+(check-sat-assuming ((not (= (select (select n i) j) x))))
+(check-sat-assuming ((not (= (select (select n i) #b00) (select (select m i) #b00))) (not (= j #b00))))
+(check-sat-assuming ((not (= n m)) (= (select (select m i) j) x)))
+(check-sat-assuming ((not (= n m))))
+(pop)
+; Every row of a constant matrix is this one.
+(assert (= m ((as const (Array (_ BitVec 2) Row)) row)))
+(check-sat-assuming ((not (= (select m i) row))))
+(check-sat-assuming ((not (= (select (select m i) j) (select row j)))))
+(check-sat-assuming ((= m (store n i (store row j x))) (= n m) (not (= (select row j) #x0))))

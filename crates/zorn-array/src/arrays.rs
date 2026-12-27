@@ -96,10 +96,46 @@ struct Search<'a, 'v, 't> {
 }
 
 /// Compare all reads and writes in a model that has a value for everything but the arrays.
-/// Returns values for the arrays that aren't made of others, or what is wrong. That is empty
-/// if the arrays could only be right in a model in which an uninterpreted sort has no more
-/// elements than have names.
+/// Gives values to the arrays that aren't made of others, and returns these arrays, or else
+/// what is wrong. That is empty if the arrays could only be right in a model in which an
+/// uninterpreted sort has no more elements than have names.
 pub fn check_arrays(
+    terms: &Terms,
+    parts: &Parts,
+    values: &mut Evaluator<'_>,
+) -> Result<Vec<Term>, Vec<Clash>> {
+    let depths = parts.arrays.iter().map(|&array| depth(terms, terms.sort(array)));
+    let mut free = Vec::new();
+    // Elements that are arrays need their values before anyone can compare them.
+    for level in 1..=depths.max().unwrap_or(0) {
+        let on_level = |arrays: &[Term], array_of: fn(&Terms, Term) -> Term| {
+            let is_here = |&&term: &&Term| depth(terms, terms.sort(array_of(terms, term))) == level;
+            arrays.iter().filter(is_here).copied().collect()
+        };
+        let parts = Parts {
+            arrays: on_level(&parts.arrays, |_, array| array),
+            reads: on_level(&parts.reads, |terms, read| terms.args(read)[0]),
+            equations: on_level(&parts.equations, |terms, equation| terms.args(equation)[0]),
+            names: parts.names.clone(),
+        };
+        for (array, value) in check_level(terms, &parts, values)? {
+            values.set(array, value);
+            free.push(array);
+        }
+    }
+    Ok(free)
+}
+
+/// How many arrays are inside of each other in a sort.
+fn depth(terms: &Terms, sort: Sort) -> usize {
+    match *terms.sort_kind(sort) {
+        SortKind::Array { element, .. } => 1 + depth(terms, element),
+        _ => 0,
+    }
+}
+
+/// Compare the reads and writes of arrays whose elements all have values.
+fn check_level(
     terms: &Terms,
     parts: &Parts,
     values: &mut Evaluator<'_>,
@@ -382,7 +418,7 @@ impl Search<'_, '_, '_> {
 
     /// A value for each array that isn't made of others.
     fn model(self, defaults: &[Value]) -> Vec<(Term, Value)> {
-        let is_free = |array: Term| self.terms.op(array) == Op::Apply;
+        let is_free = |array: Term| matches!(self.terms.op(array), Op::Apply | Op::Select);
         let mut arrays: Vec<ArrayValue> =
             defaults.iter().map(|default| ArrayValue::constant(default.clone())).collect();
         for ((array, place), arrival) in self.found {

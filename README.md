@@ -65,8 +65,9 @@ Zorn can't do yet, such as integers, quantifiers and tactics, isn't there or rai
 
 Formulas about truth values, fixed-width integers (bit-vectors), integers, reals, arrays and unknown
 functions, with `push`, `pop`, assumptions, models, unsat cores, proofs, and limits on steps, time
-and memory. An array can't hold other arrays yet. Unknown integers and reals can't be multiplied or
-divided by each other, there are no proofs about them, and the Python package doesn't have them.
+and memory. An array can hold other arrays, but they can't be its indices yet. Unknown integers and
+reals can't be multiplied or divided by each other, there are no proofs about them, and the Python
+package doesn't have them.
 
 Anything else is refused by name, with the file and the line, and the answer is `unknown`. The same
 goes for limits: `(get-info :reason-unknown)` tells which one it was. Every model is checked against

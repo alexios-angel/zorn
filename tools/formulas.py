@@ -179,6 +179,8 @@ def array_sorts(rng: random.Random, sorts: list[str]) -> list[str]:
     """Choose what arrays hold, and by what their places are named."""
     count = rng.choice([1, 1, 2])
     chosen = [f"(Array {rng.choice(sorts)} {rng.choice(sorts)})" for _ in range(count)]
+    if rng.random() < 0.2:
+        chosen.append(f"(Array {rng.choice(sorts)} {chosen[0]})")
     return list(dict.fromkeys(chosen))
 
 
@@ -195,7 +197,7 @@ def arrays(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
         # cvc5 only takes literals here, so terms that aren't are rare.
         known = {BOOL: "false", "Int": "1", "Real": "1.5"}
         literal = known.get(element, element.replace("(_ BitVec", "(_ bv1"))
-        if element not in ("U", "V"):
+        if element not in ("U", "V") and not element.startswith("(Array"):
             yield Operation(f"((as const {sort}) {literal})", (), sort)
         if rng.random() < 0.1:
             yield Operation(f"(as const {sort})", (element,), sort)
