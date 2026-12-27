@@ -24,6 +24,11 @@ const POISON: u8 = 1 << 3;
 /// The proof already explains the variable's value.
 const CHAINED: u8 = 1 << 4;
 
+/// With more levels than this to go back, the search goes back one only, and keeps what it
+/// would soon decide again. The number is that of CaDiCaL (Nadel and Ryvchin, "Chronological
+/// Backtracking", SAT 2018).
+const MAX_JUMP: u32 = 100;
+
 /// How deep the search for removable literals goes.
 const MAX_DEPTH: u32 = 1000;
 
@@ -42,8 +47,8 @@ impl Solver {
         if let Some(forced) = highest.only {
             // The clause was already forcing on a lower level, without anyone
             // noticing. That happens with clauses from a theory.
-            self.backtrack(highest.second);
-            self.assign(forced, conflict.into());
+            self.jump_back(highest.level, highest.second);
+            self.force(forced, conflict, highest.second);
             return;
         }
         self.backtrack(highest.level);
@@ -347,12 +352,19 @@ impl Solver {
             clause.swap(0, index);
         }
         clause.insert(0, !uip);
-        self.backtrack(level);
-        if let Some(stored) = self.install(&clause, true, glue, id) {
-            self.assign(!uip, stored.into());
+        self.jump_back(self.level(), level);
+        if clause.len() == 1 && (self.level() > 0 || self.raw_value(uip) != 0) {
+            self.keep_fact(!uip, id);
+        } else if let Some(stored) = self.install(&clause, true, glue, id) {
+            self.force(!uip, stored, level);
         }
         clause.clear();
         self.learned = clause;
+    }
+
+    /// Leave the level `from`, and go back to the level `to` unless that is far away.
+    fn jump_back(&mut self, from: u32, to: u32) {
+        self.backtrack(if from - to > MAX_JUMP { from - 1 } else { to });
     }
 
     /// Find the assumptions that make the assumption `lit` false.

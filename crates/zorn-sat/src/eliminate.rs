@@ -43,6 +43,11 @@ impl Eliminated {
         self.model.push(0);
     }
 
+    /// Whether the search does without any variable.
+    pub(crate) fn is_used(&self) -> bool {
+        !self.vars.is_empty()
+    }
+
     pub(crate) fn contains(&self, var: Var) -> bool {
         self.is_eliminated[var.index()]
     }

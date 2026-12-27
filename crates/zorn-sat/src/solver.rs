@@ -1,5 +1,7 @@
 //! The solver's state, and how clauses enter it.
 
+use std::cmp::Reverse;
+
 use crate::clause::{ClauseRef, Clauses, Watch};
 use crate::eliminate::Eliminated;
 use crate::heap::Heap;
@@ -81,6 +83,11 @@ pub struct Solver {
     /// The true literals, in the order in which they became true.
     pub(crate) trail: Vec<Lit>,
     pub(crate) levels: Vec<Level>,
+    /// Literals that got their value on a higher level than their clauses ask for. When the
+    /// search goes back, they need it again.
+    pub(crate) late: Vec<Late>,
+    /// Whether some of them may have lost their value.
+    pub(crate) has_lost_late: bool,
     /// How much of the trail propagation has looked at.
     pub(crate) propagated: usize,
     /// The formula contradicts itself, whatever is assumed.
@@ -131,7 +138,18 @@ pub struct Solver {
     pub(crate) ticks: u64,
 }
 
+/// A literal that got its value late.
+#[derive(Clone, Copy)]
+pub(crate) struct Late {
+    pub(crate) lit: Lit,
+    /// All other literals of this clause are false.
+    pub(crate) clause: ClauseRef,
+    /// The lowest level at which that is so.
+    pub(crate) level: u32,
+}
+
 /// The values that decisions try first.
+#[derive(Default)]
 pub(crate) struct Phases {
     /// The last value of each variable.
     pub(crate) saved: Vec<i8>,
@@ -166,6 +184,8 @@ impl Solver {
             assigned: Vec::new(),
             trail: Vec::new(),
             levels: Vec::new(),
+            late: Vec::new(),
+            has_lost_late: false,
             propagated: 0,
             contradictory: false,
             relevant: Vec::new(),
@@ -176,14 +196,7 @@ impl Solver {
             implied: Vec::new(),
             queue: Queue::default(),
             heap: Heap::default(),
-            phases: Phases {
-                saved: Vec::new(),
-                target: Vec::new(),
-                best: Vec::new(),
-                target_size: 0,
-                best_size: 0,
-                without_conflict: 0,
-            },
+            phases: Phases::default(),
             stable: false,
             marks: Vec::new(),
             analyzed: Vec::new(),
@@ -258,9 +271,13 @@ impl Solver {
     /// If the variable already has its final value, the theory will hear that, and
     /// may hear about others for a second time.
     pub fn observe(&mut self, var: Var) {
-        self.start_over();
         self.observed[var.index()] = true;
-        if self.fixed(var.positive()) != 0 {
+        let Assigned { level, position, .. } = self.assigned[var.index()];
+        if self.raw_value(var.positive()) == 0 || position as usize >= self.told {
+            return;
+        }
+        self.backtrack(level.saturating_sub(1));
+        if level == 0 {
             self.told = 0;
         }
     }
@@ -278,7 +295,6 @@ impl Solver {
 
     /// Say that the next questions depend on these variables too.
     pub fn add_relevant(&mut self, vars: impl IntoIterator<Item = Var>) {
-        self.start_over();
         let mut vars: Vec<Var> = vars.into_iter().collect();
         // They keep their order, because it holds what earlier questions learned.
         vars.sort_unstable_by_key(|&var| self.queue.stamp(var));
@@ -313,9 +329,12 @@ impl Solver {
 
     /// Add a clause: at least one of these literals must be true.
     ///
-    /// Returns the clause's number in the proof.
+    /// Returns the clause's number in the proof. A search that found a model keeps most of
+    /// its values, so that a few more clauses don't cost a whole new search.
     pub fn add_clause(&mut self, lits: &[Lit]) -> u32 {
-        self.start_over();
+        if self.eliminated.is_used() {
+            self.start_over();
+        }
         let id = self.new_id();
         self.log(id, Origin::Input, lits, &[]);
         self.enter(lits, id);
@@ -329,8 +348,63 @@ impl Solver {
         }
         if let Some((clause, hints)) = self.simplify(lits, id) {
             let id = if clause.len() == lits.len() { id } else { self.derive(&clause, &hints) };
-            self.install(&clause, false, 0, id);
+            self.fit(clause, id);
         }
+    }
+
+    /// Install a clause whose literals can have values, and go back if they are all false.
+    ///
+    /// What the clause forces gets the current level, even if it was forced before. Then the
+    /// values in between can stay (Nadel and Ryvchin, "Chronological Backtracking", SAT 2018).
+    fn fit(&mut self, mut clause: Vec<Lit>, id: u32) {
+        if clause.is_empty() || self.level() == 0 && clause.len() == 1 {
+            self.backtrack(0);
+            self.install(&clause, false, 0, id);
+            return;
+        }
+        if let [fact] = clause[..] {
+            return self.keep_fact(fact, id);
+        }
+        // The watched literals must be the last ones to lose their values.
+        clause.sort_by_key(|&lit| Reverse(self.level_if_false(lit)));
+        let highest = self.level_if_false(clause[0]);
+        if highest != u32::MAX {
+            self.backtrack(highest - 1);
+            if self.level() == 0 {
+                // Going back that far can give values to other literals of the clause.
+                return self.enter(&clause, id);
+            }
+        }
+        let is_forcing = self.raw_value(clause[1]) < 0;
+        let installed = self.install(&clause, false, 0, id).expect("it's long enough");
+        if is_forcing {
+            self.force(clause[0], installed, self.level_if_false(clause[1]));
+        }
+    }
+
+    /// Remember that a literal is always true, without going back to level 0 now.
+    pub(crate) fn keep_fact(&mut self, fact: Lit, id: u32) {
+        let clause = self.add_short_clause(&[fact], id);
+        self.late.push(Late { lit: fact, clause, level: 0 });
+        self.has_lost_late = true;
+    }
+
+    /// Give a literal the value that a clause asks for since the given level. It can have that
+    /// value already, from a later level.
+    pub(crate) fn force(&mut self, lit: Lit, clause: ClauseRef, level: u32) {
+        // If it's false, it got that value on level 0 just now, and propagation will find the
+        // conflict.
+        if self.raw_value(lit) == 0 {
+            self.assign(lit, clause.into());
+        }
+        if self.assigned[lit.var().index()].level > level {
+            self.late.push(Late { lit, clause, level });
+        }
+    }
+
+    /// The level at which a literal became false, and the largest number if it isn't false.
+    pub(crate) fn level_if_false(&self, lit: Lit) -> u32 {
+        if self.raw_value(lit) < 0 { self.assigned[lit.var().index()].level } else { u32::MAX }
     }
 
     /// Drop repeated and false literals. Returns the rest with the hints that
@@ -355,8 +429,8 @@ impl Solver {
         Some((clause, hints))
     }
 
-    /// Make a clause part of the search. None of its literals may have a value,
-    /// unless it was just learned.
+    /// Make a clause part of the search. The first two literals are watched, so they have to
+    /// be the last ones to lose their values.
     pub(crate) fn install(
         &mut self,
         lits: &[Lit],
@@ -417,6 +491,8 @@ impl Solver {
     pub(crate) fn unit_hints(&self, clause: ClauseRef, implied: Option<Lit>) -> Vec<u32> {
         let others = self.clauses.lits(clause).iter().filter(|&&lit| Some(lit) != implied);
         let mut hints: Vec<u32> = others.map(|lit| self.unit_ids[lit.var().index()]).collect();
+        // A clause with one literal repeats it.
+        hints.dedup();
         hints.push(self.clauses.id(clause));
         hints
     }

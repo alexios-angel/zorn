@@ -13,7 +13,7 @@ use zorn_bv::Circuits;
 use zorn_euf::shared_equations;
 use zorn_proof::{Context, Proof, Textbook};
 use zorn_rewrite::Facts;
-use zorn_sat::{Lit, Outcome, Theory};
+use zorn_sat::{Lit, Outcome};
 use zorn_term::{
     Bits, Evaluator, Function, Model, Op, Rational, Sort, SortKind, Term, Terms, Value,
 };
@@ -131,7 +131,6 @@ impl<E: Encoder> Engine<E> {
             if leaves.is_empty() {
                 return Ok(());
             }
-            self.theories.backtrack(0);
             for leaf in leaves {
                 self.unknowns.push(leaf);
                 self.meet(cx, leaf)?;

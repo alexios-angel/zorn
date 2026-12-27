@@ -26,7 +26,10 @@ impl Solver {
         theory: &mut impl Theory,
         budget: &mut Budget,
     ) -> Outcome {
-        self.start_over();
+        // After a model, the search goes on from there if the question is still the same.
+        if self.eliminated.is_used() || self.assumptions != assumptions {
+            self.start_over();
+        }
         self.assumptions = assumptions.to_vec();
         self.failed.clear();
         self.stable = false;
@@ -70,6 +73,13 @@ impl Solver {
     }
 
     fn search(&mut self, theory: &mut impl Theory, budget: &mut Budget) -> Result<bool, Stop> {
+        // The theory may have new terms. It can only give reasons after it has seen what they
+        // mean for the values that were kept.
+        if self.level() > 0
+            && let Some(conflict) = self.ask(theory, budget)?
+        {
+            self.resolve(conflict, theory);
+        }
         loop {
             if self.contradictory {
                 return Ok(false);
@@ -288,6 +298,19 @@ mod tests {
         }
     }
 
+    impl Solver {
+        /// Whether each clause that made a literal true has no other literal that isn't false.
+        fn has_good_reasons(&self) -> bool {
+            self.trail.iter().all(|&lit| {
+                let Some(reason) = self.assigned[lit.var().index()].reason.clause() else {
+                    return true;
+                };
+                let lits = self.clauses.lits(reason);
+                lits.iter().all(|&other| other == lit || self.raw_value(other) < 0)
+            })
+        }
+    }
+
     fn find_conflict(solver: &mut Solver) -> Option<crate::clause::ClauseRef> {
         solver.propagate_all(&mut NoTheory, &mut Budget::unlimited()).expect("there is no limit")
     }
@@ -321,6 +344,117 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A theory with clauses of its own, which it only looks at now and then.
+    #[derive(Default)]
+    struct Slow {
+        clauses: Vec<Vec<Lit>>,
+        told: Vec<(Lit, u32)>,
+        random: Random,
+    }
+
+    impl Slow {
+        fn broken(&self) -> Option<&Vec<Lit>> {
+            let is_false = |lit: &Lit| self.told.iter().any(|&(told, _)| told == !*lit);
+            self.clauses.iter().find(|clause| clause.iter().all(is_false))
+        }
+    }
+
+    impl Theory for Slow {
+        fn assign(&mut self, lit: Lit, level: u32) {
+            self.told.push((lit, level));
+        }
+        fn backtrack(&mut self, level: u32) {
+            self.told.retain(|&(_, own)| own <= level);
+        }
+        fn propagate(&mut self, _: &mut Vec<Lit>, _: &mut Budget) -> Result<(), Halt> {
+            if !self.random.next().is_multiple_of(50) {
+                return Ok(());
+            }
+            self.broken().map_or(Ok(()), |clause| Err(Halt::Conflict(clause.clone())))
+        }
+        fn explain(&mut self, _: Lit) -> Vec<Lit> {
+            unreachable!("nothing was implied")
+        }
+    }
+
+    /// Conflicts far below the current level, long ways back, and clauses that come while
+    /// there are values: none of it may hide what follows from a clause.
+    #[test]
+    fn late_clauses_are_not_overlooked() {
+        let mut random = Random::default();
+        (0..300).for_each(|round| {
+            search_with_late_clauses(if round < 12 { 400 } else { 8 + round / 10 }, &mut random)
+        });
+    }
+
+    fn random_clause(num_vars: usize, len: usize, random: &mut Random) -> Vec<Lit> {
+        let mut lit =
+            || Lit::new(Var::new(random.next() as usize % num_vars), random.next() & 1 == 0);
+        (0..len).map(|_| lit()).collect()
+    }
+
+    fn search_with_late_clauses(num_vars: usize, random: &mut Random) {
+        let mut solver = Solver::new();
+        for _ in 0..num_vars {
+            let var = solver.new_var();
+            solver.observe(var);
+        }
+        let clauses = (0..num_vars * 7 / 4).map(|_| random_clause(num_vars, 3, random)).collect();
+        let mut slow = Slow { clauses, ..Slow::default() };
+        for step in 1..4000 {
+            let conflict = solver.propagate_all(&mut slow, &mut Budget::unlimited());
+            if let Some(conflict) = conflict.expect("there is no limit") {
+                solver.resolve(conflict, &mut slow);
+                continue;
+            }
+            if solver.contradictory {
+                break;
+            }
+            assert_eq!(solver.overlooked(), None, "in step {step}");
+            assert!(solver.has_good_reasons(), "in step {step}");
+            match step % 70 {
+                0 => _ = solver.add_clause(&random_clause(num_vars, 1, random)),
+                rest if rest % 10 == 0 => {
+                    solver.add_clause(&random_clause(num_vars, 4, random));
+                }
+                _ => _ = solver.decide(&mut slow),
+            }
+        }
+    }
+
+    /// A solver that decided its first literal, and then learned that the second one is true.
+    fn with_a_late_fact(clauses: &[&[Lit]], decision: Lit, fact: Lit) -> Solver {
+        let mut solver = Solver::new();
+        (0..4).for_each(|_| _ = solver.new_var());
+        clauses.iter().for_each(|clause| _ = solver.add_clause(clause));
+        assert_eq!(find_conflict(&mut solver), None);
+        solver.new_level();
+        solver.assign(decision, crate::solver::Reason::NONE);
+        solver.add_clause(&[fact]);
+        assert_eq!(find_conflict(&mut solver), None);
+        assert_eq!((solver.level(), solver.raw_value(fact)), (1, 1));
+        solver
+    }
+
+    #[test]
+    fn a_fact_that_comes_back_doesnt_make_a_clause_forcing() {
+        let [first, fact, last] = [0, 1, 2].map(|index| Var::new(index).positive());
+        let mut solver = with_a_late_fact(&[&[first, !last]], !first, fact);
+        // All three are false. On level 0, only the one in the middle is.
+        solver.add_clause(&[first, !fact, last]);
+        assert_eq!((solver.level(), solver.raw_value(fact)), (0, 1));
+        assert_eq!(solver.raw_value(first), 0);
+    }
+
+    #[test]
+    fn a_conflict_with_a_fact_that_comes_back_is_found_again() {
+        let [other, fact, known] = [0, 1, 2].map(|index| Var::new(index).positive());
+        let mut solver = with_a_late_fact(&[&[known]], other, fact);
+        let conflict = solver.add_theory_clause(&[!fact, !known]);
+        solver.resolve(conflict, &mut NoTheory);
+        assert!(solver.contradictory || find_conflict(&mut solver).is_some());
     }
 
     /// A theory that only wants all variables to have one value.

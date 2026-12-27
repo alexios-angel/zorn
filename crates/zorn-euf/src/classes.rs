@@ -44,12 +44,6 @@ struct Join {
     entered: usize,
 }
 
-/// How much had happened when a decision level began.
-struct Level {
-    joins: usize,
-    causes: usize,
-}
-
 /// Which node implied a literal. The literal may also have come from outside.
 const FROM_OUTSIDE: Node = NONE - 1;
 
@@ -70,14 +64,20 @@ pub struct Congruence {
     first_with_var: Vec<Node>,
     /// For each variable that has a value, the node that implied it.
     causes: Vec<Node>,
-    caused: Vec<Var>,
+    /// The same variables, with the level at which that happened.
+    caused: Vec<(Var, u32)>,
     /// Literals that followed when nobody asked.
     late: Vec<Lit>,
 
+    /// The literals that became true above level 0, with their levels. The classes know the
+    /// first `num_used` of them.
+    log: Vec<(Lit, u32)>,
+    num_used: usize,
     pending: Vec<(Node, Node, Why)>,
     joins: Vec<Join>,
     moved: Vec<Node>,
-    levels: Vec<Level>,
+    /// How many joins there were when each decision level began, as far as the log was used.
+    levels: Vec<usize>,
 }
 
 impl Default for Congruence {
@@ -94,6 +94,8 @@ impl Default for Congruence {
             causes: Vec::new(),
             caused: Vec::new(),
             late: Vec::new(),
+            log: Vec::new(),
+            num_used: 0,
             pending: Vec::new(),
             joins: Vec::new(),
             moved: Vec::new(),
@@ -141,10 +143,10 @@ impl Congruence {
     }
 
     fn add_node(&mut self, term: Term, label: Label, args: Box<[Node]>) {
-        assert!(self.levels.is_empty(), "terms are only added on level 0");
         if self.contains(term) {
             return;
         }
+        self.rewind();
         let node = self.push(label, args);
         self.set_node(term, node);
         if label == Label::Opaque {
@@ -189,14 +191,22 @@ impl Congruence {
         self.nodes[term.index()]
     }
 
+    /// Take all joins above level 0 apart. They are made again before the next answer, in the
+    /// same order, as if everything that is new now had been there before.
+    fn rewind(&mut self) {
+        self.undo_joins(0);
+        self.levels.clear();
+        self.num_used = 0;
+    }
+
     /// Say which literal a formula has. The search has to observe its variable after
     /// this, so that a value that it already has is heard.
     pub fn bind(&mut self, term: Term, lit: Lit) {
-        assert!(self.levels.is_empty(), "literals are only added on level 0");
         let (node, var) = (self.node(term), lit.var().index());
         if node == TRUE || node == FALSE || self.entries[node as usize].lit.is_some() {
             return;
         }
+        self.rewind();
         self.first_with_var.resize(self.first_with_var.len().max(var + 1), NONE);
         self.causes.resize(self.first_with_var.len(), NONE);
         let before = mem::replace(&mut self.first_with_var[var], node);
@@ -337,6 +347,13 @@ impl Congruence {
         self.entries[a as usize].next = mem::replace(&mut self.entries[b as usize].next, next);
     }
 
+    fn undo_joins(&mut self, num_joins: usize) {
+        while self.joins.len() > num_joins {
+            let join = self.joins.pop().expect("there are more joins");
+            self.undo(join);
+        }
+    }
+
     fn undo(&mut self, join: Join) {
         let Join { from, into, edge: (a, b), users, left, entered } = join;
         for node in self.moved.drain(entered..) {
@@ -374,23 +391,15 @@ impl Congruence {
 
     fn set_cause(&mut self, var: Var, node: Node) {
         self.causes[var.index()] = node;
-        if !self.levels.is_empty() {
-            self.caused.push(var);
+        // What follows on level 0 is never taken back, even if the log goes on.
+        if let (Some(&(_, level)), false) = (self.log.last(), self.levels.is_empty()) {
+            self.caused.push((var, level));
         }
     }
-}
 
-impl Theory for Congruence {
-    fn assign(&mut self, lit: Lit, level: u32) {
-        while self.levels.len() < level as usize {
-            self.levels.push(Level { joins: self.joins.len(), causes: self.caused.len() });
-        }
-        let var = lit.var();
-        let Some(&first) = self.first_with_var.get(var.index()) else { return };
-        if self.causes[var.index()] == NONE {
-            self.set_cause(var, FROM_OUTSIDE);
-        }
-        let mut node = first;
+    /// Note that all formulas with this literal have a value.
+    fn use_literal(&mut self, lit: Lit) {
+        let mut node = self.first_with_var[lit.var().index()];
         while node != NONE {
             let entry = &self.entries[node as usize];
             let (a, b) = match (entry.lit == Some(lit), entry.label) {
@@ -403,21 +412,8 @@ impl Theory for Congruence {
         }
     }
 
-    fn backtrack(&mut self, level: u32) {
-        let Some(&Level { joins, causes }) = self.levels.get(level as usize) else { return };
-        self.levels.truncate(level as usize);
-        while self.joins.len() > joins {
-            let join = self.joins.pop().expect("there are more joins");
-            self.undo(join);
-        }
-        for var in self.caused.drain(causes..) {
-            self.causes[var.index()] = NONE;
-        }
-        self.pending.clear();
-    }
-
-    fn propagate(&mut self, implied: &mut Vec<Lit>, _: &mut Budget) -> Result<(), Halt> {
-        implied.append(&mut self.late);
+    /// Join everything that has to be equal by now.
+    fn join_pending(&mut self, implied: &mut Vec<Lit>) -> Result<(), Halt> {
         let mut next = 0;
         while let Some(&(a, b, why)) = self.pending.get(next) {
             next += 1;
@@ -427,6 +423,52 @@ impl Theory for Congruence {
             }
         }
         self.pending.clear();
+        Ok(())
+    }
+}
+
+impl Theory for Congruence {
+    fn assign(&mut self, lit: Lit, level: u32) {
+        let var = lit.var();
+        if self.first_with_var.get(var.index()).is_none_or(|&first| first == NONE) {
+            return;
+        }
+        let is_new = self.causes[var.index()] == NONE;
+        if is_new {
+            self.causes[var.index()] = FROM_OUTSIDE;
+        }
+        if level == 0 {
+            return self.use_literal(lit);
+        }
+        self.log.push((lit, level));
+        if is_new {
+            self.caused.push((var, level));
+        }
+    }
+
+    fn backtrack(&mut self, level: u32) {
+        self.log.truncate(self.log.partition_point(|&(_, at)| at <= level));
+        self.num_used = self.num_used.min(self.log.len());
+        if let Some(&num_joins) = self.levels.get(level as usize) {
+            self.levels.truncate(level as usize);
+            self.undo_joins(num_joins);
+        }
+        let start = self.caused.partition_point(|&(_, at)| at <= level);
+        for (var, _) in self.caused.drain(start..) {
+            self.causes[var.index()] = NONE;
+        }
+    }
+
+    /// One literal after the other, so that what follows from it never depends on later ones.
+    fn propagate(&mut self, implied: &mut Vec<Lit>, _: &mut Budget) -> Result<(), Halt> {
+        implied.append(&mut self.late);
+        self.join_pending(implied)?;
+        while let Some(&(lit, level)) = self.log.get(self.num_used) {
+            self.num_used += 1;
+            self.levels.resize(level as usize, self.joins.len());
+            self.use_literal(lit);
+            self.join_pending(implied)?;
+        }
         Ok(())
     }
 

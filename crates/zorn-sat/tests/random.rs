@@ -147,3 +147,35 @@ fn a_long_session_keeps_its_answers_right() {
         }
     }
 }
+
+/// With hundreds of levels, the search goes back a little at a time, and what it learned on
+/// the way must not get lost.
+#[test]
+fn far_jumps_lose_nothing() {
+    let mut random = Random(11);
+    for _ in 0..40 {
+        let mut solver = solver_with(NUM_FREE + 40, &mut random);
+        solver.eliminate_after(1 << 40);
+        let mut clauses = Vec::new();
+        // It ends early if the clauses contradict each other.
+        let _ = (0..25).all(|_| {
+            clauses.extend((0..8).map(|_| crowded_clause(&mut random)));
+            // In this order, because a proof names them by their numbers.
+            let new = &clauses[clauses.len() - 8..];
+            new.iter().for_each(|clause| _ = solver.add_clause(clause));
+            check(&mut solver, &clauses, &[])
+        });
+    }
+}
+
+const NUM_FREE: usize = 300;
+
+/// Most of these clauses are about few variables. The others fill the levels between them.
+fn crowded_clause(random: &mut Random) -> Vec<Lit> {
+    let crowded =
+        |random: &mut Random| Lit::new(Var::new(NUM_FREE + random.below(40)), random.below(2) == 0);
+    match random.below(6) {
+        0 => vec![crowded(random), random.lit(NUM_FREE)],
+        _ => (0..3).map(|_| crowded(random)).collect(),
+    }
+}

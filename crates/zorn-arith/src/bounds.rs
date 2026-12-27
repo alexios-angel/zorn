@@ -1,7 +1,7 @@
 //! Unknown numbers with their bounds, and the literals that the bounds come from.
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, VecDeque};
 
 use rustc_hash::FxHashMap;
 use zorn_sat::{Budget, Halt, Lit, Theory, Var};
@@ -111,8 +111,8 @@ pub struct Numbers {
     /// Rows with such unknowns, and for each row whether it is one of them.
     pub(crate) changed_rows: Vec<Place>,
     pub(crate) is_row_changed: Vec<bool>,
-    /// Literals that became true and weren't looked at yet.
-    pending: Vec<Lit>,
+    /// Literals that became true and weren't looked at yet, with their levels.
+    pending: VecDeque<(Lit, u32)>,
     undo: Vec<Undo>,
     /// Where each decision level starts in `undo` and in `reasons`.
     levels: Vec<(usize, usize)>,
@@ -128,7 +128,6 @@ impl Numbers {
 
     /// Add an unknown number, which is a whole one or a real one.
     pub fn add(&mut self, is_whole: bool) -> Unknown {
-        assert!(self.levels.is_empty(), "numbers are only added on level 0");
         self.table.add_column();
         self.entries.push(Entry {
             row: None,
@@ -183,7 +182,6 @@ impl Numbers {
     /// Say that a literal is true exactly if an unknown keeps to a limit from above. The
     /// search has to observe its variable after this.
     pub fn bind(&mut self, lit: Lit, unknown: Unknown, limit: &Limit) {
-        assert!(self.levels.is_empty(), "comparisons are only added on level 0");
         let (number, is_strict) = (&limit.number, i64::from(limit.is_strict));
         let entry = &mut self.entries[unknown.0 as usize];
         let (upper, lower) = if entry.is_whole {
@@ -232,8 +230,11 @@ impl Numbers {
 
     /// Use the literals that became true since the last time.
     fn take_pending(&mut self) -> Result<(), Halt> {
-        for index in 0..self.pending.len() {
-            let lit = self.pending[index];
+        while let Some((lit, level)) = self.pending.pop_front() {
+            while self.levels.len() < level as usize {
+                self.levels.push((self.undo.len(), self.reasons.len()));
+            }
+            self.note_undo(Undo::Value(lit.var().index()));
             for place in 0..self.variables[lit.var().index()].atoms.len() {
                 let (unknown, atom) = self.variables[lit.var().index()].atoms[place];
                 let atom = &self.entry(unknown).atoms[atom];
@@ -244,7 +245,6 @@ impl Numbers {
                 self.tighten(unknown, side, Bound { point, reason: lit })?;
             }
         }
-        self.pending.clear();
         Ok(())
     }
 
@@ -301,22 +301,18 @@ impl Numbers {
 
 impl Theory for Numbers {
     fn assign(&mut self, lit: Lit, level: u32) {
-        while self.levels.len() < level as usize {
-            self.levels.push((self.undo.len(), self.reasons.len()));
-        }
-        let var = lit.var().index();
-        let Some(variable) = self.variables.get_mut(var) else { return };
-        if variable.atoms.is_empty() {
-            return;
-        }
-        if !variable.has_value {
+        let variable = self.variables.get_mut(lit.var().index());
+        if let Some(variable) = variable.filter(|variable| !variable.atoms.is_empty()) {
             variable.has_value = true;
-            self.note_undo(Undo::Value(var));
+            self.pending.push_back((lit, level));
         }
-        self.pending.push(lit);
     }
 
     fn backtrack(&mut self, level: u32) {
+        let known = self.pending.partition_point(|&(_, at)| at <= level);
+        for (lit, _) in self.pending.drain(known..) {
+            self.variables[lit.var().index()].has_value = false;
+        }
         let Some(&(start, num_reasons)) = self.levels.get(level as usize) else { return };
         self.levels.truncate(level as usize);
         self.reasons.truncate(num_reasons);
@@ -329,7 +325,6 @@ impl Theory for Numbers {
                 Undo::Cause(var) => self.variables[var].cause = None,
             }
         }
-        self.pending.clear();
     }
 
     fn propagate(&mut self, implied: &mut Vec<Lit>, budget: &mut Budget) -> Result<(), Halt> {

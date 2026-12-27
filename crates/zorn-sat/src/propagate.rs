@@ -1,11 +1,12 @@
 //! Finding what follows from the current values, and taking values back.
 
+use std::cmp::Reverse;
 use std::mem;
 
 use crate::budget::{Budget, Stop};
 use crate::clause::{ClauseRef, Watch};
 use crate::lit::Lit;
-use crate::solver::{Assigned, Level, Reason, Solver};
+use crate::solver::{Assigned, Late, Level, Reason, Solver};
 use crate::theory::{Halt, Theory};
 
 /// How many watches fit in one line of the processor's cache. Reading a list
@@ -67,13 +68,39 @@ impl Solver {
             self.told = start;
             self.undone_to = Some(self.undone_to.map_or(level, |before| before.min(level)));
         }
+        self.late.retain(|late| late.level <= level);
+        self.has_lost_late = !self.late.is_empty();
+        if level == 0
+            && let Some(conflict) = self.restore_late()
+        {
+            self.learn_empty_clause(conflict);
+        }
+    }
+
+    /// Give those literals their value again that got it late and lost it. Returns the clause
+    /// of one that is false, if there is any.
+    fn restore_late(&mut self) -> Option<ClauseRef> {
+        self.has_lost_late = false;
+        for index in 0..self.late.len() {
+            let Late { lit, clause, .. } = self.late[index];
+            match self.raw_value(lit) {
+                0 => self.assign(lit, clause.into()),
+                1 => {}
+                _ => return Some(clause),
+            }
+        }
+        if self.level() == 0 {
+            // They have their final place now.
+            self.late.clear();
+        }
+        None
     }
 
     /// Find everything that follows from the clauses. Returns a clause whose
     /// literals are all false, if there is one.
     pub(crate) fn propagate(&mut self) -> Option<ClauseRef> {
         let start = self.propagated;
-        let mut conflict = None;
+        let mut conflict = if self.has_lost_late { self.restore_late() } else { None };
         while conflict.is_none() && self.propagated < self.trail.len() {
             let falsified = !self.trail[self.propagated];
             self.propagated += 1;
@@ -174,20 +201,30 @@ impl Solver {
             if let Some(conflict) = self.propagate() {
                 return Ok(Some(conflict));
             }
-            self.tell(theory);
-            let before = self.trail.len();
-            let mut implied = mem::take(&mut self.implied);
-            implied.clear();
-            let conflict = match theory.propagate(&mut implied, budget) {
-                Ok(()) => implied.iter().find_map(|&lit| self.assign_implied(lit, theory)),
-                Err(Halt::Conflict(clause)) => Some(self.add_theory_clause(&clause)),
-                Err(Halt::Limit(stop)) => return Err(stop),
-            };
-            self.implied = implied;
-            if conflict.is_some() || self.trail.len() == before {
+            let conflict = self.ask(theory, budget)?;
+            // The theory may have more to say after it implied something, even if that isn't new.
+            if conflict.is_some() || self.implied.is_empty() {
                 return Ok(conflict);
             }
         }
+    }
+
+    /// Give a value to what the theory implies. Returns a conflict if there is one.
+    pub(crate) fn ask(
+        &mut self,
+        theory: &mut impl Theory,
+        budget: &mut Budget,
+    ) -> Result<Option<ClauseRef>, Stop> {
+        self.tell(theory);
+        let mut implied = mem::take(&mut self.implied);
+        implied.clear();
+        let conflict = match theory.propagate(&mut implied, budget) {
+            Ok(()) => implied.iter().find_map(|&lit| self.assign_implied(lit, theory)),
+            Err(Halt::Conflict(clause)) => Some(self.add_theory_clause(&clause)),
+            Err(Halt::Limit(stop)) => return Err(stop),
+        };
+        self.implied = implied;
+        Ok(conflict)
     }
 
     /// Bring the theory up to date with the trail.
@@ -229,12 +266,9 @@ impl Solver {
         let id = self.new_id();
         self.log(id, crate::proof::Origin::Theory, &lits, &[]);
         // The watched literals must be the last ones to lose their values.
-        lits.sort_by_key(|&lit| match self.raw_value(lit) {
-            -1 => std::cmp::Reverse(self.assigned[lit.var().index()].level),
-            _ => std::cmp::Reverse(u32::MAX),
-        });
+        lits.sort_by_key(|&lit| Reverse(self.level_if_false(lit)));
         if lits.len() < 2 {
-            return self.add_short_theory_clause(&lits, id);
+            return self.add_short_clause(&lits, id);
         }
         let glue = lits.len() as u32 - 1;
         let clause = self.clauses.add(&lits, true, glue, id);
@@ -245,7 +279,7 @@ impl Solver {
 
     /// The store only holds clauses with two literals or more. Repeating the
     /// literal keeps the meaning.
-    fn add_short_theory_clause(&mut self, lits: &[Lit], id: u32) -> ClauseRef {
+    pub(crate) fn add_short_clause(&mut self, lits: &[Lit], id: u32) -> ClauseRef {
         let [lit] = *lits else { panic!("a theory gave an empty clause") };
         let clause = self.clauses.add(&[lit, lit], true, 1, id);
         self.clauses.mark_garbage(clause);
