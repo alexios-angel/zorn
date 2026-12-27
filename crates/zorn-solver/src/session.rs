@@ -103,7 +103,7 @@ impl Solver {
     }
 
     /// The formulas that are asserted now.
-    pub fn assertions(&self) -> impl Iterator<Item = Term> {
+    pub fn assertions(&self) -> impl ExactSizeIterator<Item = Term> {
         self.assertions.iter().map(|assertion| assertion.formula)
     }
 
@@ -171,6 +171,21 @@ impl Solver {
             Ok(None) => Answer::Unsat,
             Err(reason) => Answer::Unknown(reason),
         }
+    }
+
+    /// The simplest form of a term that the rewriting rules find. The assertions don't
+    /// matter for it.
+    pub fn simplify(&mut self, term: Term) -> Term {
+        let budget = &mut Budget::unlimited();
+        let cx = &mut Context { terms: &mut self.terms, rewriter: &mut self.rewriter, budget };
+        Simplifier::default().simplify(cx, term).expect("there is no limit")
+    }
+
+    /// How much work the solver did, as names with numbers.
+    pub fn statistics(&self) -> Vec<(&'static str, u64)> {
+        let mut statistics = self.engine.statistics();
+        statistics.push(("terms", self.terms.len() as u64));
+        statistics
     }
 
     /// The model, if the last answer was [`Answer::Sat`] and nothing changed since.

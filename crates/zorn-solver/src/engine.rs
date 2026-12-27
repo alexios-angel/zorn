@@ -29,6 +29,7 @@ pub(crate) struct Engine {
     relevant: Option<FxHashSet<Term>>,
     /// Whether a limit stopped the engine before it knew what all its terms mean.
     is_unfinished: bool,
+    num_lemmas: u64,
 }
 
 impl Engine {
@@ -40,6 +41,19 @@ impl Engine {
     /// stops it at a bad moment.
     pub(crate) fn is_unfinished(&self) -> bool {
         self.is_unfinished
+    }
+
+    pub(crate) fn statistics(&self) -> Vec<(&'static str, u64)> {
+        let search = self.sat.statistics();
+        vec![
+            ("conflicts", search.conflicts),
+            ("decisions", search.decisions),
+            ("propagations", search.propagations),
+            ("restarts", search.restarts),
+            ("reductions", search.reductions),
+            ("lemmas", self.num_lemmas),
+            ("variables", self.sat.num_vars() as u64),
+        ]
     }
 
     /// A literal that nothing is known about.
@@ -248,6 +262,7 @@ impl Engine {
         let clause: Vec<Lit> =
             formulas.iter().map(|&formula| self.literal(cx, formula)).collect::<Result<_, _>>()?;
         self.sat.add_clause(&clause);
+        self.num_lemmas += 1;
         Ok(())
     }
 

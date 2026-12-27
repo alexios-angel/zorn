@@ -19,7 +19,8 @@ pub struct Limits {
 }
 
 impl Limits {
-    pub(crate) fn budget(&self, cancelled: Arc<AtomicBool>) -> Budget {
+    /// The limits for a search that starts now, and stops when the flag is set.
+    pub fn budget(&self, cancelled: Arc<AtomicBool>) -> Budget {
         let mut budget = Budget::unlimited().with_cancel_flag(cancelled);
         if let Some(steps) = self.steps {
             budget = budget.with_steps(steps);
