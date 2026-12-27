@@ -1,0 +1,8 @@
+sat
+[x = A!val!5,
+ y = A!val!3,
+ f = [A!val!3 -> A!val!5,
+      A!val!5 -> A!val!3,
+      else -> A!val!0]]
+interpretation assigned to A:
+[A!val!5, A!val!3, A!val!0]

@@ -1,0 +1,148 @@
+x + y + z
+x + (y + z)
+x - y - z
+x - (y - z)
+x - (y + z)
+x + (y - z)
+(x - y) + z
+(x + y) - z
+x * y * z
+x * (y + z)
+x * y + z
+(x + y) * (y - z)
+-x
+-(-x)
+-(x + y)
+-x + y
+~x
+~(x & y)
+~x | -y
+x & y | z
+x & (y | z)
+x ^ y ^ z
+x | y ^ z & x
+x / y
+x / (y / z)
+x / y / z
+x % 10
+x * y / z
+x << 2
+x >> y + 1
+(x >> y) + 1
+x << y << z
+2 ** 15 + x
+70000 + x
+x - 1
+x + -1
+1 - x
+3 * x
+x == y
+x != y
+x == y + 1
+(x == y) == p
+p == (x < y)
+x < y
+x <= -1
+x > 0
+0 > x
+x >= y & 7
+ULT(x, y)
+ULE(x, 5)
+UGT(x, y + 1)
+UGE(x, y)
+UDiv(x, y)
+URem(x, 3)
+SRem(x, y) * 2
+LShR(x, 1)
+RotateLeft(x, y).sort()
+Extract(7, 0, x)
+Extract(3, 3, x + y)
+Concat(x, y)
+Concat(b, x, y)
+SignExt(8, b)
+ZeroExt(8, b) + x
+RepeatBitVec(3, b)
+BVRedOr(x).sort()
+And(p, q)
+And(p, q, r)
+And([p, Or(q, r)])
+And(p, x < y)
+Or(p, Not(q))
+Not(p)
+Not(Not(p))
+Not(x == y)
+Not(x < y)
+Xor(p, q)
+Implies(p, And(q, r))
+p == q
+p != q
+If(p, x, y)
+If(x > y, x, y) + 1
+Distinct(x, y)
+Distinct(x, y, z)
+Distinct(p, x == y)
+p & q
+p | q
+~p
+f(u)
+f(f(u)) == v
+u != v
+g(x + 1, p)
+g(x, True) + g(3, p)
+m
+m[x]
+m[x + 1] == 3
+Store(m, x, 5)
+Store(m, x, b)[y]
+Store(Store(m, 1, 2), 3, 4)
+Select(m, 7)
+K(BitVecSort(16), b)
+K(BitVecSort(16), BitVecVal(3, 8))[x]
+BitVecVal(-1, 16)
+BitVecVal(300, 8)
+BoolVal(True)
+x.sort()
+p.sort()
+u.sort()
+m.sort()
+f
+f.range()
+g.domain(1)
+x.decl()
+(x + y).decl()
+(x < y).decl()
+And(p, q).decl()
+ULT(x, y).decl()
+[x, y + 1]
+[p, And(p, q)]
+And(p, q).children()
+(x + y * z).arg(1)
+(x + 1).num_args()
+Extract(7, 0, x).params()
+BitVecVal(200, 8).as_signed_long()
+BitVecVal(5, 8).as_binary_string()
+(x + y).sexpr()
+ULE(x, 3).sexpr()
+Extract(7, 0, x).sexpr()
+Concat(b, b, b).sexpr()
+is_bv(x), is_bool(x), is_bv_value(x), is_const(x), is_app(x)
+is_true(BoolVal(True)), is_not(Not(p)), is_and(p), is_eq(x == y), is_eq(p == q)
+is_array(m), is_select(m[x]), is_store(Store(m, 1, 1)), is_K(K(A, x))
+(x + y).decl().kind() == Z3_OP_BADD, x.decl().kind() == Z3_OP_UNINTERPRETED
+x.eq(x), x.eq(y), (x + y).eq(x + y), bool(x == x), bool(x == y)
+x == None, x != None
+x.size(), Concat(x, b).size(), f.arity(), f.name(), (x + y).decl().name()
+substitute(x + y * x, (x, z), (y, z + 1))
+Sum(x, y, z)
+Sum([x, y])
+Product(x, y, z)
+And([x + place > y for place in range(6)])
+Or(And(x + y == z, p, q), And(Not(p), ULT(x, y), x * y * z == 1000), Implies(q, x == 1))
+x * y * z + x * y * z + x * y * z + x * y * z + x * y * z + x * y * z + x * y * z + x * y * z
+g(g(g(g(x + 100, p), q), r), And(p, q, r, x == y, y == z, z == x, p == q)) == x
+If(And(p, q, r), If(x > 1000, x + y + z, x * y * z), If(ULT(x, 1000), x - y - z, x ^ y ^ z)) == 12345
+mk_not(Not(p)), mk_not(p)
+K(A, x).params()[0].name(), K(A, x).decl()(y)
+And([x == place for place in range(130)])
+Or(And([x == place for place in range(120)]), And([y == place for place in range(120)]))
+Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(And(x == 10000, y == 10000, z == 10000)))))))))))) == Not(p)

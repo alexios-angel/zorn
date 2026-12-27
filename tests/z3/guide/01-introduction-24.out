@@ -1,0 +1,5 @@
+x + 2
+(bvadd x #x0002)
+x + y + 65535
+True
+False

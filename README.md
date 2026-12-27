@@ -46,6 +46,21 @@ what was added inside. Ctrl-C stops a question, and so does `solver.cancel()` in
 `memory[i]` reads from an array and `memory.store(i, x)` writes to it. `parse(text)` reads formulas
 from SMT-LIB. `help(zorn)` explains the rest.
 
+### Use a program that was written for Z3
+
+Change its import from `from z3 import *` to:
+
+```python
+from zorn.z3 import *
+
+x, y = BitVecs("x y", 32)
+solve(x + y == 2, x > 0, y > 0)  # [x = 1, y = 1]
+```
+
+Here `<`, `/` and `%` read numbers with a sign, as they do in Z3. Names and printed terms are Z3's
+as well. The values in a model, its order and the form of a simplified term can be different. What
+Zorn can't do yet, such as integers, quantifiers and tactics, isn't there or raises a `Z3Exception`.
+
 ## What it can do
 
 Formulas about truth values, fixed-width integers (bit-vectors), arrays and unknown functions, with

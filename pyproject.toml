@@ -17,7 +17,7 @@ build-backend = "maturin"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tools"]
+pythonpath = ["tools", "tests/z3"]
 addopts = "--strict-markers --strict-config"
 filterwarnings = ["error"]
 
@@ -29,6 +29,8 @@ select = ["ANN", "ARG", "B", "C90", "D1", "E", "F", "I", "PTH", "RUF", "SIM", "U
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["ANN", "ARG", "D"]
+# What Z3's functions accept has no better type.
+"python/zorn/z3/*" = ["ANN401"]
 
 [tool.ty.environment]
 extra-paths = ["tools"]

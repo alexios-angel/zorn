@@ -1,0 +1,289 @@
+"""The module that stands in for Z3's: what it prints, how it answers, and Z3's own examples."""
+
+import contextlib
+import io
+import itertools
+from pathlib import Path
+from typing import Any
+
+import pytest
+import zorn
+from record import SETUP
+from zorn import z3
+
+HERE = Path(__file__).parent
+PRINTED = (HERE / "printed.txt").read_text().splitlines()
+BYTE, WORD = z3.BitVecSort(8), z3.BitVecSort(16)
+
+
+def recorded():
+    """Each term, with what Z3 printed for it."""
+    found = {}
+    for line in PRINTED:
+        if line.startswith("    "):
+            last = list(found)[-1]
+            found[last] += [line[4:]]
+        else:
+            found[line] = []
+    return [(term, "\n".join(lines)) for term, lines in found.items()]
+
+
+def names():
+    """What a program has after `from zorn.z3 import *` and the setup."""
+    found = {name: getattr(z3, name) for name in z3.__all__}
+    exec(SETUP, found)
+    return found
+
+
+def test_there_is_a_record_for_each_term():
+    terms = (HERE / "terms.txt").read_text().splitlines()
+    assert [term for term, _ in recorded()] == terms
+
+
+@pytest.mark.parametrize(("term", "printed"), recorded())
+def test_prints_what_z3_prints(term, printed):
+    assert str(eval(term, names())) == printed
+
+
+def run_example(name):
+    """What an example of the guide defines, with only its import changed."""
+    code = (HERE / "guide" / f"{name}.example").read_text()
+    found = {name: getattr(z3, name) for name in z3.__all__}
+    exec(compile(code.replace("from z3 import", "from zorn.z3 import"), name, "exec"), found)
+    return found
+
+
+@pytest.mark.parametrize("name", sorted(path.stem for path in (HERE / "guide").glob("*.out")))
+def test_example_of_the_guide(name):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        run_example(name)
+    assert out.getvalue() == (HERE / "guide" / f"{name}.out").read_text()
+
+
+def test_clauses_of_the_guide_mean_the_same():
+    """Their order isn't fixed, because the program goes through sets of terms."""
+    found = run_example("04-formula-simplification")
+    clauses = list(found["to_cnf"](found["fml"]))
+    solver = z3.Solver()
+    solver.add(z3.And(clauses) != found["fml"])
+    assert solver.check() == z3.unsat
+    assert all(z3.is_or(clause) for clause in clauses)
+
+
+def test_numbers_have_a_sign_unless_the_name_says_otherwise():
+    x = z3.BitVec("x", 8)
+    solver = z3.Solver()
+    solver.add(x < 0, z3.ULT(x, 129))
+    assert solver.check() == z3.sat
+    value = solver.model()[x]
+    assert (value.as_long(), value.as_signed_long()) == (128, -128)
+
+
+@pytest.mark.parametrize("signed", [True, False])
+def test_overflow_is_right_for_all_small_numbers(signed):
+    low, high = (-4, 3) if signed else (0, 7)
+    a, b = z3.BitVecs("a b", 3)
+    checks: list[Any] = [
+        (z3.BVAddNoOverflow(a, b, signed), lambda i, j: i + j <= high),
+        (z3.BVSubNoUnderflow(a, b, signed), lambda i, j: i - j >= low),
+        (z3.BVMulNoOverflow(a, b, signed), lambda i, j: i * j <= high),
+    ]
+    if signed:
+        checks += [
+            (z3.BVAddNoUnderflow(a, b), lambda i, j: i + j >= low),
+            (z3.BVSubNoOverflow(a, b), lambda i, j: i - j <= high),
+            (z3.BVMulNoUnderflow(a, b), lambda i, j: i * j >= low),
+            (z3.BVSDivNoOverflow(a, b), lambda i, j: (i, j) != (low, -1)),
+            (z3.BVSNegNoOverflow(a), lambda i, _: i != low),
+        ]
+    for i, j in itertools.product(range(low, high + 1), repeat=2):
+        for formula, expected in checks:
+            given = z3.substitute(formula, (a, z3.BitVecVal(i, 3)), (b, z3.BitVecVal(j, 3)))
+            assert bool(z3.simplify(given)) == expected(i, j), (formula, i, j)
+
+
+@pytest.mark.parametrize("size", [2, 3, 8])
+def test_rotate_by_a_term(size):
+    x, y = z3.BitVecs("x y", size)
+    for rotate in (z3.RotateLeft, z3.RotateRight):
+        for count in range(min(2**size, 20)):
+            by_term = z3.substitute(rotate(x, y), (y, z3.BitVecVal(count, size)))
+            solver = z3.Solver()
+            solver.add(by_term != rotate(x, count))
+            assert solver.check() == z3.unsat
+
+
+def test_reduced_bits():
+    x = z3.BitVec("x", 3)
+    for i in range(8):
+        given = [z3.substitute(f(x), (x, z3.BitVecVal(i, 3))) for f in (z3.BVRedAnd, z3.BVRedOr)]
+        assert [z3.simplify(bit).as_long() for bit in given] == [i == 7, i != 0]
+
+
+def test_core_has_only_names_and_assumptions():
+    p, q = z3.Bools("p q")
+    x = z3.BitVec("x", 8)
+    solver = z3.Solver()
+    solver.add(x < 5)
+    solver.assert_and_track(x > 7, p)
+    solver.assert_and_track(x != 3, "unused")
+    assert solver.check(q) == z3.unsat
+    assert solver.unsat_core() == [p]
+    with pytest.raises(z3.Z3Exception, match="isn't in use"):
+        solver.assert_and_track(x > 8, "p")
+
+
+def test_a_closed_level_forgets_its_names():
+    x = z3.BitVec("x", 8)
+    solver = z3.Solver()
+    with solver:
+        solver.assert_and_track(x != x, "p")
+        assert solver.check() == z3.unsat
+        assert solver.num_scopes() == 1
+    assert (solver.check(), solver.num_scopes(), len(solver.assertions())) == (z3.sat, 0, 0)
+    solver.assert_and_track(x == 1, "p")
+    assert solver.check() == z3.sat
+
+
+def test_model_leaves_open_what_no_formula_mentions():
+    x, y = z3.BitVecs("x y", 8)
+    f = z3.Function("f", BYTE, BYTE)
+    solver = z3.Solver()
+    solver.add(x == 0, f(x) == 3)
+    assert solver.check() == z3.sat
+    model = solver.model()
+    assert model[y] is None
+    assert str(model.eval(x + y + f(x))) == "y + 3"
+    assert model.eval(x + y, model_completion=True).as_long() == 0
+    assert {str(decl) for decl in model} == {"x", "f"}
+    # The value of `r` follows from the others, so the solver never searches for it.
+    p, r = z3.Bools("p r")
+    solver.add(r == z3.Not(p), p)
+    assert solver.check() == z3.sat
+    assert z3.is_false(solver.model()[r])
+
+
+def test_model_of_a_function():
+    f = z3.Function("f", BYTE, z3.BoolSort(), BYTE)
+    solver = z3.Solver()
+    solver.add(f(1, True) == 2, f(1, False) == 5)
+    solver.check()
+    table = solver.model()[f]
+    entries = {tuple(map(str, entry[:-1])): str(entry[-1]) for entry in table.as_list()[:-1]}
+    other = str(table.else_value())
+    assert entries.get(("1", "True"), other) == "2"
+    assert entries.get(("1", "False"), other) == "5"
+    assert table.arity() == 2
+
+
+def test_model_of_an_array_is_a_term():
+    m = z3.Array("m", BYTE, BYTE)
+    solver = z3.Solver()
+    solver.add(m[1] == 2, m[2] == 3)
+    solver.check()
+    model = solver.model()
+    assert z3.simplify(z3.Select(model[m], 1)).as_long() == 2
+    assert model.eval(m[2]).as_long() == 3
+
+
+def test_elements_can_be_used_in_terms():
+    sort = z3.DeclareSort("A")
+    a, b, c = z3.Consts("a b c", sort)
+    f = z3.Function("f", sort, sort)
+    solver = z3.Solver()
+    solver.add(f(a) == b, f(b) == a, a != b)
+    assert solver.check() == z3.sat
+    model = solver.model()
+    assert model.eval(f(model[a])).eq(model[b])
+    assert model.eval(f(f(model[b]))).eq(model[b])
+    # A second question may use an element of the first model as if it were any constant.
+    solver.add(c == model[a], c != a, c != b)
+    assert solver.check() == z3.sat
+    second = solver.model()
+    values = [second[a], second[b], second[c]]
+    assert all(not x.eq(y) for x, y in itertools.combinations(values, 2))
+    assert second.eval(model[a]).eq(second[c])
+    assert z3.is_true(second.eval(f(second[a]) == b))
+
+
+def test_solutions_are_all_values():
+    x = z3.BitVec("x", 4)
+    solver = z3.Solver()
+    solver.add(z3.ULT(x, 5))
+    solver.assert_and_track(x != 2, "p")
+    assert sorted(value.as_long() for value in solver.solutions(x)) == [0, 1, 3, 4]
+
+
+def test_text_and_back():
+    sort = z3.DeclareSort("A")
+    f = z3.Function("f", z3.ArraySort(BYTE, sort), sort)
+    m = z3.Array("m", BYTE, sort)
+    solver, copy = z3.Solver(), z3.Solver()
+    solver.add(f(m) == m[1], z3.Bool("p"))
+    copy.from_string(solver.sexpr())
+    assert all(a.eq(b) for a, b in zip(solver.assertions(), copy.assertions(), strict=True))
+    x = z3.BitVec("x", 8)
+    [formula] = z3.parse_smt2_string("(assert (= x #x01))", decls={"x": x})
+    assert formula.eq(x == 1)
+
+
+def test_limits():
+    x, y = z3.BitVecs("x y", 64)
+    solver = z3.Solver()
+    solver.add(x * y == 0xFFFFFFFFFFFFFFC5, z3.UGT(x, 1), z3.UGT(y, 1), z3.ULT(x, 2**32), y < 2**32)
+    solver.set("rlimit", 1000)
+    assert solver.check() == z3.unknown
+    assert "step" in solver.reason_unknown()
+    with pytest.raises(z3.Z3Exception, match="model is not available"):
+        solver.model()
+    solver.reset()
+    solver.set(timeout=60_000)
+    solver.set("max_memory", 100)
+    assert solver.check() == z3.sat
+    # Two large primes. Nobody finds them in this time.
+    solver.reset()
+    a, b = (z3.ZeroExt(32, factor) for factor in z3.BitVecs("a b", 32))
+    solver.add(a * b == 1000000007 * 1000000009, z3.UGT(a, 1), z3.UGT(b, a))
+    solver.set(rlimit=None, timeout=100)
+    assert solver.check() == z3.unknown
+    assert "time" in solver.reason_unknown()
+
+
+REFUSED = {
+    "a formula as a truth value": (lambda x: bool(x < 1), "concrete Boolean"),
+    "two widths": (lambda x: x + z3.BitVec("w", 9), "sort"),
+    "a formula as a number": (lambda x: x + z3.Bool("p"), "sort"),
+    "a number as a formula": (lambda x: z3.And(x, True), "formula"),
+    "an option of a solver": (lambda _: z3.Solver().set(foo=1), "foo"),
+    "an option for printing": (lambda _: z3.set_option(html_mode=True), "html_mode"),
+    "an option to simplify": (lambda x: z3.simplify(x, som=True), "som"),
+    "an array with two indices": (lambda _: z3.Array("m", BYTE, BYTE, BYTE), "one index"),
+    "no term at all": (lambda _: z3.Distinct(1, 2), "term"),
+    "an argument of another sort": (lambda x: z3.Function("f", WORD, BYTE)(x), "sort"),
+    "too few arguments": (lambda x: z3.Function("f", BYTE, BYTE, BYTE)(x), "2 arguments"),
+    "too many levels": (lambda _: z3.Solver().pop(), "level"),
+}
+
+
+@pytest.mark.parametrize("case", REFUSED)
+def test_refused(case):
+    work, message = REFUSED[case]
+    with pytest.raises(z3.Z3Exception, match=message):
+        work(z3.BitVec("x", 8))
+
+
+def test_option_for_printing():
+    x = z3.BitVec("x", 8)
+    z3.set_option(max_depth=2)
+    try:
+        assert str(((x + 1) * 2 / 3) == 4) == "((...)*...)/3 == 4"
+    finally:
+        z3.set_option(max_depth=20)
+
+
+def test_names_are_not_those_of_helpers():
+    assert "Solver" in z3.__all__
+    assert "Z3_OP_AND" in z3.__all__
+    assert not {"zorn", "guarded", "Any", "annotations", "reduce"} & set(z3.__all__)
+    assert zorn.Solver is not z3.Solver

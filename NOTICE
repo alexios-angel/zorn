@@ -17,6 +17,11 @@ Parts that come from other projects, each under its own licence:
   that Bitwuzla (github.com/bitwuzla/bitwuzla) uses in its abstraction module.
   Copyright by the Bitwuzla authors, MIT. See LICENSES/Bitwuzla.txt.
 
+- python/zorn/z3 has the names and the behaviour of Z3's Python module
+  (github.com/Z3Prover/z3), and show.py is ported from its printer. The
+  examples in tests/z3/guide are from Z3's guide (github.com/microsoft/z3guide).
+  Copyright (c) Microsoft Corporation, MIT. See LICENSES/Z3.txt.
+
 - crates/zorn-proof/src/circuits.rs builds the circuits that Carcara
   (github.com/ufmg-smite/carcara) expects in a proof about bit-vectors.
   Copyright by the Carcara authors, Apache-2.0. See LICENSE.

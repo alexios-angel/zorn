@@ -36,5 +36,5 @@ def test_the_examples_run(capsys):
     examples = re.findall(r"```python\n(.*?)```", readme, re.DOTALL)
     for example in [textwrap.dedent(str(zorn.__doc__).split("\n\n", 1)[1]), *examples]:
         exec(example, {})
-        expected = re.findall(r"print\(.*#\s*(.*)", example)
+        expected = re.findall(r"(?:print|solve)\(.*#\s*(.*)", example)
         assert expected and capsys.readouterr().out.split("\n")[:-1] == expected
