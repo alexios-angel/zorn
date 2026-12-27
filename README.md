@@ -147,6 +147,14 @@ It writes random scripts, and compares the answers of all solvers. `zorn-check` 
 the proofs, and another solver the unsat cores. A script that shows a fault is made small and kept
 in `target/fuzz`. Give it files, and it examines these instead.
 
+`tools/bench.py` measures how many files of SMT-LIB each solver answers in ten seconds. The
+lists in `bench/sample` say which files, and `tools/bench.py --help` where to get them:
+
+```sh
+tools/bench.py run zorn zorn.jsonl QF_BV QF_UF --files ~/smt-lib
+tools/bench.py table zorn.jsonl
+```
+
 ## Licence
 
 [Apache-2.0 WITH LLVM-exception](LICENSE). Zorn continues

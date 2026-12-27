@@ -17,6 +17,7 @@ build-backend = "maturin"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tools"]
 addopts = "--strict-markers --strict-config"
 filterwarnings = ["error"]
 
