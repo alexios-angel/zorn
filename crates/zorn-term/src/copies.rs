@@ -1,0 +1,109 @@
+//! Copying terms from one store to another.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::op::Op;
+use crate::sort::{Sort, SortKind};
+use crate::terms::{Function, Term, Terms};
+
+/// Copies terms from one store to another one, and remembers the copies. So it has to get
+/// the same two stores every time.
+#[derive(Default)]
+pub struct Copies {
+    terms: FxHashMap<Term, Term>,
+    functions: FxHashMap<Function, Function>,
+}
+
+impl Copies {
+    /// The copy of a term.
+    pub fn term(&mut self, from: &Terms, to: &mut Terms, root: Term) -> Term {
+        let (mut order, mut seen) = (Vec::new(), FxHashSet::default());
+        let is_new = |term| !self.terms.contains_key(&term) && seen.insert(term);
+        from.visit(&[root], is_new, |term| order.push(term));
+        for term in order {
+            let params: Vec<u32> = match from.op(term) {
+                Op::Apply => {
+                    let function = from.function(term).expect("an application has a function");
+                    vec![self.function(from, to, function).index()]
+                }
+                Op::ConstArray => vec![copy_sort(from, to, from.sort(term)).index()],
+                _ => from.params(term).collect(),
+            };
+            let args: Vec<Term> = from.args(term).iter().map(|arg| self.terms[arg]).collect();
+            let copy = match from.bits_of(term) {
+                Some(bits) => to.bits(&bits),
+                None => to.make_indexed(from.op(term), &params, &args),
+            };
+            self.terms.insert(term, copy);
+        }
+        self.terms[&root]
+    }
+
+    /// The copy of a function.
+    pub fn function(&mut self, from: &Terms, to: &mut Terms, function: Function) -> Function {
+        *self.functions.entry(function).or_insert_with(|| {
+            let signature = from.signature(function);
+            let params: Vec<Sort> =
+                signature.params.iter().map(|&sort| copy_sort(from, to, sort)).collect();
+            let result = copy_sort(from, to, signature.result);
+            to.declare(&signature.name, &params, result)
+        })
+    }
+
+    /// All functions that were copied, each with its copy.
+    pub fn functions(&self) -> impl Iterator<Item = (Function, Function)> {
+        self.functions.iter().map(|(&function, &copy)| (function, copy))
+    }
+}
+
+fn copy_sort(from: &Terms, to: &mut Terms, sort: Sort) -> Sort {
+    match from.sort_kind(sort) {
+        SortKind::Bool => Sort::BOOL,
+        SortKind::BitVec(width) => to.bit_vec_sort(*width),
+        SortKind::Array { index, element } => {
+            let (index, element) = (copy_sort(from, to, *index), copy_sort(from, to, *element));
+            to.array_sort(index, element)
+        }
+        SortKind::Uninterpreted { name, args } => {
+            let args: Vec<Sort> = args.iter().map(|&arg| copy_sort(from, to, arg)).collect();
+            to.uninterpreted_sort(name, &args)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Bits;
+
+    /// The low bits of the name of an element of a memory.
+    fn example(terms: &mut Terms) -> Term {
+        let (byte, set) = (terms.bit_vec_sort(8), terms.uninterpreted_sort("Set", &[Sort::BOOL]));
+        let memory = terms.array_sort(byte, set);
+        let name = terms.declare("name", &[set], byte);
+        let empty = terms.constant("empty", set);
+        let zeros = terms.make_indexed(Op::ConstArray, &[memory.index()], &[empty]);
+        let place = terms.bits(&Bits::new(8, 7));
+        let element = terms.make(Op::Select, &[zeros, place]);
+        let named = terms.apply(name, &[element]).unwrap();
+        terms.make_indexed(Op::Extract, &[3, 0], &[named])
+    }
+
+    #[test]
+    fn a_copy_says_the_same() {
+        let (mut from, mut to) = (Terms::new(), Terms::new());
+        // The numbers of sorts and functions differ between the stores.
+        to.bit_vec_sort(3);
+        to.constant("z", Sort::BOOL);
+        let original = example(&mut from);
+        let mut copies = Copies::default();
+        let copy = copies.term(&from, &mut to, original);
+        assert_eq!(copies.term(&from, &mut to, original), copy);
+        // It is what the other store calls by the same names.
+        assert_eq!(example(&mut to), copy);
+        let mut names: Vec<_> =
+            copies.functions().map(|(_, copy)| &*to.signature(copy).name).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["empty", "name"]);
+    }
+}

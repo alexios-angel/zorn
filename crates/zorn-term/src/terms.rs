@@ -26,6 +26,13 @@ impl Term {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Function(u32);
 
+impl Function {
+    /// The function's number, which is the parameter of `Op::Apply`.
+    pub fn index(self) -> u32 {
+        self.0
+    }
+}
+
 /// The name and the sorts of a declared function.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Signature {

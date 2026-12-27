@@ -112,6 +112,13 @@ impl Model {
         self.functions.insert(function, value);
     }
 
+    /// The functions that the model gives a meaning to, in the order of their declaration.
+    pub fn functions(&self) -> impl Iterator<Item = Function> {
+        let mut functions: Vec<Function> = self.functions.keys().copied().collect();
+        functions.sort_unstable();
+        functions.into_iter()
+    }
+
     /// The meaning of a function, if the model has one.
     pub fn function(&self, function: Function) -> Option<&FunctionValue> {
         self.functions.get(&function)

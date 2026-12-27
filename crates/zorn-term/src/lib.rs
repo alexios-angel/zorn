@@ -11,6 +11,7 @@
 //! ```
 
 mod bits;
+mod copies;
 mod eval;
 mod model;
 mod op;
@@ -19,6 +20,7 @@ mod terms;
 mod typing;
 
 pub use bits::Bits;
+pub use copies::Copies;
 pub use eval::Evaluator;
 pub use model::{ArrayValue, FunctionValue, Model, Value, default_value, values_equal};
 pub use op::Op;
