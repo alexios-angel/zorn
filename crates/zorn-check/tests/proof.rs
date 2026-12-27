@@ -52,7 +52,7 @@ fn wrong_proofs_are_refused() {
 }
 
 const TERMS: &str = "
-    (declare-sort U 0) (declare-fun f (U U) U)
+    (declare-sort U 0) (declare-fun f (U U) U) (declare-fun h (U U) U)
     (declare-fun a () U) (declare-fun b () U) (declare-fun c () U)
     (declare-fun p () Bool) (declare-fun q () Bool) (declare-fun r () Bool)
     (declare-fun x () (_ BitVec 4)) (declare-fun y () (_ BitVec 4))
@@ -123,6 +123,10 @@ const CLAUSES: &[(&str, &[&str])] = &[
         &["(= (bvadd #x3 #x4) #x7)", "(= (bvadd #x3 #x4) #x8)", "(= x #x0)", "(= (g #x0) #x0)"],
     ),
     (
+        "cong",
+        &["(= (g x) (g x))", "(= ((_ extract 1 0) x) ((_ extract 2 1) x))", "(= (f a b) (h a b))"],
+    ),
+    (
         "define",
         &[
             "(= (or p q r) (not (and (not p) (not q) (not r))))",
@@ -130,6 +134,7 @@ const CLAUSES: &[(&str, &[&str])] = &[
             "(= (or p q r) (not (and (not p) (not q) r)))",
             "(= (or p q r) p)",
             "(= (f a b) a)",
+            "(= (f a b) (h a b))",
         ],
     ),
 ];
@@ -141,19 +146,38 @@ fn clauses_have_to_be_true() {
 
 /// Rules that say what an operator stands for.
 const MEANINGS: &[(&str, &[&str])] = &[
-    ("define", &["(= (=> p q r) (not (and p q (not r))))", "(= (=> p q r) (not (and p q r)))"]),
+    (
+        "define",
+        &[
+            "(= (=> p q r) (not (and p q (not r))))",
+            "(= (=> p q r) (not (and p q r)))",
+            "(= (=> p q r) (not (and q q (not r))))",
+        ],
+    ),
     (
         "define",
         &[
             "(= (distinct a b c) (and (not (= a b)) (not (= a c)) (not (= b c))))",
             "(= (distinct a b c) (and (not (= a b)) (not (= b c))))",
             "(= (distinct a b c) (and (not (= a b)) (= a c) (not (= b c))))",
+            "(= (distinct a b c) (and (not (= a b)) (not (= a c))))",
         ],
     ),
-    ("define", &["(= (= a b c) (and (= a b) (= b c)))", "(= (= a b c) (and (= a b) (= a b)))"]),
     (
         "define",
-        &["(= (bvadd x y z) (bvadd (bvadd x y) z))", "(= (bvadd x y z) (bvadd (bvadd x y) y))"],
+        &[
+            "(= (= a b c) (and (= a b) (= b c)))",
+            "(= (= a b c) (and (= a b) (= a b)))",
+            "(= (= a b c) (= a b))",
+        ],
+    ),
+    (
+        "define",
+        &[
+            "(= (bvadd x y z) (bvadd (bvadd x y) z))",
+            "(= (bvadd x y z) (bvadd (bvadd x y) y))",
+            "(= (bvadd x y z) (bvadd (bvadd y y) z))",
+        ],
     ),
     (
         "define",
@@ -171,20 +195,40 @@ const MEANINGS: &[(&str, &[&str])] = &[
             "(= (or p q) (or q p))",
         ],
     ),
-    ("conjunction", &["(= (and p (and q (not p))) false)", "(= (and p (not q)) false)"]),
+    (
+        "conjunction",
+        &[
+            "(= (and p (and q (not p))) false)",
+            "(= (and p (not q)) false)",
+            "(= (and p (not p)) q)",
+        ],
+    ),
     (
         "commute",
         &[
             "(= (bvadd x y) (bvadd y x))",
             "(= (bvudiv x y) (bvudiv y x))",
             "(= (bvadd x y) (bvadd x y))",
+            "(= (bvadd x y) (bvadd z x))",
         ],
     ),
     (
         "bitblast_const",
-        &["(= #x1 (@bbterm true false false false))", "(= #x1 (@bbterm false false false true))"],
+        &[
+            "(= #x1 (@bbterm true false false false))",
+            "(= #x1 (@bbterm false false false true))",
+            "(= #x3 (@bbterm true false false false))",
+        ],
     ),
-    ("bitblast_var", &["(= w (@bbterm ((_ @bit_of 0) w)))", "(= w (@bbterm ((_ @bit_of 0) x)))"]),
+    (
+        "bitblast_var",
+        &[
+            "(= w (@bbterm ((_ @bit_of 0) w)))",
+            "(= w (@bbterm ((_ @bit_of 0) x)))",
+            "(= w (@bbterm (bvnego w)))",
+            "(= ((_ extract 1 0) x) (@bbterm ((_ @bit_of 0) ((_ extract 1 0) x)) ((_ @bit_of 0) ((_ extract 1 0) x))))",
+        ],
+    ),
     (
         "bitblast_ult",
         &[
@@ -225,9 +269,9 @@ fn follows(rule: &str, premises: &str, clause: &str) -> bool {
 #[test]
 fn premises_have_to_fit() {
     let rows: &[(&str, &str, &[&str])] = &[
-        ("equiv1", "p q", &["(not p) q", "p (not q)", "(not p) r"]),
+        ("equiv1", "p q", &["(not p) q", "p (not q)", "(not p) r", "(not r) q"]),
         ("contraction", "p q", &["(= p q)", "(= p q) r", "(not (not (= p q)))"]),
-        ("equiv2", "p q", &["p (not q)", "(not p) q"]),
+        ("equiv2", "p q", &["p (not q)", "(not p) q", "p (not r)"]),
         ("trans", "a b|b c", &["(= a c)", "(= a b)", "(= c a)"]),
         (
             "cong",
@@ -305,6 +349,44 @@ fn a_premise_can_say_what_the_clause_denies() {
     assert!(follows("(ite p q (not p)) (not q)"));
     assert!(!follows("(ite p q (not p)) q"));
     assert!(!follows("(ite p q (not p)) r"));
+}
+
+/// The second step has to follow from the first one.
+#[test]
+fn a_step_that_only_looks_related_is_refused() {
+    let follows = |rule: &str, clause: &str| {
+        is_right(&format!(
+            "(step s0 (cl (not (and p q)) q) :rule and_pos)
+             (step s1 (cl {clause}) :rule {rule} :premises (s0))"
+        ))
+    };
+    assert!(follows("contraction", "q (not (and p q)) q"));
+    assert!(!follows("contraction", "q"));
+    assert!(follows("resolution", "q (not (and p q))"));
+    // This makes the first clause true, which says nothing about this one.
+    assert!(!follows("resolution", "(and p q) (not q)"));
+}
+
+#[test]
+fn every_part_of_a_rewrite_counts() {
+    for (is_allowed, args, equation) in [
+        (true, "\"bvand-0\" x", "(= (bvand x #x0) #x0)"),
+        (false, "\"bvand-0\" x", "(= (bvor x #x0) #x0)"),
+        (false, "\"bvand-0\" x y", "(= (bvand x #x0) #x0)"),
+        (true, "\"bvand-ones\" x", "(= (bvand x #xf) x)"),
+        (false, "\"bvand-ones\" x", "(= (bvand x #x7) x)"),
+        (true, "\"bvult-1\" x", "(= (bvult x #x1) (= x #x0))"),
+        (false, "\"bvult-1\" x", "(= (bvult x #x2) (= x #x0))"),
+        (true, "\"bvult-0\" x", "(= (bvult x #x0) false)"),
+        (false, "\"bvult-0\" x", "(= (bvult #x0 x) false)"),
+        (true, "\"bvshl-far\" x #x4", "(= (bvshl x #x4) #x0)"),
+        (false, "\"bvshl-far\" x #x3", "(= (bvshl x #x3) #x0)"),
+        (true, "\"eq-bvnot-bit\" w w", "(= (= (bvnot w) w) (not (= w w)))"),
+        (false, "\"eq-bvnot-bit\" x y", "(= (= (bvnot x) y) (not (= x y)))"),
+    ] {
+        let step = format!("(step s0 (cl {equation}) :rule rewrite :args ({args}))");
+        assert_eq!(is_right(&step), is_allowed, "{step}");
+    }
 }
 
 #[test]
