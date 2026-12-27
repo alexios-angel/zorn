@@ -1,0 +1,6 @@
+(declare-fun g (Int) Int)
+(assert (forall ((x Int))
+  (! (> (g x) (ite (forall ((y Int)) (> y x)) 1 x))
+     :pattern ((g (ite (forall ((y Int)) (> y 0)) x (g x)))))))
+(assert (< (g 3) 3))
+(check-sat)

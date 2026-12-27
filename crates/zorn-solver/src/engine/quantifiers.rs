@@ -34,7 +34,10 @@ pub(super) struct Quantifier {
 
 impl Quantifier {
     pub(super) fn new(terms: &Terms, term: Term) -> Quantifier {
-        let (triggers, instances) = (triggers(terms, term), FxHashSet::default());
+        let mut triggers = triggers(terms, term);
+        // A formula in a trigger can have quantifiers, whose values nobody knows yet.
+        triggers.retain(|trigger| !has_quantifier(terms, trigger));
+        let instances = FxHashSet::default();
         let is_nested = has_quantifier(terms, &[terms.quantifier(term).1]);
         Quantifier { term, triggers, instances, has_example: false, is_nested }
     }
