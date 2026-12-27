@@ -6,8 +6,10 @@
 //! Solver for DPLL(T)", CAV 2006.
 
 mod bounds;
+mod patch;
 mod point;
 mod simplex;
+mod split;
 mod table;
 
 pub use bounds::{Limit, Numbers, Unknown};

@@ -303,5 +303,20 @@ fn bounds_of_whole_numbers_are_whole() {
     let step = numbers.step();
     assert_eq!(numbers.value(n, &step), Rational::ZERO);
     assert_eq!(numbers.value(m, &step), half);
-    assert_eq!((numbers.is_broken(n), numbers.is_broken(m)), (false, true));
+}
+
+/// `0 < 4 * n - 4 * m - x`, where moving only `n` and `m` could go on forever.
+#[test]
+fn a_real_number_helps_a_whole_one() {
+    let mut numbers = Numbers::default();
+    let [n, m, x] = [true, true, false].map(|is_whole| numbers.add(is_whole));
+    let sum = numbers.sum(vec![(n, 4.into()), (m, (-4).into()), (x, (-1).into())]);
+    let lit = Var::new(0).positive();
+    numbers.bind(lit, sum, &Limit { number: Rational::ZERO, is_strict: false });
+    numbers.assign(!lit, 1);
+    assert_eq!(numbers.propagate(&mut Vec::new(), &mut Budget::unlimited()), Ok(()));
+    numbers.patch();
+    let step = numbers.step();
+    let [n, m, x, sum] = [n, m, x, sum].map(|unknown| numbers.value(unknown, &step));
+    assert!(n.is_integer() && m.is_integer() && sum.is_positive(), "{n} {m} {x} {sum}");
 }

@@ -55,7 +55,7 @@ pub(crate) struct Entry {
     pub(crate) row: Option<Place>,
     pub(crate) point: Point,
     bounds: [Option<Bound>; 2],
-    is_whole: bool,
+    pub(crate) is_whole: bool,
     /// The comparisons of this number.
     atoms: Vec<Atom>,
     /// Whether this waits in [`Numbers::open`].
@@ -109,6 +109,8 @@ pub struct Numbers {
     /// For each row, the unknown that it belongs to.
     pub(crate) owners: Vec<Unknown>,
     sums: FxHashMap<Vec<(Unknown, Rational)>, Unknown>,
+    /// What each sum is made of.
+    pub(crate) definitions: FxHashMap<Unknown, Vec<(Unknown, Rational)>>,
     variables: Vec<Variable>,
     /// Unknowns that may be outside of their bounds. The lowest one comes first.
     pub(crate) open: BinaryHeap<Reverse<Unknown>>,
@@ -177,7 +179,8 @@ impl Numbers {
                 self.table.add_multiple(row, factor, other);
             }
         }
-        self.sums.insert(parts, sum);
+        self.sums.insert(parts.clone(), sum);
+        self.definitions.insert(sum, parts);
         sum
     }
 
@@ -304,12 +307,6 @@ impl Numbers {
     pub fn value(&self, unknown: Unknown, step: &Rational) -> Rational {
         let point = &self.entry(unknown).point;
         &point.number + &(&point.step * step)
-    }
-
-    /// Whether an unknown has to be a whole number, and didn't get one.
-    pub fn is_broken(&self, unknown: Unknown) -> bool {
-        let Entry { is_whole, point, .. } = self.entry(unknown);
-        *is_whole && !(point.number.is_integer() && point.step.is_zero())
     }
 }
 
