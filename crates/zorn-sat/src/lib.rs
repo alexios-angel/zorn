@@ -42,4 +42,4 @@ pub use lit::{Lit, Var};
 pub use proof::{Origin, Proof, Step};
 pub use search::Outcome;
 pub use solver::{Solver, Statistics};
-pub use theory::{NoTheory, Theory};
+pub use theory::{Halt, NoTheory, Theory};

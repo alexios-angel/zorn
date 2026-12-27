@@ -74,7 +74,7 @@ impl Solver {
             if self.contradictory {
                 return Ok(false);
             }
-            if let Some(conflict) = self.propagate_all(theory) {
+            if let Some(conflict) = self.propagate_all(theory, budget)? {
                 self.resolve(conflict, theory);
                 continue;
             }
@@ -287,6 +287,10 @@ mod tests {
         }
     }
 
+    fn find_conflict(solver: &mut Solver) -> Option<crate::clause::ClauseRef> {
+        solver.propagate_all(&mut NoTheory, &mut Budget::unlimited()).expect("there is no limit")
+    }
+
     #[test]
     fn propagation_overlooks_nothing() {
         let mut random = Random::default();
@@ -299,7 +303,7 @@ mod tests {
                 solver.add_clause(&[lit(), lit(), lit()]);
             }
             for step in 1.. {
-                if let Some(conflict) = solver.propagate_all(&mut NoTheory) {
+                if let Some(conflict) = find_conflict(&mut solver) {
                     solver.resolve(conflict, &mut NoTheory);
                     continue;
                 }

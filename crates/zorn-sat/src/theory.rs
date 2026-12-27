@@ -5,7 +5,18 @@
 //! theory only sees the literals of variables that were given to
 //! [`Solver::observe`](crate::Solver::observe).
 
+use crate::budget::{Budget, Stop};
 use crate::lit::Lit;
+
+/// Why a theory doesn't know all that follows.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Halt {
+    /// The literals contradict each other. This is the clause that says so, and all of its
+    /// literals are false at that moment.
+    Conflict(Vec<Lit>),
+    /// A limit was reached first. The theory goes on from there when it's asked again.
+    Limit(Stop),
+}
 
 /// Reasoning that clauses don't express, such as equality.
 pub trait Theory {
@@ -17,9 +28,8 @@ pub trait Theory {
 
     /// Say what follows from the literals so far, by adding to `implied`.
     ///
-    /// If the literals contradict each other, return the clause that says so.
-    /// All of its literals are false at that moment.
-    fn propagate(&mut self, implied: &mut Vec<Lit>) -> Result<(), Vec<Lit>>;
+    /// Only theories with long computations have to count their steps in the budget.
+    fn propagate(&mut self, implied: &mut Vec<Lit>, budget: &mut Budget) -> Result<(), Halt>;
 
     /// Why `lit` was implied: a clause of `lit` and of literals that were false
     /// before `lit` became true. The search only asks when it needs to know.
@@ -34,7 +44,7 @@ impl Theory for NoTheory {
 
     fn backtrack(&mut self, _: u32) {}
 
-    fn propagate(&mut self, _: &mut Vec<Lit>) -> Result<(), Vec<Lit>> {
+    fn propagate(&mut self, _: &mut Vec<Lit>, _: &mut Budget) -> Result<(), Halt> {
         Ok(())
     }
 

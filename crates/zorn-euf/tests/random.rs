@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use zorn_euf::Congruence;
-use zorn_sat::{Lit, Theory, Var};
+use zorn_sat::{Budget, Halt, Lit, Theory, Var};
 use zorn_term::{Op, Sort, Term, Terms};
 
 /// A small random number generator, the same one in every run.
@@ -192,8 +192,9 @@ impl Search {
         loop {
             let before = self.trail.len();
             let mut implied = Vec::new();
-            match self.congruence.propagate(&mut implied) {
-                Err(clause) => {
+            match self.congruence.propagate(&mut implied, &mut Budget::unlimited()) {
+                Err(Halt::Limit(stop)) => panic!("there is no limit: {stop:?}"),
+                Err(Halt::Conflict(clause)) => {
                     let reasons: Vec<Lit> = clause.iter().map(|&lit| !lit).collect();
                     assert!(reasons.iter().all(|reason| self.lits(before).contains(reason)));
                     assert!(self.problem.closure(&reasons).is_none(), "no reason: {clause:?}");

@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use zorn_sat::{Lit, Theory, Var};
+use zorn_sat::{Budget, Halt, Lit, Theory, Var};
 use zorn_term::{Op, Term, Terms};
 
 use crate::explain::{Edge, Why};
@@ -416,14 +416,14 @@ impl Theory for Congruence {
         self.pending.clear();
     }
 
-    fn propagate(&mut self, implied: &mut Vec<Lit>) -> Result<(), Vec<Lit>> {
+    fn propagate(&mut self, implied: &mut Vec<Lit>, _: &mut Budget) -> Result<(), Halt> {
         implied.append(&mut self.late);
         let mut next = 0;
         while let Some(&(a, b, why)) = self.pending.get(next) {
             next += 1;
             if let Err(clause) = self.join(a, b, why, implied) {
                 self.pending.clear();
-                return Err(clause);
+                return Err(Halt::Conflict(clause));
             }
         }
         self.pending.clear();

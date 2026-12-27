@@ -2,10 +2,11 @@
 
 use std::mem;
 
+use crate::budget::{Budget, Stop};
 use crate::clause::{ClauseRef, Watch};
 use crate::lit::Lit;
 use crate::solver::{Assigned, Level, Reason, Solver};
-use crate::theory::Theory;
+use crate::theory::{Halt, Theory};
 
 /// How many watches fit in one line of the processor's cache. Reading a list
 /// costs one step for each line.
@@ -164,22 +165,27 @@ impl Solver {
     }
 
     /// Propagate through clauses and through the theory, until nothing changes.
-    pub(crate) fn propagate_all(&mut self, theory: &mut impl Theory) -> Option<ClauseRef> {
+    pub(crate) fn propagate_all(
+        &mut self,
+        theory: &mut impl Theory,
+        budget: &mut Budget,
+    ) -> Result<Option<ClauseRef>, Stop> {
         loop {
             if let Some(conflict) = self.propagate() {
-                return Some(conflict);
+                return Ok(Some(conflict));
             }
             self.tell(theory);
             let before = self.trail.len();
             let mut implied = mem::take(&mut self.implied);
             implied.clear();
-            let conflict = match theory.propagate(&mut implied) {
+            let conflict = match theory.propagate(&mut implied, budget) {
                 Ok(()) => implied.iter().find_map(|&lit| self.assign_implied(lit, theory)),
-                Err(clause) => Some(self.add_theory_clause(&clause)),
+                Err(Halt::Conflict(clause)) => Some(self.add_theory_clause(&clause)),
+                Err(Halt::Limit(stop)) => return Err(stop),
             };
             self.implied = implied;
             if conflict.is_some() || self.trail.len() == before {
-                return conflict;
+                return Ok(conflict);
             }
         }
     }
