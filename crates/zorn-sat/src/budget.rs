@@ -30,6 +30,7 @@ pub struct Budget {
     max_steps: Option<u64>,
     deadline: Option<Instant>,
     max_bytes: Option<usize>,
+    bytes_elsewhere: usize,
     cancelled: Arc<AtomicBool>,
     next_check: u64,
 }
@@ -52,7 +53,7 @@ impl Budget {
         self
     }
 
-    /// Stop when the solver's own tables take this many bytes.
+    /// Stop when all tables together take this many bytes.
     pub fn with_bytes(mut self, bytes: usize) -> Budget {
         self.max_bytes = Some(bytes);
         self
@@ -67,6 +68,11 @@ impl Budget {
     /// Setting this flag to true stops the work, from any thread.
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.cancelled)
+    }
+
+    /// How many bytes are taken by tables that the next steps don't count.
+    pub fn set_bytes_elsewhere(&mut self, bytes: usize) {
+        self.bytes_elsewhere = bytes;
     }
 
     /// The steps used so far.
@@ -89,7 +95,7 @@ impl Budget {
             Err(Stop::Cancelled)
         } else if self.deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             Err(Stop::Time)
-        } else if self.max_bytes.is_some_and(|max| bytes() > max) {
+        } else if self.max_bytes.is_some_and(|max| self.bytes_elsewhere + bytes() > max) {
             Err(Stop::Memory)
         } else {
             Ok(())
@@ -110,7 +116,9 @@ mod tests {
 
         let past = Instant::now() - Duration::from_millis(1);
         assert_eq!(Budget::unlimited().with_deadline(past).spend(1, || 0), Err(Stop::Time));
-        assert_eq!(Budget::unlimited().with_bytes(5).spend(1, || 6), Err(Stop::Memory));
+        let mut bytes = Budget::unlimited().with_bytes(5);
+        bytes.set_bytes_elsewhere(4);
+        assert_eq!(bytes.spend(1, || 2), Err(Stop::Memory));
 
         let mut cancelled = Budget::unlimited();
         cancelled.cancel_flag().store(true, Ordering::Relaxed);
