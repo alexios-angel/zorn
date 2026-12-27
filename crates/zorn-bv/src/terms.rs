@@ -75,7 +75,8 @@ impl Circuits {
             open.extend(parts(terms, term).into_iter().filter(is_missing));
             if open.len() == before {
                 let gates = cost(terms, term);
-                budget.spend(gates as u64, || self.bytes() + gates * BYTES_PER_GATE)?;
+                let bytes = || terms.bytes() + self.bytes() + gates * BYTES_PER_GATE;
+                budget.spend(gates as u64, bytes)?;
                 let wires = self.apply(terms, term);
                 assert_eq!(wires.len(), num_wires(terms, term));
                 let place = self.wires.len() + 1;

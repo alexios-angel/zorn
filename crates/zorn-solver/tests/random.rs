@@ -1,7 +1,9 @@
 //! Random sessions, compared with trying every value.
 
+use std::fmt::Write;
 use std::slice;
 
+use zorn_check::replay::check_replies;
 use zorn_smtlib::show_term;
 use zorn_solver::{Answer, Limits, Reason, Solver, Stop};
 use zorn_term::{Bits, Evaluator, Function, Model, Op, Sort, Term, Value};
@@ -236,16 +238,48 @@ impl World {
                 let assumed = core.assumptions.iter().map(|&place| &assumptions[place]);
                 let needed = open.iter().filter(is_needed).chain(assumed);
                 assert!(!self.is_sat(needed), "the core has a model");
+                self.check_proof(open.iter().chain(&assumptions), &terms);
             }
             Answer::Unknown(Reason::Stopped(Stop::Steps)) => assert!(is_limited),
             Answer::Unknown(reason) => {
-                for formula in open.iter().chain(&assumptions) {
-                    println!("(assert {})", show_term(self.solver.terms(), formula.term));
-                }
-                panic!("{reason}");
+                panic!("{reason}\n{}", self.script(open.iter().chain(&assumptions)));
             }
         }
         answer
+    }
+
+    /// Let the separate checker go through a proof that these formulas have no model.
+    fn check_proof<'a>(
+        &mut self,
+        formulas: impl Iterator<Item = &'a Formula>,
+        assumptions: &[Term],
+    ) {
+        let script = self.script(formulas);
+        let proof = self.solver.prove(assumptions, &Limits::default()).expect("a proof");
+        let replies = format!("unsat {}", proof.show(self.solver.terms()));
+        if let Err(error) = check_replies(&script, &replies) {
+            panic!("{error}\n{script}");
+        }
+    }
+
+    /// A script that asks for a proof about these formulas.
+    fn script<'a>(&self, formulas: impl Iterator<Item = &'a Formula>) -> String {
+        let terms = self.solver.terms();
+        let mut script = String::from("(declare-sort U 0)\n");
+        let constants = self.unknowns.iter().filter(|&&unknown| terms.args(unknown).is_empty());
+        let constants = constants.filter_map(|&unknown| terms.function(unknown));
+        for function in self.functions.iter().copied().chain(constants) {
+            let signature = terms.signature(function);
+            let params: Vec<String> =
+                signature.params.iter().map(|&sort| terms.show_sort(sort).to_string()).collect();
+            let (name, params) = (&signature.name, params.join(" "));
+            let result = terms.show_sort(signature.result);
+            writeln!(script, "(declare-fun {name} ({params}) {result})").unwrap();
+        }
+        for formula in formulas {
+            writeln!(script, "(assert {})", show_term(terms, formula.term)).unwrap();
+        }
+        script + "(check-sat)\n(get-proof)\n"
     }
 }
 

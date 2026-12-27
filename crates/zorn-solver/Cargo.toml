@@ -16,9 +16,11 @@ rustc-hash.workspace = true
 zorn-array.workspace = true
 zorn-bv.workspace = true
 zorn-euf.workspace = true
+zorn-proof.workspace = true
 zorn-rewrite.workspace = true
 zorn-sat.workspace = true
 zorn-term.workspace = true
 
 [dev-dependencies]
+zorn-check.workspace = true
 zorn-smtlib.workspace = true

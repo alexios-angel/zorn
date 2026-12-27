@@ -21,11 +21,12 @@
 //! ```
 
 mod answer;
-mod context;
+mod encoder;
 mod engine;
 mod session;
 mod simplify;
 
 pub use answer::{Answer, Limits, Reason};
 pub use session::{Core, Solver};
+pub use zorn_proof::Proof;
 pub use zorn_sat::Stop;

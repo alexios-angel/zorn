@@ -6,10 +6,9 @@
 //! down. Definitions end with the level that they belong to.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use zorn_proof::{Context, Textbook};
 use zorn_sat::Stop;
 use zorn_term::{Op, SortKind, Term, Terms};
-
-use crate::context::Context;
 
 /// New definitions can lead to others. After this many rounds, the rest stays as it is.
 const MAX_ROUNDS: usize = 10;
@@ -26,6 +25,8 @@ pub(crate) struct Simplifier {
     definitions: Vec<(Term, Term)>,
     defined: FxHashMap<Term, Term>,
     levels: Vec<Mark>,
+    /// Gets a reason for each fact, if there has to be a proof.
+    proof: Option<Textbook>,
 }
 
 /// The state at some moment.
@@ -59,6 +60,7 @@ impl Simplifier {
     }
 
     fn forget(&mut self, from: usize) {
+        self.proof.iter_mut().for_each(Textbook::forget_definitions);
         for (term, _) in self.simplified.drain(from..) {
             self.places[term.index()] = 0;
         }
@@ -85,6 +87,18 @@ impl Simplifier {
         facts
     }
 
+    /// Like [`Simplifier::add`] in a new session, but with a reason for each fact.
+    pub(crate) fn add_with_reasons(
+        cx: &mut Context<'_>,
+        formulas: &[Term],
+    ) -> Result<(Vec<Term>, Textbook), Stop> {
+        let mut proof = Textbook::default();
+        formulas.iter().for_each(|&formula| proof.assume(formula));
+        let mut simplifier = Simplifier { proof: Some(proof), ..Simplifier::default() };
+        let facts = simplifier.add(cx, formulas)?;
+        Ok((facts, simplifier.proof.expect("it was just set")))
+    }
+
     fn find_facts(
         &mut self,
         cx: &mut Context<'_>,
@@ -100,28 +114,44 @@ impl Simplifier {
                 break;
             }
             let first = self.definitions.len();
-            let rest = self.take_definitions(cx.terms, &facts, start, &circular);
+            let rest = self.take_definitions(cx, &facts, start, &circular);
             if self.definitions.len() == first {
                 break;
             }
             // These may contain constants that have a definition now.
             self.forget(start.simplified);
             facts = rest;
-            for index in first..self.definitions.len() {
-                let (constant, definition) = self.definitions[index];
-                let result = self.simplify(cx, constant)?;
-                if let Some(definition) = self.defined.get_mut(&constant) {
-                    *definition = result;
-                    self.definitions[index].1 = result;
-                } else {
-                    circular.insert(constant);
-                    facts.push(cx.terms.make(Op::Eq, &[constant, definition]));
-                }
-            }
-            let defined = &self.defined;
-            self.definitions.retain(|(constant, _)| defined.contains_key(constant));
+            facts.extend(self.simplify_definitions(cx, first, &mut circular)?);
         }
         Ok(facts)
+    }
+
+    /// Use the definitions from this place on in all the others. Returns those that lead
+    /// back to themselves as formulas, because they aren't definitions.
+    fn simplify_definitions(
+        &mut self,
+        cx: &mut Context<'_>,
+        first: usize,
+        circular: &mut FxHashSet<Term>,
+    ) -> Result<Vec<Term>, Stop> {
+        let mut formulas = Vec::new();
+        for index in first..self.definitions.len() {
+            let (constant, definition) = self.definitions[index];
+            let result = self.simplify(cx, constant)?;
+            if let Some(proof) = &mut self.proof {
+                let same = proof.simplify_definition(cx, constant, &self.defined);
+                debug_assert_eq!(result, same);
+            }
+            if let Some(definition) = self.defined.get_mut(&constant) {
+                *definition = result;
+                self.definitions[index].1 = result;
+            } else {
+                circular.insert(constant);
+                formulas.push(cx.terms.make(Op::Eq, &[constant, definition]));
+            }
+        }
+        self.definitions.retain(|(constant, _)| self.defined.contains_key(constant));
+        Ok(formulas)
     }
 
     /// The formulas in their simplest form, one for each part of a conjunction.
@@ -130,17 +160,26 @@ impl Simplifier {
         cx: &mut Context<'_>,
         formulas: &[Term],
     ) -> Result<Vec<Term>, Stop> {
-        let (mut facts, mut known) = (Vec::new(), FxHashSet::default());
+        let mut open = Vec::with_capacity(formulas.len());
         for &formula in formulas {
-            let mut open = vec![self.simplify(cx, formula)?];
-            while let Some(part) = open.pop() {
-                match cx.terms.op(part) {
-                    Op::And => open.extend(cx.terms.args(part).iter().rev()),
-                    Op::True => {}
-                    Op::False => return Ok(vec![part]),
-                    _ if known.insert(part) => facts.push(part),
-                    _ => {}
+            open.push(self.simplify(cx, formula)?);
+            if let Some(proof) = &mut self.proof {
+                let same = proof.simplify_fact(cx, formula, &self.defined);
+                debug_assert_eq!(open.last(), Some(&same));
+            }
+        }
+        open.reverse();
+        let (mut facts, mut known) = (Vec::new(), FxHashSet::default());
+        while let Some(part) = open.pop() {
+            match cx.terms.op(part) {
+                Op::And => {
+                    open.extend(cx.terms.args(part).iter().rev());
+                    self.proof.iter_mut().for_each(|proof| proof.split_fact(cx.terms, part));
                 }
+                Op::True => {}
+                Op::False => return Ok(vec![part]),
+                _ if known.insert(part) => facts.push(part),
+                _ => {}
             }
         }
         Ok(facts)
@@ -149,25 +188,27 @@ impl Simplifier {
     /// Turn facts into definitions where possible, and return the others.
     fn take_definitions(
         &mut self,
-        terms: &mut Terms,
+        cx: &mut Context<'_>,
         facts: &[Term],
         start: Mark,
         circular: &FxHashSet<Term>,
     ) -> Vec<Term> {
         let mut rest = Vec::new();
         for &fact in facts {
-            let found = possible_definitions(terms, fact).into_iter().find(|(constant, _)| {
+            let found = possible_definitions(cx.terms, fact).into_iter().find(|(constant, _)| {
                 // A constant that was used before has to keep its meaning there.
                 let place = self.places.get(constant.index()).map_or(0, |&place| place as usize);
                 let is_old = place != 0 && place <= start.simplified;
                 !is_old && !circular.contains(constant) && !self.defined.contains_key(constant)
             });
-            match found {
-                Some((constant, definition)) => {
-                    self.defined.insert(constant, definition);
-                    self.definitions.push((constant, definition));
-                }
-                None => rest.push(fact),
+            let Some((constant, definition)) = found else {
+                rest.push(fact);
+                continue;
+            };
+            self.defined.insert(constant, definition);
+            self.definitions.push((constant, definition));
+            if let Some(proof) = &mut self.proof {
+                proof.define_constant(cx, fact, constant, definition);
             }
         }
         rest

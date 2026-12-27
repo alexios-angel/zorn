@@ -34,14 +34,14 @@ pub fn wrong_applications(
 /// If the arguments of both applications are equal, then so are the results.
 pub fn congruence(terms: &mut Terms, a: Term, b: Term) -> Lemma {
     let args = terms.args(a).iter().copied().zip(terms.args(b).iter().copied());
-    let pairs: Vec<(Term, Term)> = args.filter(|(a, b)| a != b).collect();
-    let mut lemma = Vec::new();
+    let pairs: Vec<(Term, Term)> = args.collect();
+    let mut clause = Vec::new();
     for (a, b) in pairs {
         let equal = terms.make(Op::Eq, &[a, b]);
-        lemma.push(terms.make(Op::Not, &[equal]));
+        clause.push(terms.make(Op::Not, &[equal]));
     }
-    lemma.push(terms.make(Op::Eq, &[a, b]));
-    lemma
+    clause.push(terms.make(Op::Eq, &[a, b]));
+    Lemma { rule: "eq_congruent", clause }
 }
 
 #[cfg(test)]
@@ -65,10 +65,9 @@ mod tests {
         let wrong = wrong_applications(&terms, &[fx, fy, fz], &mut values);
         assert_eq!(wrong, [(fx, fy)]);
 
-        // The argument that both share isn't mentioned.
-        let same_args = terms.make(Op::Eq, &[x, y]);
-        let not_same = terms.make(Op::Not, &[same_args]);
-        let same_results = terms.make(Op::Eq, &[fx, fy]);
-        assert_eq!(congruence(&mut terms, fx, fy), [not_same, same_results]);
+        let [args, others, results] =
+            [(x, y), (z, z), (fx, fy)].map(|(a, b)| terms.make(Op::Eq, &[a, b]));
+        let [args, others] = [args, others].map(|equal| terms.make(Op::Not, &[equal]));
+        assert_eq!(congruence(&mut terms, fx, fy).clause, [args, others, results]);
     }
 }

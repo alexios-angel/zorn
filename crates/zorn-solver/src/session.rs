@@ -3,12 +3,13 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use zorn_bv::Circuits;
+use zorn_proof::{Context, Proof};
 use zorn_rewrite::Rewriter;
 use zorn_sat::{Budget, Lit};
 use zorn_term::{Evaluator, Model, Term, Terms};
 
 use crate::answer::{Answer, Limits, Reason};
-use crate::context::Context;
 use crate::engine::Engine;
 use crate::simplify::Simplifier;
 
@@ -21,7 +22,7 @@ pub struct Solver {
     terms: Terms,
     rewriter: Rewriter,
     simplifier: Simplifier,
-    engine: Engine,
+    engine: Engine<Circuits>,
     assertions: Vec<Assertion>,
     /// How many assertions the engine knows.
     asserted: usize,
@@ -196,6 +197,24 @@ impl Solver {
     /// What the contradiction needs, after [`Answer::Unsat`].
     pub fn core(&self) -> &Core {
         &self.core
+    }
+
+    /// Prove that there is no model, after [`Answer::Unsat`] with these assumptions.
+    ///
+    /// This solves the question for a second time, in a slower way of which every step is
+    /// easy to check.
+    pub fn prove(&mut self, assumptions: &[Term], limits: &Limits) -> Result<Proof, Reason> {
+        let core = &self.core;
+        let is_needed = |(number, assertion): &(usize, &Assertion)| {
+            !assertion.is_tracked || core.assertions.contains(number)
+        };
+        let assertions = self.assertions.iter().enumerate().filter(is_needed);
+        let assumptions = core.assumptions.iter().map(|&place| assumptions[place]);
+        let formulas: Vec<Term> =
+            assertions.map(|(_, assertion)| assertion.formula).chain(assumptions).collect();
+        let budget = &mut limits.budget(Arc::clone(&self.cancelled));
+        let cx = &mut Context { terms: &mut self.terms, rewriter: &mut self.rewriter, budget };
+        Engine::prove(cx, &formulas)
     }
 
     fn find_model(
