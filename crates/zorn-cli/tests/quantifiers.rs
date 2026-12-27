@@ -94,6 +94,37 @@ fn a_sort_can_be_too_small() {
     assert!(reply.contains("; cardinality of U is 1"), "{reply}");
 }
 
+/// The search writes three elements as numbers of two bits, and the fourth number is none of them.
+#[test]
+fn a_model_has_no_elements_but_its_own() {
+    let start = "(push) (assert (distinct a b c))
+        (assert (forall ((x U)) (or (= x a) (= x b) (= x c))))
+        (assert (forall ((x U)) (exists ((y U)) (and (distinct y (g x)) ";
+    check(
+        "three elements",
+        &[
+            ("(declare-sort U 0) (declare-fun g (U) U) (declare-fun a () U)", "sat"),
+            ("(declare-fun b () U) (declare-fun c () U)", "sat"),
+            (&format!("{start} (distinct y a b))))) (assert (= (g a) c))"), "unsat"),
+            (&format!("(pop) {start} (distinct y x)))))"), "sat"),
+        ],
+    );
+}
+
+/// A division by zero can have any result, but always the same one.
+#[test]
+fn a_quantifier_knows_what_a_division_by_zero_gives() {
+    let all = "(push) (assert (forall ((x Int)) (or (< x 5) (> x 5) (= (div x 0)";
+    check(
+        "division by zero",
+        &[
+            ("(assert (= (div 5 0) 7))", "sat"),
+            (&format!("{all} 8))))"), "unsat"),
+            (&format!("(pop) {all} 7))))"), "sat"),
+        ],
+    );
+}
+
 /// The instances of a quantifier only count as long as it's there.
 #[test]
 fn quantifiers_come_and_go() {
@@ -151,6 +182,11 @@ fn what_isnt_supported_has_a_name() {
             "(declare-sort U 0) (declare-const a U) (declare-const b U)
              (declare-const m (Array U Int)) (declare-const n (Array U Int))
              (assert (forall ((x U)) (or (= x a) (= x b)))) (assert (distinct m n))",
+            "arrays",
+        ),
+        (
+            "(declare-sort U 0) (declare-const a U) (assert (forall ((x U)) (= x a)))
+             (assert (forall ((m (Array Int U))) (= (select m 0) a)))",
             "arrays",
         ),
     ] {

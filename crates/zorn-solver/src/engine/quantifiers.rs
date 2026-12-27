@@ -590,3 +590,34 @@ pub(crate) fn work_out(
     }
     Ok(known)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zorn_rewrite::Rewriter;
+
+    /// Three elements need two bits, and the fourth number of two bits is none of them.
+    #[test]
+    fn an_example_has_to_be_an_element() {
+        let mut terms = Terms::new();
+        let sort = terms.uninterpreted_sort("U", &[]);
+        let [y, a, b, c] = ["y", "a", "b", "c"].map(|name| terms.constant(name, sort));
+        let mut model = Model::default();
+        model.set_size(sort, 3);
+        for (term, number) in [(a, 0), (b, 1), (c, 2)] {
+            let function = terms.function(term).unwrap();
+            model.set(&terms, function, Vec::new(), Value::Element(number));
+        }
+        assert!(is_example(&mut terms, &model, &[y, a, b]));
+        assert!(!is_example(&mut terms, &model, &[y, a, b, c]));
+    }
+
+    /// Whether some value for the first term makes all of them different.
+    fn is_example(terms: &mut Terms, model: &Model, all: &[Term]) -> bool {
+        let body = terms.make(Op::Distinct, all);
+        let exists = terms.quantify(Op::Exists, &all[..1], body, &[]).unwrap();
+        let (rewriter, budget) = (&mut Rewriter::new(), &mut Budget::unlimited());
+        let known = work_out(&mut Context { terms, rewriter, budget }, model, &[exists]);
+        known.ok().unwrap()[0].1
+    }
+}
