@@ -10,7 +10,7 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_rational::BigRational;
-use num_traits::{One, Signed, ToPrimitive};
+use num_traits::{One, Signed, ToPrimitive, Zero};
 
 /// A fraction in lowest terms.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -110,6 +110,11 @@ impl Rational {
         }
     }
 
+    /// The number, if it is whole and small.
+    pub(crate) fn word(&self) -> Option<i64> {
+        if let Small(numer, 1) = self.0 { Some(numer) } else { None }
+    }
+
     /// The number without its sign.
     pub fn abs(&self) -> Rational {
         if self.is_negative() { -self } else { self.clone() }
@@ -182,6 +187,10 @@ macro_rules! operator {
                     let ($c, $d) = (i128::from(*c), i128::from(*d));
                     return Rational::from_wide($numer, $denom);
                 }
+                if self.is_integer() && other.is_integer() {
+                    // Looking for a common divisor with 1 takes long for large numbers.
+                    return self.numer().$method(other.numer()).into();
+                }
                 Rational::from_big(self.to_big().$method(other.to_big()))
             }
         }
@@ -197,13 +206,17 @@ impl Div for &Rational {
 
     fn div(self, other: &Rational) -> Rational {
         assert!(!other.is_zero(), "a division by zero");
-        match (&self.0, &other.0) {
-            (Small(a, b), Small(c, d)) => {
-                let numer = i128::from(*a) * i128::from(*d) * i128::from(c.signum());
-                Rational::from_wide(numer, i128::from(*b) * i128::from(*c).abs())
-            }
-            _ => Rational::from_big(self.to_big() / other.to_big()),
+        if let (Small(a, b), Small(c, d)) = (&self.0, &other.0) {
+            let numer = i128::from(*a) * i128::from(*d) * i128::from(c.signum());
+            return Rational::from_wide(numer, i128::from(*b) * i128::from(*c).abs());
         }
+        if self.is_integer() && other.is_integer() {
+            let (quotient, rest) = self.numer().div_rem(&other.numer());
+            if rest.is_zero() {
+                return quotient.into();
+            }
+        }
+        Rational::from_big(self.to_big() / other.to_big())
     }
 }
 
@@ -254,8 +267,6 @@ impl fmt::Debug for Rational {
 
 #[cfg(test)]
 mod tests {
-    use num_traits::Zero;
-
     use super::*;
 
     /// Numbers around zero and around the place where they stop being small.

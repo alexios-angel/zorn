@@ -688,6 +688,7 @@ dependencies = [
  "num-integer",
  "num-rational",
  "num-traits",
+ "zorn-budget",
 ]
 
 [[package]]

@@ -103,6 +103,13 @@ impl Budget {
         self.pause.is_some_and(|pause| self.steps >= pause)
     }
 
+    /// A budget for a part of the work that may use so many steps at most.
+    pub fn part(&self, steps: u64) -> Budget {
+        let most = self.steps + steps;
+        let max_steps = Some(self.max_steps.map_or(most, |max| max.min(most)));
+        Budget { max_steps, ..self.clone() }
+    }
+
     /// Budgets for copies of the work, one for each thread, if one copy takes this many bytes
     /// so far. They share the memory, so there can be fewer. Once a copy is [`Budget::done`],
     /// those that used more steps stop.
@@ -140,7 +147,7 @@ impl Budget {
         }
     }
 
-    /// Count the steps that a copy used.
+    /// Count the steps that a copy or a part used.
     pub fn use_steps_of(&mut self, copy: &Budget) {
         self.steps = copy.steps;
     }

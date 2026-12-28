@@ -523,7 +523,7 @@ to give away.
 | Crate | What is in it |
 | --- | --- |
 | `zorn-budget` | limits on steps, time and memory, and stopping from another thread |
-| `zorn-algebra` | exact numbers |
+| `zorn-algebra` | exact numbers, also irrational ones, and polynomials |
 | `zorn-term` | terms, sorts, and the value of a term in a model |
 | `zorn-smtlib` | reading and printing SMT-LIB |
 | `zorn-rewrite` | simplifying terms with a table of rules |
