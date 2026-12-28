@@ -1,6 +1,7 @@
 """The module that stands in for Z3's: what it prints, how it answers, and Z3's own examples."""
 
 import itertools
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -73,6 +74,18 @@ def test_examples_of_the_guide_that_print_statistics_and_hashes(capsys):
     assert "x - y < 2)\nsat\n" in capsys.readouterr().out
     run_example("02-advanced-03")
     assert len(capsys.readouterr().out.split()) == 3
+
+
+def test_eight_queens_of_the_guide(capsys):
+    """The puzzle has 92 right answers, so its rules are checked and not the text."""
+    run_example("01-introduction-38")
+    printed = capsys.readouterr().out
+    queens = [int(number) for number in re.findall(r"= (\d)", printed)]
+    lines = [f"Q_{row} = {column}" for row, column in enumerate(queens, 1)]
+    assert printed == "[" + ",\n ".join(lines) + "]\n"
+    assert sorted(queens) == list(range(1, 9))
+    for (i, one), (j, other) in itertools.combinations(enumerate(queens), 2):
+        assert abs(one - other) != j - i
 
 
 def test_models_with_floating_point_numbers():
