@@ -354,12 +354,20 @@ A wrong answer is the worst bug that a solver can have. So Zorn gives itself man
 
 - **It checks every model** against the formulas as you wrote them, before it says `sat`.
 - **It can prove every `unsat`**, with few exceptions that it names. `(get-proof)` prints the proof, and
-  `zorn-check`, a program that shares no code with the search, goes through each step.
+  `zorn-check` goes through each step. This is a program of its own. It shares the reader, the table of
+  rules and the meaning of terms with Zorn, but nothing that searches.
 - **It tries each rewrite rule on every input** at small widths. A wrong rule doesn't pass the tests.
 - **It is compared with Z3, cvc5 and Bitwuzla** on random formulas. The largest run had 349,949 questions
   about bit-vectors, arrays and functions, and no wrong answer, model, unsat core or proof.
 - **It never skips what it doesn't know.** An unknown feature is refused by name, with the file and the
   line, and the answer is `unknown`.
+
+One wrong answer still got through. If the places of an array are tiny arrays themselves, such as the
+four from `Bool` to `Bool`, two equal arrays could look different to Zorn, and it said `sat` where
+`unsat` is right. The check of the model made the same mistake, and the random formulas hardly ever had
+such arrays. Now all three are mended, and
+[a small test](tests/fuzz/equal-arrays-that-look-different.smt2) keeps it that way. If you find another
+one, please [send the script](https://github.com/alexios-angel/zorn/issues).
 
 <details>
 <summary><b>Check an answer yourself</b></summary>
