@@ -9,17 +9,20 @@ fn run(script: &str) -> String {
     program::run(&["-in", "-T:20"], script).0
 }
 
-/// Ask a question after each part of a script, and check the models too.
+/// Ask a question after each part of a script, with one thread and with several. Check the
+/// models too.
 fn check(name: &str, parts: &[(&str, &str)]) {
     let question = |(part, _): &(&str, &str)| format!("{part}\n(check-sat)\n(get-model)\n");
     let script: String = parts.iter().map(question).collect();
-    let reply = run(&script);
-    if let Err(error) = check_replies(&script, &reply) {
-        panic!("{name}: {error}\n{reply}");
-    }
-    let answers = reply.lines().filter(|line| ["sat", "unsat", "unknown"].contains(line));
     let expected: Vec<&str> = parts.iter().map(|(_, answer)| *answer).collect();
-    assert_eq!(answers.collect::<Vec<&str>>(), expected, "{name}");
+    for threads in ["threads=1", "threads=3"] {
+        let reply = program::run(&["-in", "-T:20", threads], &script).0;
+        if let Err(error) = check_replies(&script, &reply) {
+            panic!("{name}, {threads}: {error}\n{reply}");
+        }
+        let answers = reply.lines().filter(|line| ["sat", "unsat", "unknown"].contains(line));
+        assert_eq!(answers.collect::<Vec<&str>>(), expected, "{name}, {threads}");
+    }
 }
 
 #[test]

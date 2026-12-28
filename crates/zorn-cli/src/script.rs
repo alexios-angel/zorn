@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
+use std::thread;
 use std::time::Duration;
 
 use zorn_horn::Outcome;
@@ -18,6 +19,9 @@ pub(crate) struct Settings {
     pub(crate) limits: Limits,
     priority: Priority,
     prints_success: bool,
+    /// Whether to use as many threads as there are processors, and how many at most.
+    is_parallel: bool,
+    most_threads: usize,
     /// Whether assertions with a name can be part of an unsat core. That has a price:
     /// they can't be used to simplify the others.
     tracks_names: bool,
@@ -32,6 +36,8 @@ impl Default for Settings {
             ("global-declarations", "false"),
             ("interactive-mode", "true"),
             ("opt.priority", "lex"),
+            ("parallel.enable", "false"),
+            ("parallel.threads.max", "10000"),
             ("print-success", "false"),
             ("produce-assertions", "true"),
             ("produce-assignments", "true"),
@@ -42,12 +48,17 @@ impl Default for Settings {
             ("regular-output-channel", "\"stdout\""),
             ("reproducible-resource-limit", "0"),
             ("rlimit", "0"),
+            ("sat.threads", "1"),
+            ("smt.threads", "1"),
+            ("threads", "1"),
             ("timeout", "0"),
         ];
         Settings {
             limits: Limits::default(),
             priority: Priority::default(),
             prints_success: false,
+            is_parallel: false,
+            most_threads: 10_000,
             tracks_names: false,
             written: written.map(|(name, value)| (name.into(), value.into())).into(),
         }
@@ -71,14 +82,12 @@ impl Settings {
             Err(_) => Err(format!("{name} is a number, not {value}")),
         };
         match name {
-            "opt.priority" => {
-                self.priority = match value {
-                    "lex" => Priority::Lexicographic,
-                    "box" => Priority::Box,
-                    "pareto" => Priority::Pareto,
-                    _ => return Err(format!("{name} is lex, box or pareto, not {value}")),
-                }
+            "opt.priority" => self.priority = read_priority(value)?,
+            "threads" | "smt.threads" | "sat.threads" => {
+                self.limits.threads = Some(read_threads(name, value)?);
             }
+            "parallel.threads.max" => self.most_threads = read_threads(name, value)?,
+            "parallel.enable" => self.is_parallel = is_on()?,
             "print-success" => self.prints_success = is_on()?,
             "produce-unsat-cores" => self.tracks_names = is_on()?,
             "reproducible-resource-limit" | "rlimit" => self.limits.steps = limit()?,
@@ -91,9 +100,27 @@ impl Settings {
             // Scripts can always ask for these things, so there is nothing to switch on.
             _ => _ = is_on()?,
         }
+        if name.starts_with("parallel.") {
+            let all = thread::available_parallelism().map_or(1, usize::from);
+            self.limits.threads = self.is_parallel.then(|| all.min(self.most_threads));
+        }
         self.written.insert(name.into(), value.into());
         Ok(())
     }
+}
+
+fn read_priority(value: &str) -> Result<Priority, String> {
+    match value {
+        "lex" => Ok(Priority::Lexicographic),
+        "box" => Ok(Priority::Box),
+        "pareto" => Ok(Priority::Pareto),
+        _ => Err(format!("opt.priority is lex, box or pareto, not {value}")),
+    }
+}
+
+fn read_threads(name: &str, value: &str) -> Result<usize, String> {
+    let count = value.parse().ok().filter(|&count| count > 0);
+    count.ok_or_else(|| format!("{name} is a number of threads, not {value}"))
 }
 
 /// The last answer, until something changes the question.

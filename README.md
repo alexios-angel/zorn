@@ -134,6 +134,10 @@ sat
 `zorn` takes the options of `z3`, reads from standard input with `-in`, and lists them all with `-h`.
 `zorn formula.cnf` solves a formula in the DIMACS format, and `-proof:FILE` writes an LRAT proof for it.
 
+`zorn threads=4 script.smt2` lets four threads search together when a question takes long. The same number
+of threads gives the same answer every time, however busy the computer is. Each of them needs memory of
+its own.
+
 **In Python**, `pip install .` builds the package and installs it, for Python 3.11 and later. The same
 question again:
 

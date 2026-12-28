@@ -6,7 +6,7 @@ use std::io::{BufRead, BufWriter, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use zorn_sat::{Lit, NoTheory, Outcome, Solver, parse_dimacs};
+use zorn_sat::{Cnf, Lit, NoTheory, Outcome, Solver, Var, parse_dimacs};
 use zorn_solver::{Limits, Reason};
 
 /// The exit codes that all SAT solvers use.
@@ -15,19 +15,19 @@ const UNSAT: u8 = 20;
 
 pub(crate) fn run(
     name: &str,
-    mut input: impl BufRead,
+    input: impl BufRead,
     proof: Option<&str>,
     limits: Limits,
 ) -> Result<ExitCode, String> {
-    let mut text = String::new();
-    input.read_to_string(&mut text).map_err(|error| format!("{name}: {error}"))?;
-    let cnf = parse_dimacs(&text).map_err(|error| format!("{name}: {error}"))?;
-    drop(text);
+    if limits.threads.is_some() {
+        return Err("several threads only work on SMT-LIB scripts".into());
+    }
+    let cnf = read(input).map_err(|error| format!("{name}: {error}"))?;
     let mut solver = Solver::new();
     if proof.is_some() {
         solver.record_proof();
     }
-    let vars: Vec<_> = (0..cnf.num_vars).map(|_| solver.new_var()).collect();
+    let vars: Vec<Var> = (0..cnf.num_vars).map(|_| solver.new_var()).collect();
     for clause in &cnf.clauses {
         solver.add_clause(clause);
     }
@@ -38,12 +38,9 @@ pub(crate) fn run(
     match outcome {
         Outcome::Sat => {
             println!("s SATISFIABLE");
-            print!("v");
-            for var in vars {
-                let value = solver.value(var.positive()).unwrap_or(false);
-                print!(" {}", Lit::new(var, value).to_dimacs());
-            }
-            println!(" 0");
+            let is_true = |var: Var| solver.value(var.positive()).unwrap_or(false);
+            let number = |var| format!(" {}", Lit::new(var, is_true(var)).to_dimacs());
+            println!("v{} 0", vars.into_iter().map(number).collect::<String>());
             Ok(SAT.into())
         }
         Outcome::Unsat => {
@@ -58,6 +55,12 @@ pub(crate) fn run(
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+fn read(mut input: impl BufRead) -> Result<Cnf, String> {
+    let mut text = String::new();
+    input.read_to_string(&mut text).map_err(|error| error.to_string())?;
+    parse_dimacs(&text).map_err(|error| error.to_string())
 }
 
 fn write_proof(solver: &Solver, path: &str) -> std::io::Result<()> {

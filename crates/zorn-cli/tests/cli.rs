@@ -141,14 +141,39 @@ fn a_limit_gives_its_reason() {
 }
 
 #[test]
+fn several_threads_can_work_on_a_question() {
+    let script = format!("(set-option :rlimit 20000) {HARD}");
+    for (option, copies) in [
+        ("threads=1", 0..=0),
+        ("threads=3", 3..=3),
+        ("smt.threads=2", 2..=2),
+        ("sat.threads=2", 2..=2),
+        ("parallel.threads.max=2", 0..=0),
+        ("parallel.enable=true", 0..=10_000),
+    ] {
+        let (reply, code) = run(&["-in", "-st", option], &script);
+        let words: Vec<&str> = reply.split_whitespace().collect();
+        let place = words.iter().position(|word| *word == ":copies").expect("a count");
+        let found = words[place + 1].trim_end_matches(')').parse::<u32>().unwrap();
+        assert!(copies.contains(&found), "{option}: {found}");
+        assert_eq!((words[0], code), ("unknown", 0), "{option}");
+    }
+    let script = "(set-option :parallel.threads.max 1) (set-option :parallel.enable true)
+        (get-option :parallel.enable) (get-option :parallel.threads.max) (get-option :threads)";
+    assert_eq!(run(&["-in"], script), ("true\n1\n1\n".into(), 0));
+}
+
+#[test]
 fn wrong_arguments_are_refused() {
-    for args in ["-foo", "foo=1", "timeout=soon", "-T:-1", "a"] {
+    for args in ["-foo", "foo=1", "timeout=soon", "-T:-1", "threads=0", "a"] {
         assert_eq!(run(&["-in", args], ""), (String::new(), 2), "{args}");
     }
     for args in [&["a", "b"][..], &["timeout=1"], &[]] {
         assert_eq!(run(args, ""), (String::new(), 2), "{args:?}");
     }
-    assert_eq!(run(&["no such file"], ""), (String::new(), 1));
+    for args in [&["no such file"][..], &["-in", "-dimacs", "threads=2"]] {
+        assert_eq!(run(args, "p cnf 0 0"), (String::new(), 1), "{args:?}");
+    }
 }
 
 #[test]
