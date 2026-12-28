@@ -217,17 +217,24 @@ fn a_file_can_have_an_equals_sign_in_its_name() {
     assert_eq!(reply, "sat\n");
 }
 
-/// These arrays are only equal if `U` has no elements but `a` and `b`, and nothing in a model
-/// can say so.
+/// The first arrays are only equal if `U` has no elements but `a` and `b`, and nothing in a model
+/// can say so. The others are only equal if there is a single array of the sort `Row`.
 #[test]
 fn an_array_that_needs_a_small_sort_is_refused_by_name() {
-    let script = "
-        (declare-sort U 0) (declare-const a U) (declare-const b U) (assert (distinct a b))
-        (define-fun all ((x U)) (Array U U) ((as const (Array U U)) x))
-        (assert (= (store (store (all a) a b) b b) (all b)))
-        (check-sat) (get-info :reason-unknown)";
-    let (reply, _) = run(&["-in"], script);
-    assert!(reply.starts_with("unknown") && reply.contains("a constant array that"), "{reply}");
+    for question in [
+        "(assert (distinct a b)) (define-fun all ((x U)) (Array U U) ((as const (Array U U)) x))
+         (assert (= (store (store (all a) a b) b b) (all b)))",
+        "(define-sort Row () (Array Bool U)) (declare-const row Row)
+         (define-fun all ((n Int)) (Array Row Int) ((as const (Array Row Int)) n))
+         (assert (= (store (all 0) row 1) (all 1)))",
+    ] {
+        let script = format!(
+            "(declare-sort U 0) (declare-const a U) (declare-const b U) {question}
+             (check-sat) (get-info :reason-unknown)"
+        );
+        let (reply, _) = run(&["-in"], &script);
+        assert!(reply.starts_with("unknown") && reply.contains("a constant array that"), "{reply}");
+    }
 }
 
 /// The answers to these scripts come from other solvers. Those about sorts that aren't

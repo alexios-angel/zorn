@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use zorn_term::{
-    ArrayValue, Bits, Evaluator, Lemma, Op, Sort, SortKind, Term, Terms, Value, default_element,
+    ArrayValue, Evaluator, Lemma, Op, Sort, SortKind, Term, Terms, Value, default_element,
+    num_values,
 };
 
 /// The rule for lemmas about reads and writes.
@@ -89,14 +90,15 @@ struct Search<'a, 'v, 't> {
     /// What is known about each array at each place.
     found: FxHashMap<(usize, Value), Arrival>,
     clashes: Vec<Clash>,
-    /// Whether the arrays could only be right if a sort had no more elements than have names.
+    /// Whether the arrays could only be right if a sort had no more values than those that were
+    /// looked at.
     needs_small_sort: bool,
 }
 
 /// Compare all reads and writes in a model that has a value for everything but the arrays.
 /// Gives values to the arrays that aren't made of others, and returns these arrays, or else
-/// what is wrong. That is empty if the arrays could only be right in a model in which an
-/// uninterpreted sort has no more elements than have names.
+/// what is wrong. That is empty if the arrays could only be right in a model in which a sort
+/// has no more values than those that were looked at.
 pub fn check_arrays(
     terms: &Terms,
     parts: &Parts,
@@ -104,7 +106,7 @@ pub fn check_arrays(
 ) -> Result<Vec<Term>, Vec<Clash>> {
     let depths = parts.arrays.iter().map(|&array| depth(terms, terms.sort(array)));
     let mut free = Vec::new();
-    // Elements that are arrays need their values before anyone can compare them.
+    // Indices and elements that are arrays need their values before anyone can compare them.
     for level in 1..=depths.max().unwrap_or(0) {
         let on_level = |arrays: &[Term], array_of: fn(&Terms, Term) -> Term| {
             let is_here = |&&term: &&Term| depth(terms, terms.sort(array_of(terms, term))) == level;
@@ -114,7 +116,7 @@ pub fn check_arrays(
             arrays: on_level(&parts.arrays, |_, array| array),
             reads: on_level(&parts.reads, |terms, read| terms.args(read)[0]),
             equations: on_level(&parts.equations, |terms, equation| terms.args(equation)[0]),
-            names: parts.names.clone(),
+            names: [&parts.names[..], &parts.arrays].concat(),
         };
         for (array, value) in check_level(terms, &parts, values)? {
             values.set(array, value);
@@ -127,7 +129,7 @@ pub fn check_arrays(
 /// How many arrays are inside of each other in a sort.
 fn depth(terms: &Terms, sort: Sort) -> usize {
     match *terms.sort_kind(sort) {
-        SortKind::Array { element, .. } => 1 + depth(terms, element),
+        SortKind::Array { index, element } => 1 + depth(terms, index).max(depth(terms, element)),
         _ => 0,
     }
 }
@@ -365,7 +367,8 @@ impl Search<'_, '_, '_> {
     /// Constant arrays with a link between them agree at each place, unless a write between
     /// them is to this place. Look for one where they don't.
     fn compare_constants(&mut self, group: &[usize], constants: &[usize]) {
-        for place in self.candidates(group, [constants[0], constants[1]]) {
+        let (places, are_enough) = self.candidates(group, [constants[0], constants[1]]);
+        for place in places {
             for &array in constants {
                 let element = self.constant(array).expect("it is constant");
                 self.follow(Access { array, place: place.clone(), element });
@@ -374,35 +377,24 @@ impl Search<'_, '_, '_> {
                 return;
             }
         }
-        // One of the places wasn't written, or they were all that there are. Only other sorts
-        // can have more elements than those that have names.
-        self.needs_small_sort |= self.terms.has_classes(self.sorts(group[0]).0);
+        self.needs_small_sort |= !are_enough;
     }
 
-    /// Places of which one isn't written in a group of arrays, or else all that there are.
-    fn candidates(&self, group: &[usize], arrays: [usize; 2]) -> Vec<Place> {
+    /// Places of which one isn't written in a group of arrays, or else all that there are. If
+    /// neither is sure, this says so, and the places are those that have names.
+    fn candidates(&self, group: &[usize], arrays: [usize; 2]) -> (Vec<Place>, bool) {
         let sort = self.sorts(group[0]).0;
-        let is_write = |&&array: &&usize| self.terms.op(self.arrays[array]) == Op::Store;
-        let count = group.iter().filter(is_write).count() as u64 + 1;
-        match *self.terms.sort_kind(sort) {
-            SortKind::Bool => {
-                [false, true].map(|value| Place::Value(Value::Bool(value), sort)).into()
-            }
-            SortKind::BitVec(width) => {
-                let numbers = (0..count).take_while(|&number| number < 1 << width.min(63));
-                let bits = numbers.map(|number| Value::Bits(Bits::new(width, number)));
-                bits.map(|bits| Place::Value(bits, sort)).collect()
-            }
-            SortKind::Int | SortKind::Real => {
-                let numbers = (0..count as i64).map(|number| Value::Number(number.into()));
-                numbers.map(|number| Place::Value(number, sort)).collect()
-            }
-            _ => {
-                let named = self.names.iter().filter(|&&name| self.terms.sort(name) == sort);
-                let named = named.map(|&name| Place::Term(name));
-                named.chain(self.new_place(arrays)).collect()
-            }
+        if self.terms.sorts_inside(sort).iter().any(|&inside| self.terms.has_classes(inside)) {
+            let named = self.names.iter().filter(|&&name| self.terms.sort(name) == sort);
+            let named = named.map(|&name| Place::Term(name));
+            return (named.chain(self.new_place(arrays)).collect(), false);
         }
+        let is_write = |&&array: &&usize| self.terms.op(self.arrays[array]) == Op::Store;
+        let count = group.iter().filter(is_write).count() + 1;
+        let values = self.terms.some_values(sort, count);
+        let are_all = num_values(self.terms, sort).is_some_and(|all| all == values.len().into());
+        let are_enough = values.len() == count || are_all;
+        (values.into_iter().map(|value| Place::Value(value, sort)).collect(), are_enough)
     }
 
     /// The place where two arrays would differ, if it has no name yet.
@@ -415,7 +407,8 @@ impl Search<'_, '_, '_> {
 
     /// A value for each array that isn't made of others.
     fn model(self, defaults: &[Value]) -> Vec<(Term, Value)> {
-        let is_free = |array: Term| matches!(self.terms.op(array), Op::Apply | Op::Select);
+        let is_free =
+            |array: Term| matches!(self.terms.op(array), Op::Apply | Op::Select | Op::ArrayDiff);
         let mut arrays: Vec<ArrayValue> =
             defaults.iter().map(|default| ArrayValue::constant(default.clone())).collect();
         for ((array, place), arrival) in self.found {
@@ -476,9 +469,9 @@ impl Place {
     fn term(&self, terms: &mut Terms) -> Term {
         match self {
             Place::Term(term) => *term,
-            Place::Value(Value::Bits(bits), _) => terms.bits(bits),
-            Place::Value(Value::Number(number), sort) => terms.number(*sort, number),
-            Place::Value(value, _) => terms.bool(value.as_bool()),
+            Place::Value(value, sort) => {
+                terms.value_term(*sort, value).expect("what has names isn't a value")
+            }
             Place::Difference(arrays) => terms.make(Op::ArrayDiff, arrays),
         }
     }

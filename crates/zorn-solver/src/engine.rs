@@ -256,13 +256,11 @@ impl<E: Encoder> Engine<E> {
             SortKind::Uninterpreted { .. } | SortKind::Datatype { .. } => {
                 self.add_to_classes(cx, term)
             }
-            SortKind::Array { index, .. } => {
-                if matches!(cx.terms.sort_kind(index), SortKind::Array { .. }) {
-                    return Err(Reason::Unsupported("an array with arrays as its indices".into()));
-                }
+            SortKind::Array { .. } => {
                 self.parts.arrays.push(term);
                 match cx.terms.op(term) {
                     Op::Select => self.parts.reads.push(term),
+                    Op::ArrayDiff => {}
                     _ if needs_search => self.applications.push(term),
                     _ => {}
                 }
@@ -401,7 +399,7 @@ impl<E: Encoder> Engine<E> {
             Ok((mut values, _)) => wrong_applications(terms, &relevant, &mut values),
             Err(clashes) if clashes.is_empty() => {
                 let what = "a constant array that has to be equal to another one at all \
-                            elements of an uninterpreted sort";
+                            values of a sort";
                 return Err(Reason::Unsupported(what.into()));
             }
             Err(clashes) => return Ok(clashes.iter().map(|clash| clash.lemma(terms)).collect()),

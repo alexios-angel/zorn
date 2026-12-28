@@ -152,7 +152,6 @@ are checked. There are no values of terms, unsat cores, assumptions or goals for
 option `:opt.priority` is `lex`, `box` or `pareto`, as in Z3. If a goal has no end, those after it are
 about models in which it's at least 2^40.
 
-- An array can hold other arrays, but they can't be its indices yet.
 - Unknown integers and reals can't be multiplied or divided by each other.
 - Floating-point numbers can't be turned into reals or back unless they are known, and arrays of them
   can't be compared.

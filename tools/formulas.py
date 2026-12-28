@@ -354,6 +354,8 @@ def array_sorts(rng: random.Random, sorts: list[str]) -> list[str]:
     chosen = [f"(Array {rng.choice(sorts)} {rng.choice(sorts)})" for _ in range(count)]
     if rng.random() < 0.2:
         chosen.append(f"(Array {rng.choice(sorts)} {chosen[0]})")
+    if rng.random() < 0.1:
+        chosen.append(f"(Array {chosen[0]} {rng.choice(sorts)})")
     return list(dict.fromkeys(chosen))
 
 
