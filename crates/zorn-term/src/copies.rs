@@ -214,6 +214,20 @@ mod tests {
         assert_eq!(from.sort(original), sort);
     }
 
+    /// A model gives the arrays inside of a datatype their values before the datatype.
+    #[test]
+    fn a_copied_datatype_knows_its_arrays() {
+        let (mut from, mut to) = (Terms::new(), Terms::new());
+        let row = from.array_sort(Sort::INT, Sort::INT);
+        let sort = from.new_datatype("Table", &[]);
+        let rows = vec![("first".into(), row), ("others".into(), from.array_sort(row, row))];
+        from.set_constructors(sort, &[("table".into(), rows)]);
+        from.finish_datatypes().unwrap();
+        let table = from.constant("t", sort);
+        let copy = Copies::default().term(&from, &mut to, table);
+        assert_eq!([from.depth(sort), to.depth(to.sort(copy))], [2, 2]);
+    }
+
     #[test]
     fn a_number_keeps_its_value_and_its_sort() {
         let (mut from, mut to) = (Terms::new(), Terms::new());
