@@ -58,8 +58,8 @@ The first line breaks. Those two numbers add up to more than an `int` can hold, 
 around, and the middle is -1,073,741,824. 💥
 
 The second line doesn't, and `unsat` is a strong word: there is no such input. Tests can only try some.
-This holds for all 18,446,744,073,709,551,616 pairs of numbers, and Zorn knows it in a fraction of a
-second.
+This holds for all 18,446,744,073,709,551,616 pairs of numbers, and Zorn knows it after about a
+hundredth of a second.
 
 ## New here? 🧩
 
@@ -395,20 +395,90 @@ files at a time. This is how many they solved:
 | Functions, arrays and equality | 100 | **100** | **100** | 98 | – |
 | Floating-point numbers | 70 | **70** | 65 | 65 | **70** |
 | Integers and reals | 217 | 148 | **157** | 136 | – |
-| Datatypes | 40 | **31** | 18 | 21 | – |
-| Loops and recursion (Horn clauses) | 120 | **86** | 74 | – | – |
+| Quantifiers over bit-vectors | 60 | **49** | 46 | 23 | 44 |
+| Quantifiers over numbers and functions | 120 | 72 | **77** | **77** | – |
+| Datatypes | 40 | **29** | 18 | 21 | – |
+| Loops and recursion (Horn clauses) | 120 | **84** | 74 | – | – |
 
-None of Zorn's answers was wrong. A dash means that a solver doesn't take such files. Zorn is at its
-best where programs are checked: fixed-width integers, memory, floating-point numbers and loops. Z3 is
-ahead on integers and reals, and nobody here beats Bitwuzla on bit-vectors.
+None of Zorn's answers was wrong. One file made it crash, and that bug is next in line. A dash means
+that a solver doesn't take such files.
 
-The files were picked at random before Zorn could solve questions of their kind. They come from SMT-LIB
-2026 ([single questions](https://zenodo.org/records/24841428) and
+Zorn is at its best where programs are checked: fixed-width integers, memory, floating-point numbers,
+data types and loops. Z3 is ahead on integers and reals, with quantifiers and without. On bit-vectors
+without quantifiers, nobody here beats Bitwuzla.
+
+How far can you trust these numbers? The files were picked at random before Zorn could solve questions
+of their kind. They come from SMT-LIB 2026 ([single questions](https://zenodo.org/records/24841428) and
 [sessions](https://zenodo.org/records/24842360)), and those about loops from
-[CHC-COMP 2025](https://chc-comp.github.io/2025). [bench/sample](bench/sample) lists them. But Zorn was
-improved while looking at them, so it has an advantage here. The others are Z3 5.3.3, cvc5 1.5.0 and
-Bitwuzla 0.11.1, without options that tune them. Questions with quantifiers aren't in the table yet,
-because cvc5 needs an option to do well on them.
+[CHC-COMP 2025](https://chc-comp.github.io/2025). But Zorn was improved while looking at them. So there
+are 700 more that no change was made for: Zorn solves 532 of them, and Z3 531. With 20 to 60
+files for each logic, one or two more or less don't mean much.
+
+<details>
+<summary><b>Each logic, with times</b></summary>
+
+The number in brackets is the PAR-2 score: the mean time in seconds, where a file that wasn't solved
+counts as 20. A session is one file with many related questions, and it's solved when all of them are
+answered. [Golem](https://github.com/usi-verification-and-security/golem) and
+[Eldarica](https://github.com/uuverifiers/eldarica) only take Horn clauses.
+
+| Logic | Files | Zorn | Z3 | cvc5 | Bitwuzla | Golem | Eldarica |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| QF_BV | 60 | 58 (0.9) | 54 (2.3) | 57 (1.9) | **59** (0.6) | – | – |
+| QF_ABV | 40 | **38** (1.1) | 37 (1.5) | 35 (2.6) | **38** (1.0) | – | – |
+| QF_UFBV | 40 | 28 (6.4) | 19 (11.0) | 16 (12.4) | **30** (5.6) | – | – |
+| QF_AUFBV | 40 | 26 (7.5) | 21 (9.8) | 20 (10.1) | **27** (7.0) | – | – |
+| QF_BV sessions | 20 | **18** (2.3) | **18** (2.4) | **18** (2.2) | **18** (2.1) | – | – |
+| QF_ABV sessions | 20 | **16** (4.3) | 12 (8.6) | 14 (6.8) | **16** (4.3) | – | – |
+| QF_UFBV sessions | 20 | **20** (0.1) | **20** (0.3) | 19 (1.8) | **20** (0.1) | – | – |
+| QF_AUFBV sessions | 20 | 13 (7.6) | 10 (11.0) | 7 (13.0) | **14** (7.1) | – | – |
+| QF_UF | 40 | **40** (0.1) | **40** (0.1) | **40** (0.2) | – | – | – |
+| QF_AX | 40 | **40** (0.0) | **40** (0.0) | 39 (0.9) | – | – | – |
+| QF_UF sessions | 20 | **20** (0.2) | **20** (0.3) | 19 (1.3) | – | – | – |
+| QF_FP | 20 | **20** (0.0) | **20** (0.0) | **20** (0.0) | **20** (0.0) | – | – |
+| QF_BVFP | 20 | **20** (0.0) | **20** (0.1) | **20** (0.1) | **20** (0.0) | – | – |
+| QF_ABVFP | 20 | **20** (0.0) | **20** (0.1) | 19 (1.0) | **20** (0.0) | – | – |
+| QF_ABVFP sessions | 10 | **10** (0.3) | 5 (10.1) | 6 (8.5) | **10** (0.1) | – | – |
+| QF_LIA | 20 | 13 (7.5) | **18** (2.8) | 12 (8.2) | – | – | – |
+| QF_IDL | 20 | 9 (11.3) | **10** (10.1) | 9 (11.5) | – | – | – |
+| QF_LRA | 20 | **18** (2.6) | **18** (3.0) | 15 (5.3) | – | – | – |
+| QF_RDL | 20 | **12** (8.8) | 11 (10.1) | 7 (13.8) | – | – | – |
+| QF_LIRA | 7 | **5** (5.9) | **5** (6.3) | **5** (7.8) | – | – | – |
+| QF_UFLIA | 20 | **18** (2.4) | **18** (2.0) | **18** (2.3) | – | – | – |
+| QF_UFIDL | 20 | 14 (7.1) | **16** (4.9) | 13 (8.2) | – | – | – |
+| QF_UFLRA | 20 | **20** (0.1) | **20** (0.1) | **20** (0.0) | – | – | – |
+| QF_ALIA | 20 | 11 (9.0) | **13** (7.8) | 10 (10.1) | – | – | – |
+| QF_AUFLIA | 20 | **20** (0.1) | **20** (0.2) | 19 (1.2) | – | – | – |
+| QF_LIA sessions | 10 | **2** (16.3) | **2** (16.1) | **2** (17.3) | – | – | – |
+| QF_LRA sessions | 10 | **0** (20.0) | **0** (20.0) | **0** (20.0) | – | – | – |
+| QF_UFLIA sessions | 10 | **6** (8.0) | **6** (8.0) | **6** (8.1) | – | – | – |
+| BV | 20 | **19** (1.0) | 17 (3.2) | 16 (4.0) | **19** (1.1) | – | – |
+| ABV | 20 | **18** (2.1) | 14 (6.0) | 2 (18.0) | 14 (6.1) | – | – |
+| UFBV | 20 | 12 (8.2) | **15** (5.1) | 5 (15.0) | 11 (9.3) | – | – |
+| LIA | 20 | **15** (5.0) | 14 (6.0) | **15** (5.1) | – | – | – |
+| LRA | 20 | 11 (9.1) | **15** (5.4) | 13 (7.5) | – | – | – |
+| UF | 20 | **6** (14.1) | 4 (16.0) | 5 (15.0) | – | – | – |
+| UFLIA | 20 | 12 (8.1) | 14 (6.1) | **16** (4.4) | – | – | – |
+| UFLRA | 20 | **14** (6.0) | 13 (7.0) | **14** (6.0) | – | – | – |
+| AUFLIA | 20 | 14 (6.0) | **17** (3.1) | 14 (6.0) | – | – | – |
+| QF_DT | 20 | **19** (1.0) | 18 (2.0) | **19** (1.3) | – | – | – |
+| QF_UFDT | 20 | **10** (10.9) | 0 (20.0) | 2 (18.5) | – | – | – |
+| HORN LIA-Lin | 20 | **19** (1.3) | 17 (3.2) | – | – | 17 (3.4) | 9 (12.1) |
+| HORN LIA | 20 | **19** (1.6) | 15 (5.1) | – | – | 16 (4.1) | 9 (11.9) |
+| HORN LIA-Arrays | 20 | **19** (1.5) | **19** (1.1) | – | – | – | 17 (3.1) |
+| HORN BV | 20 | **13** (7.9) | 11 (9.1) | – | – | – | 7 (13.1) |
+| HORN LRA-Lin | 20 | **7** (13.9) | 6 (14.5) | – | – | **7** (14.2) | 1 (19.2) |
+| HORN ADT-LIA | 20 | **7** (13.4) | 6 (14.0) | – | – | – | 6 (14.0) |
+
+These are Zorn at commit [`48635d6`](https://github.com/alexios-angel/zorn/commit/48635d6), Z3 5.3.3,
+cvc5 1.5.0, Bitwuzla 0.11.1, Golem 0.10.0 and Eldarica 2.3. cvc5 gets `--full-saturate-quant` for
+quantifiers, because it solves more files with it. No other option tunes a solver. Other programs kept
+the computer busy while Zorn ran, so its times are too long rather than too short. The lists of files
+are in [bench/sample](bench/sample), and those that start with `unseen-` are the 700. One of these,
+`dillig/35.c-bv_000`, says that its answer is `unsat`. Zorn, Z3 and Eldarica say `sat`, and Z3 and cvc5 both
+prove that the invariant that Zorn found is right.
+
+</details>
 
 ## Not yet 🚧
 
