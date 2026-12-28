@@ -38,6 +38,8 @@ use values::{Builder, Wrong};
 struct Relevant {
     terms: FxHashSet<Term>,
     gates: FxHashSet<usize>,
+    /// Formulas that the question depends on too since the last lemmas were added.
+    late: Vec<Term>,
 }
 
 /// The elements of uninterpreted sorts in a model.
@@ -185,7 +187,7 @@ impl<E: Encoder> Engine<E> {
         self.parts.equations.push(equation);
         self.meet_args(cx, equation)?;
         let lemma = difference(cx.terms, equation);
-        self.meanings.insert(equation, vec![cx.rewriter.rewrite(cx.terms, lemma.clause[1])]);
+        self.set_meaning(equation, vec![cx.rewriter.rewrite(cx.terms, lemma.clause[1])]);
         self.add_lemma(cx, &lemma, |_, _| true)
     }
 
@@ -207,7 +209,7 @@ impl<E: Encoder> Engine<E> {
         let [not_equal, not_low, not_high] =
             [equal, low, high].map(|formula| cx.terms.make(Op::Not, &[formula]));
         let meaning = [low, high].map(|side| cx.rewriter.rewrite(cx.terms, side));
-        self.meanings.insert(equal, meaning.into());
+        self.set_meaning(equal, meaning.into());
         let clauses = [vec![not_equal, low], vec![not_equal, high], vec![equal, not_low, not_high]];
         clauses.into_iter().try_for_each(|clause| {
             self.add_lemma(cx, &Lemma { rule: "la_equality", clause }, |_, _| true)
@@ -227,7 +229,7 @@ impl<E: Encoder> Engine<E> {
         }
         let clauses = definition(cx.terms, term)?;
         let simple = |&formula: &Term| cx.rewriter.rewrite(cx.terms, formula);
-        self.meanings.insert(term, clauses.iter().flatten().map(simple).collect());
+        self.set_meaning(term, clauses.iter().flatten().map(simple).collect());
         clauses.into_iter().try_for_each(|clause| {
             self.add_lemma(cx, &Lemma { rule: "la_definition", clause }, |_, _| true)
         })
@@ -340,6 +342,17 @@ impl<E: Encoder> Engine<E> {
             self.add_lemma(cx, &Lemma { rule, clause: vec![unless, equal] }, |_, _| false)?;
         }
         Ok(())
+    }
+
+    /// Remember what the search has to decide together with a term. The question may depend on
+    /// the term already, if it was only part of an argument until now.
+    fn set_meaning(&mut self, term: Term, meaning: Vec<Term>) {
+        if let Some(relevant) = &mut self.relevant
+            && relevant.terms.contains(&term)
+        {
+            relevant.late.extend(&meaning);
+        }
+        self.meanings.insert(term, meaning);
     }
 
     fn is_relevant(&self, term: Term) -> bool {
@@ -576,9 +589,13 @@ impl Engine<Circuits> {
     fn add_relevant(&mut self, terms: &Terms, formulas: &[Term]) {
         let Some(relevant) = &mut self.relevant else { return };
         let mut vars = Vec::new();
-        let mut open = formulas.to_vec();
+        let mut open = std::mem::take(&mut relevant.late);
+        open.extend(formulas);
         while !open.is_empty() {
-            let (mut wires, mut meanings) = (Vec::new(), Vec::new());
+            // The question may have depended on these before the search knew their wires.
+            let wires_of = |&formula| self.encoder.wires(terms, formula).unwrap_or_default();
+            let mut wires: Vec<_> = open.iter().flat_map(wires_of).copied().collect();
+            let mut meanings = Vec::new();
             let is_new = |term| relevant.terms.insert(term);
             terms.visit(&open, is_new, |term| {
                 wires.extend(self.encoder.wires(terms, term).unwrap_or_default());
