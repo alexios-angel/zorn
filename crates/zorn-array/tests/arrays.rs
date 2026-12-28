@@ -68,8 +68,8 @@ impl World {
         for (term, number) in known {
             values.set(term, self.value(term, number));
         }
-        match check_arrays(&self.terms, &parts, &mut values) {
-            Ok(arrays) => Ok(elements(&values.value(arrays[0]))),
+        match check_arrays(&self.terms, 1, &parts, &mut values) {
+            Ok(arrays) => Ok(elements(&arrays[0].1)),
             Err(clashes) => Err(clashes.iter().map(|clash| self.lemma(clash)).collect()),
         }
     }

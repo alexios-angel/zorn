@@ -17,3 +17,8 @@
 (check-sat)
 (assert (= (select (memory b) false) (select (memory c) false)))
 (check-sat)
+; Nothing says how long this one is, but what is read from its row does say something about it.
+(declare-datatypes ((Shelf 0)) (((shelf (row (Array Int Int)) (length Int)))))
+(declare-const d Shelf)
+(assert (= (select (row d) 1) 5))
+(check-sat)

@@ -4,12 +4,13 @@
 //! they mean. SMT-LIB leaves open what a field gives for a value of another constructor. That
 //! is what a model says about the field as a function.
 
+use std::iter;
 use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::bits::Bits;
-use crate::model::{ArrayValue, Value, default_value, small_sort};
+use crate::model::{ArrayValue, Value, default_value, num_values, small_sort};
 use crate::op::Op;
 use crate::sort::{Sort, SortKind};
 use crate::terms::{Function, Signature, Term, Terms};
@@ -46,6 +47,8 @@ struct Datatype {
     first: usize,
     /// Whether values can have others of the same sort in them.
     is_recursive: bool,
+    /// What [`Terms::depth`] says about it.
+    depth: usize,
 }
 
 /// All datatypes of a store.
@@ -122,6 +125,7 @@ impl Terms {
             let is_recursive = self.leads_to(self.field_sorts(sort), sort);
             self.datatype_mut(sort).is_recursive = is_recursive;
         }
+        self.find_depths(&new);
         let mut open = new;
         while !open.is_empty() {
             let known: Vec<Option<usize>> =
@@ -173,9 +177,9 @@ impl Terms {
 
     /// Give a new datatype the same nature as one of another store has.
     pub(crate) fn finish_like(&mut self, sort: Sort, from: &Terms, original: Sort) {
-        let Datatype { first, is_recursive, .. } = from.datatypes.datatypes[&original];
+        let Datatype { first, is_recursive, depth, .. } = from.datatypes.datatypes[&original];
         let datatype = self.datatype_mut(sort);
-        (datatype.first, datatype.is_recursive) = (first, is_recursive);
+        (datatype.first, datatype.is_recursive, datatype.depth) = (first, is_recursive, depth);
         self.datatypes.unfinished.retain(|&other| other != sort);
     }
 
@@ -217,6 +221,26 @@ impl Terms {
             }
         }
         false
+    }
+
+    /// How many arrays are inside of each other in the values of a sort.
+    pub fn depth(&self, sort: Sort) -> usize {
+        match *self.sort_kind(sort) {
+            SortKind::Array { index, element } => 1 + self.depth(index).max(self.depth(element)),
+            SortKind::Datatype { .. } => self.datatypes.datatypes[&sort].depth,
+            _ => 0,
+        }
+    }
+
+    fn find_depths(&mut self, new: &[Sort]) {
+        let mut sorts: Vec<(Sort, Vec<Sort>)> =
+            new.iter().map(|&sort| (sort, self.sorts_inside(sort))).collect();
+        // Whatever a datatype is made of has fewer sorts inside, so its depth is known first.
+        sorts.sort_by_key(|(_, inside)| inside.len());
+        for (sort, inside) in sorts {
+            let below = inside.into_iter().filter(|&one| !self.leads_to(vec![one], sort));
+            self.datatype_mut(sort).depth = below.map(|one| self.depth(one)).max().unwrap_or(0);
+        }
     }
 
     /// Whether a datatype has arrays in it that lead back to it.
@@ -286,8 +310,8 @@ impl Terms {
         Value::Data(first as u32, args)
     }
 
-    /// Different values of a sort, as many as asked for, or all if there are fewer. For arrays,
-    /// there can be more than these.
+    /// Different values of a sort, as many as asked for, or all if there are fewer. Each element
+    /// of an uninterpreted sort counts, since a model can have as many as it needs.
     pub fn some_values(&self, sort: Sort, most: usize) -> Vec<Value> {
         let mut datatypes = self.sorts_inside(sort);
         datatypes.retain(|&sort| !self.constructors(sort).is_empty());
@@ -415,7 +439,8 @@ impl Terms {
         }
     }
 
-    /// Arrays with the same element everywhere, and then those with another one at one place.
+    /// Arrays with the same element everywhere, then those with another one at one place, and
+    /// then all others if that isn't enough.
     fn some_arrays(
         &self,
         sort: Sort,
@@ -428,8 +453,9 @@ impl Terms {
             let array = ArrayValue::constant(elements[0].clone());
             places.iter().map(move |place| array.store(place.clone(), element.clone()))
         });
+        let all = iter::once_with(|| self.all_arrays(sort, places, elements, most)).flatten();
         let (mut seen, mut found) = (FxHashSet::default(), Vec::new());
-        for array in constants.chain(others) {
+        for array in constants.chain(others).chain(all) {
             if found.len() == most {
                 break;
             }
@@ -437,6 +463,24 @@ impl Terms {
             found.extend(seen.insert(array.clone()).then_some(array));
         }
         found
+    }
+
+    /// All arrays with these elements, up to this many, if there are no places but these. With
+    /// more places than are wanted, one other element is enough to have as many arrays.
+    fn all_arrays(
+        &self,
+        sort: Sort,
+        places: &[Value],
+        elements: &[Value],
+        most: usize,
+    ) -> Vec<ArrayValue> {
+        let SortKind::Array { index, .. } = *self.sort_kind(sort) else { return Vec::new() };
+        if num_values(self, index) != Some(places.len().into()) {
+            return Vec::new();
+        }
+        let choices = combinations(&vec![elements.to_vec(); places.len()], most).into_iter();
+        let entries = choices.map(|choice| places.iter().cloned().zip(choice).collect());
+        entries.map(|entries| ArrayValue { entries, default: elements[0].clone() }).collect()
     }
 }
 
@@ -506,20 +550,26 @@ mod tests {
         assert_eq!(terms.value_term(set, &Value::Element(0)), None);
     }
 
+    fn height(value: &Value) -> usize {
+        let Value::Data(_, args) = value else { return 0 };
+        1 + args.iter().map(height).max().unwrap_or(0)
+    }
+
     /// There is one more number after each round. If trees were made again too, each would have
-    /// two of the last ones in it, and nobody could write down the last of them.
+    /// one of the last ones in it.
     #[test]
     fn values_stay_small_once_there_are_enough() {
         let mut terms = Terms::new();
         let [number, tree] = ["Number", "Tree"].map(|name| terms.new_datatype(name, &[]));
         let next = vec![field("before", number)];
         terms.set_constructors(number, &[("zero".into(), vec![]), ("next".into(), next)]);
-        let node = vec![field("size", number), field("left", tree), field("right", tree)];
+        let node = vec![field("left", tree), field("right", tree), field("size", number)];
         terms.set_constructors(tree, &[("leaf".into(), vec![]), ("node".into(), node)]);
         terms.finish_datatypes().unwrap();
         let values = terms.some_values(tree, 64);
-        let written = values.iter().map(|value| terms.value_term(tree, value).unwrap());
-        assert_eq!(written.collect::<FxHashSet<Term>>().len(), 64);
+        assert_eq!(values.iter().collect::<FxHashSet<&Value>>().len(), 64);
+        let highest = values.iter().map(height).max().unwrap();
+        assert!(highest < 8, "one has {highest} others inside of each other");
     }
 
     #[test]
@@ -580,15 +630,60 @@ mod tests {
         }
     }
 
+    /// What a write to any of these arrays leads to is one of them again.
+    fn check_writes(terms: &Terms, sort: Sort, all: &[Value], index: Sort, element: Sort) {
+        let (places, elements) = (terms.some_values(index, 99), terms.some_values(element, 99));
+        for (array, place) in all.iter().flat_map(|one| places.iter().map(move |at| (one, at))) {
+            for element in &elements {
+                let new = array.as_array().store(place.clone(), element.clone());
+                let new = Value::Array(Arc::new(new.canonical(terms, sort)));
+                assert_eq!(new.as_array().select(place), element);
+                assert!(all.contains(&new), "{new:?} has another form");
+            }
+        }
+    }
+
     #[test]
-    fn arrays_of_few_values_have_one_form() {
+    fn equal_arrays_have_one_form() {
         let mut terms = Terms::new();
-        let color = data(&mut terms, &[&[], &[]]).0;
-        let array = terms.array_sort(color, Sort::BOOL);
-        let [red, blue] = [0, 1].map(|place| Value::Data(place, [].into()));
-        let all = ArrayValue::constant(Value::Bool(true));
-        let none = ArrayValue::constant(Value::Bool(false));
-        let both = none.store(red, Value::Bool(true)).store(blue, Value::Bool(true));
-        assert_eq!(both.canonical(&terms, array), all);
+        let [unit, color] = [1, 3].map(|count| data(&mut terms, &vec![&[][..]; count]).0);
+        let row = terms.array_sort(Sort::BOOL, Sort::BOOL);
+        let colors = terms.array_sort(Sort::BOOL, color);
+        for (index, element, count) in [
+            (color, Sort::BOOL, 8),
+            (row, Sort::BOOL, 16),
+            (row, color, 81),
+            (color, row, 64),
+            (colors, Sort::BOOL, 512),
+            (row, colors, 6561),
+            (Sort::INT, unit, 1),
+        ] {
+            let sort = terms.array_sort(index, element);
+            assert_eq!(num_values(&terms, sort), Some(count.into()));
+            let all = terms.some_values(sort, 10_000);
+            assert_eq!(all.iter().collect::<FxHashSet<&Value>>().len(), count);
+            if count < 1000 && index != Sort::INT {
+                check_writes(&terms, sort, &all, index, element);
+            }
+        }
+    }
+
+    #[test]
+    fn arrays_inside_of_each_other_are_counted() {
+        let mut terms = Terms::new();
+        let numbers = list(&mut terms);
+        let array = terms.array_sort(Sort::INT, numbers);
+        let [forest, tree, bag] =
+            ["Forest", "Tree", "Bag"].map(|name| terms.new_datatype(name, &[]));
+        // The bag comes last here, though all three are declared together.
+        let bags = terms.array_sort(tree, array);
+        let all = [("bag".into(), vec![field("trees", bags)])];
+        terms.set_constructors(bag, &all);
+        let some = vec![field("first", tree), field("rest", forest)];
+        terms.set_constructors(forest, &[("none".into(), vec![]), ("some".into(), some)]);
+        terms.set_constructors(tree, &[("node".into(), vec![field("children", forest)])]);
+        terms.finish_datatypes().unwrap();
+        let depths = [Sort::INT, numbers, array, forest, tree, bags, bag];
+        assert_eq!(depths.map(|sort| terms.depth(sort)), [0, 0, 1, 0, 0, 2, 2]);
     }
 }

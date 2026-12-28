@@ -3,7 +3,7 @@
 use rustc_hash::FxHashMap;
 use zorn_term::{Evaluator, Lemma, Op, Role, Sort, SortKind, Term, Terms, Value, num_values};
 
-use crate::values::{Built, build_values};
+use crate::values::build_values;
 
 /// A class of equal terms of a datatype. In a model of the search, it is an element of the sort.
 pub(crate) type Class = (Sort, u32);
@@ -55,23 +55,24 @@ pub enum Broken {
     Cycle(Vec<[Term; 2]>),
 }
 
-/// The classes of a model.
+/// The classes of a model, for the datatypes of one depth.
 #[derive(Default)]
 struct Found {
+    depth: usize,
     /// In the order in which their first terms came.
     order: Vec<Class>,
     classes: FxHashMap<Class, Known>,
 }
 
 impl Found {
-    /// What is known about the class of a term, if it's of a datatype.
+    /// What is known about the class of a term, if it has one here.
     fn class(
         &mut self,
         terms: &Terms,
         term: Term,
         values: &mut Evaluator<'_>,
     ) -> Option<&mut Known> {
-        let class = class_of(terms, term, values)?;
+        let class = class_of(terms, self.depth, term, values)?;
         let order = &mut self.order;
         Some(self.classes.entry(class).or_insert_with(|| {
             order.push(class);
@@ -99,18 +100,20 @@ impl Found {
     }
 }
 
-/// Look at the classes of a model in which every term has a value, but those of datatypes only
-/// have elements. `unknowns` are all terms that the search gave a value to. Returns the values of
-/// the classes, or what is wrong. That is empty if no values were found.
+/// Look at the datatypes with this depth, in a model that has the values of all arrays in them.
+/// Their own terms only have an element each: the same for equal terms. `unknowns` are all terms
+/// that the search gave a value to, and all arrays. Returns the values of the terms that belong to
+/// these datatypes, or what is wrong. That is empty if no values were found.
 pub fn check_datatypes(
     terms: &Terms,
+    depth: usize,
     unknowns: &[Term],
     values: &mut Evaluator<'_>,
-) -> Result<Built, Vec<Broken>> {
-    let mut found = Found::default();
+) -> Result<Vec<(Term, Value)>, Vec<Broken>> {
+    let mut found = Found { depth, ..Found::default() };
     unknowns.iter().for_each(|&term| found.add(terms, term, values));
-    let Found { order, classes } = found;
-    let mut check = Check { terms, values, classes: &classes, broken: Vec::new() };
+    let Found { order, classes, .. } = found;
+    let mut check = Check { terms, depth, values, classes: &classes, broken: Vec::new() };
     order.iter().for_each(|class| check.class(*class));
     if check.broken.is_empty() {
         check.cycles(&order);
@@ -118,21 +121,30 @@ pub fn check_datatypes(
     if !check.broken.is_empty() {
         return Err(check.broken);
     }
-    build_values(terms, check.values, &order, &classes).ok_or_else(Vec::new)
+    let built = build_values(terms, depth, values, &order, &classes).ok_or_else(Vec::new)?;
+    let value = |&term: &Term| Some((term, built[&class_of(terms, depth, term, values)?].clone()));
+    Ok(unknowns.iter().filter_map(value).collect())
 }
 
-/// The class of a term, if it's of a datatype.
-pub(crate) fn class_of(terms: &Terms, term: Term, values: &mut Evaluator<'_>) -> Option<Class> {
+/// The class of a term, if it's of a datatype with this depth.
+pub(crate) fn class_of(
+    terms: &Terms,
+    depth: usize,
+    term: Term,
+    values: &mut Evaluator<'_>,
+) -> Option<Class> {
     let sort = terms.sort(term);
     let is_data = matches!(terms.sort_kind(sort), SortKind::Datatype { .. });
-    match values.value(term) {
-        Value::Element(number) if is_data => Some((sort, number)),
-        _ => None,
+    if !is_data || terms.depth(sort) != depth {
+        return None;
     }
+    let Value::Element(number) = values.value(term) else { return None };
+    Some((sort, number))
 }
 
 struct Check<'a, 'v, 't> {
     terms: &'a Terms,
+    depth: usize,
     values: &'v mut Evaluator<'t>,
     classes: &'a FxHashMap<Class, Known>,
     broken: Vec<Broken>,
@@ -256,7 +268,9 @@ impl Check<'_, '_, '_> {
                 own.map(|(_, &field)| (None, field)).collect()
             }
         };
-        let class = |(built, part)| Some((built, part, class_of(self.terms, part, self.values)?));
+        let class = |(built, part)| {
+            Some((built, part, class_of(self.terms, self.depth, part, self.values)?))
+        };
         parts.into_iter().filter_map(class).collect()
     }
 

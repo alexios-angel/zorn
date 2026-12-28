@@ -72,7 +72,7 @@ impl ArrayValue {
     /// is the most common element. Only arrays with few places can have more than one form.
     pub fn canonical(self, terms: &Terms, sort: Sort) -> ArrayValue {
         let SortKind::Array { index, .. } = *terms.sort_kind(sort) else { return self };
-        let Some(places) = self.places(terms, index) else { return self };
+        let Some(places) = small_sort(terms, index, 2 * self.entries.len()) else { return self };
         let mut counts: BTreeMap<&Value, usize> = BTreeMap::new();
         for place in &places {
             *counts.entry(self.select(place)).or_default() += 1;
@@ -83,19 +83,6 @@ impl ArrayValue {
         let elements = places.into_iter().map(|place| (place.clone(), self.select(&place).clone()));
         let entries = elements.filter(|(_, element)| *element != default).collect();
         ArrayValue { entries, default }
-    }
-}
-
-impl ArrayValue {
-    /// All places of the array, if it has entries for at least half of them.
-    fn places(&self, terms: &Terms, index: Sort) -> Option<Vec<Value>> {
-        // A search has numbers in place of the values of datatypes. Nobody knows yet which value
-        // a number stands for, so all places are only known when all have an entry.
-        if self.entries.keys().any(|place| matches!(place, Value::Element(_))) {
-            let is_full = num_values(terms, index)? == self.entries.len().into();
-            return is_full.then(|| self.entries.keys().cloned().collect());
-        }
-        small_sort(terms, index, 2 * self.entries.len())
     }
 }
 
@@ -116,7 +103,9 @@ pub(crate) fn small_sort(terms: &Terms, sort: Sort, most: usize) -> Option<Vec<V
             });
             Some(floats.collect())
         }
-        SortKind::Datatype { .. } if num_values(terms, sort)? <= most.into() => {
+        SortKind::Array { .. } | SortKind::Datatype { .. }
+            if num_values(terms, sort)? <= most.into() =>
+        {
             Some(terms.some_values(sort, most))
         }
         _ => None,
@@ -209,6 +198,28 @@ impl Model {
         self.sizes.insert(sort, size);
     }
 
+    /// Make the uninterpreted sorts large enough for all elements that a value has in it.
+    pub fn make_room(&mut self, terms: &Terms, sort: Sort, value: &Value) {
+        let mut open = vec![(sort, value)];
+        while let Some((sort, value)) = open.pop() {
+            match (value, terms.sort_kind(sort)) {
+                (&Value::Element(number), _) => {
+                    self.set_size(sort, self.size(sort).max(number + 1));
+                }
+                (Value::Data(place, args), _) => {
+                    let function = terms.constructors(sort)[*place as usize].function;
+                    open.extend(terms.signature(function).params.iter().copied().zip(&**args));
+                }
+                (Value::Array(array), &SortKind::Array { index, element }) => {
+                    open.push((element, &array.default));
+                    let entries = array.entries.iter();
+                    open.extend(entries.flat_map(|(a, b)| [(index, a), (element, b)]));
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// How many elements an uninterpreted sort has. No sort is empty.
     pub fn size(&self, sort: Sort) -> u32 {
         self.sizes.get(&sort).copied().unwrap_or(1)
@@ -285,17 +296,6 @@ pub fn default_value(terms: &Terms, sort: Sort) -> Value {
     }
 }
 
-/// The same value as a search has it, where an element stands for each value of a datatype.
-pub fn default_element(terms: &Terms, sort: Sort) -> Value {
-    match *terms.sort_kind(sort) {
-        SortKind::Datatype { .. } => Value::Element(0),
-        SortKind::Array { element, .. } => {
-            Value::Array(Arc::new(ArrayValue::constant(default_element(terms, element))))
-        }
-        _ => default_value(terms, sort),
-    }
-}
-
 /// How many values a sort has, unless there is no limit. An uninterpreted sort
 /// can be as large as a formula needs.
 pub fn num_values(terms: &Terms, sort: Sort) -> Option<BigUint> {
@@ -309,10 +309,13 @@ pub fn num_values(terms: &Terms, sort: Sort) -> Option<BigUint> {
         }
         SortKind::Int | SortKind::Real | SortKind::Uninterpreted { .. } => None,
         SortKind::Array { index, element } => {
-            let (index, element) = (num_values(terms, index)?, num_values(terms, element)?);
+            let element = num_values(terms, element)?;
+            if element.is_one() {
+                return Some(element);
+            }
             // Larger numbers only matter for being larger than any count of entries.
-            let index = u32::try_from(&index).ok().filter(|&index| index <= 64)?;
-            Some(element.pow(index))
+            let index = u32::try_from(&num_values(terms, index)?).ok();
+            Some(element.pow(index.filter(|&index| index <= 64)?))
         }
         SortKind::Datatype { .. } if terms.is_recursive(sort) => None,
         SortKind::Datatype { .. } => {

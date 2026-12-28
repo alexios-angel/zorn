@@ -1,91 +1,33 @@
 //! A value for each class, different from those of all other classes.
 
-use std::sync::Arc;
-
 use rustc_hash::{FxHashMap, FxHashSet};
-use zorn_term::{
-    ArrayValue, Evaluator, Sort, SortKind, Term, Terms, Value, combinations, default_value,
-};
+use zorn_term::{Evaluator, Sort, Term, Terms, Value, combinations};
 
-use crate::classes::{Class, Known};
+use crate::classes::{Class, Known, class_of};
 
 /// How often the values are chosen again before giving up.
 const MAX_TRIES: usize = 10_000;
 
 /// The values of the classes.
-#[derive(Default, Debug)]
-pub struct Built {
-    values: FxHashMap<Class, Value>,
-}
-
-impl Built {
-    /// What a term is worth, if the search gave it this value.
-    pub fn value_of(&self, terms: &Terms, term: Term, values: &mut Evaluator<'_>) -> Value {
-        self.real_value(terms, terms.sort(term), &values.value(term))
-    }
-
-    /// A value in which nothing is an element of a datatype any more.
-    fn real_value(&self, terms: &Terms, sort: Sort, value: &Value) -> Value {
-        match (value, terms.sort_kind(sort)) {
-            (Value::Element(number), SortKind::Datatype { .. }) => {
-                let known = self.values.get(&(sort, *number));
-                // An array has a default even if no term is of its element's sort.
-                known.cloned().unwrap_or_else(|| default_value(terms, sort))
-            }
-            (Value::Array(array), &SortKind::Array { index, element }) => {
-                let entries = array.entries.iter().map(|(place, value)| {
-                    let place = self.real_value(terms, index, place);
-                    (place, self.real_value(terms, element, value))
-                });
-                let default = self.real_value(terms, element, &array.default);
-                // An element can turn out to be the default value.
-                let entries = entries.filter(|(_, value)| *value != default).collect();
-                let array = ArrayValue { entries, default };
-                Value::Array(Arc::new(array.canonical(terms, sort)))
-            }
-            _ => value.clone(),
-        }
-    }
-
-    /// The largest element of each uninterpreted sort that the values have in them.
-    pub fn largest_elements(&self, terms: &Terms) -> FxHashMap<Sort, u32> {
-        let mut largest = FxHashMap::default();
-        let all = self.values.iter().map(|(&(sort, _), value)| (sort, value)).collect();
-        for (sort, number) in elements_inside(terms, all) {
-            let known = largest.entry(sort).or_insert(number);
-            *known = number.max(*known);
-        }
-        largest
-    }
-}
-
-/// The elements that these values have in them.
-fn elements_inside(terms: &Terms, mut open: Vec<(Sort, &Value)>) -> Vec<(Sort, u32)> {
-    let mut found = Vec::new();
-    while let Some((sort, value)) = open.pop() {
-        match (value, terms.sort_kind(sort)) {
-            (Value::Data(place, args), _) => {
-                let function = terms.constructors(sort)[*place as usize].function;
-                open.extend(terms.signature(function).params.iter().copied().zip(&**args));
-            }
-            (Value::Array(array), &SortKind::Array { index, element }) => {
-                open.push((element, &array.default));
-                open.extend(array.entries.iter().flat_map(|(a, b)| [(index, a), (element, b)]));
-            }
-            (&Value::Element(number), _) => found.push((sort, number)),
-            _ => {}
-        }
-    }
-    found
-}
+type Built = FxHashMap<Class, Value>;
 
 /// An argument of a constructor in the value of a class.
 #[derive(Debug)]
 enum Part {
-    /// Its value, perhaps with elements of datatypes in it.
     Known(Value),
+    /// It has the value of this class.
+    Class(Class),
     /// Any value will do.
     Free,
+}
+
+impl Part {
+    fn new(terms: &Terms, depth: usize, term: Term, values: &mut Evaluator<'_>) -> Part {
+        match class_of(terms, depth, term, values) {
+            Some(class) => Part::Class(class),
+            None => Part::Known(values.value(term)),
+        }
+    }
 }
 
 /// What the value of a class has to look like.
@@ -100,13 +42,15 @@ struct Shape {
 /// Find values for classes about which nothing is wrong.
 pub(crate) fn build_values(
     terms: &Terms,
+    depth: usize,
     values: &mut Evaluator<'_>,
     order: &[Class],
     classes: &FxHashMap<Class, Known>,
 ) -> Option<Built> {
-    let shapes: Vec<Shape> =
-        order.iter().map(|&class| shape(terms, values, class, &classes[&class])).collect();
-    let sorted = arguments_first(terms, &shapes);
+    let mut part = |term| Part::new(terms, depth, term, values);
+    let shape = |&class: &Class| shape(terms, class, &classes[&class], &mut part);
+    let shapes: Vec<Shape> = order.iter().map(shape).collect();
+    let sorted = arguments_first(&shapes);
     // A chosen value can turn out to be what another class is made of. Then this class gets
     // another one the next time.
     let mut refused: FxHashSet<(Class, Value)> = FxHashSet::default();
@@ -120,10 +64,15 @@ pub(crate) fn build_values(
     None
 }
 
-fn shape(terms: &Terms, values: &mut Evaluator<'_>, class: Class, known: &Known) -> Shape {
+fn shape(
+    terms: &Terms,
+    class: Class,
+    known: &Known,
+    mut part_of: impl FnMut(Term) -> Part,
+) -> Shape {
     if let Some(&(place, term)) = known.built.first() {
-        let args = terms.args(term).iter().map(|&arg| Part::Known(values.value(arg)));
-        return Shape { class, constructors: vec![(place, args.collect())], is_built: true };
+        let args = terms.args(term).iter().map(|&arg| part_of(arg)).collect();
+        return Shape { class, constructors: vec![(place, args)], is_built: true };
     }
     let places: Vec<usize> = match known.place() {
         Some(place) => vec![place],
@@ -135,7 +84,7 @@ fn shape(terms: &Terms, values: &mut Evaluator<'_>, class: Class, known: &Known)
     let mut parts = |place: usize| {
         let count = terms.constructors(class.0)[place].fields.len();
         let part = |number| match known.fields.get(&(place, number)) {
-            Some(&field) => Part::Known(values.value(field)),
+            Some(&field) => part_of(field),
             None => Part::Free,
         };
         (place, (0..count).map(part).collect())
@@ -146,7 +95,7 @@ fn shape(terms: &Terms, values: &mut Evaluator<'_>, class: Class, known: &Known)
 
 /// The classes in an order in which the parts of each one come before it. Those that are parts
 /// of nothing and can be chosen come last, when it's clear which values are taken.
-fn arguments_first<'a>(terms: &Terms, shapes: &'a [Shape]) -> Vec<&'a Shape> {
+fn arguments_first(shapes: &[Shape]) -> Vec<&Shape> {
     let places: FxHashMap<Class, usize> =
         shapes.iter().enumerate().map(|(place, shape)| (shape.class, place)).collect();
     let (built, free): (Vec<usize>, Vec<usize>) =
@@ -160,27 +109,14 @@ fn arguments_first<'a>(terms: &Terms, shapes: &'a [Shape]) -> Vec<&'a Shape> {
             sorted.push(&shapes[place]);
         } else if !std::mem::replace(&mut seen[place], true) {
             open.push((place, true));
-            let inside = classes_inside(terms, &shapes[place]);
-            open.extend(inside.iter().map(|class| (places[class], false)));
+            let parts = shapes[place].constructors.iter().flat_map(|(_, parts)| parts);
+            open.extend(parts.filter_map(|part| match part {
+                Part::Class(class) => Some((places[class], false)),
+                _ => None,
+            }));
         }
     }
     sorted
-}
-
-/// The classes that the known parts of a value have in them.
-fn classes_inside(terms: &Terms, shape: &Shape) -> Vec<Class> {
-    let mut open = Vec::new();
-    for (place, parts) in &shape.constructors {
-        let function = terms.constructors(shape.class.0)[*place].function;
-        let params = terms.signature(function).params.iter();
-        open.extend(params.zip(parts).filter_map(|(&sort, part)| match part {
-            Part::Known(value) => Some((sort, value)),
-            Part::Free => None,
-        }));
-    }
-    let mut found = elements_inside(terms, open);
-    found.retain(|&(sort, _)| matches!(terms.sort_kind(sort), SortKind::Datatype { .. }));
-    found
 }
 
 /// Give each class the first value that nobody else has. An error says which value a class may
@@ -206,7 +142,7 @@ fn choose(
             return Err((!is_built).then_some((other, value)));
         };
         taken.insert((sort, value.clone()), (shape.class, shape.is_built));
-        built.values.insert(shape.class, value);
+        built.insert(shape.class, value);
     }
     Ok(built)
 }
@@ -245,7 +181,8 @@ fn combine(
     let function = terms.constructors(sort)[place].function;
     let params = terms.signature(function).params.iter();
     let part = |(&sort, part): (&Sort, &Part)| match part {
-        Part::Known(value) => vec![built.real_value(terms, sort, value)],
+        Part::Known(value) => vec![value.clone()],
+        Part::Class(class) => vec![built[class].clone()],
         // One of the parts with many values is enough to be different.
         Part::Free => terms.some_values(sort, most),
     };

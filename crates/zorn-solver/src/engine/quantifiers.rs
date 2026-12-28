@@ -178,14 +178,11 @@ impl Engine<Circuits> {
     fn known(&self, terms: &Terms) -> Known {
         let nothing = Model::default();
         let (mut values, arrays) = self.values(terms, &nothing).expect("the model is right");
-        let (model, data) = self.fill_model(terms, &mut values, &arrays);
+        let model = self.fill_model(terms, &mut values, &arrays);
         let mut known = Known { model, ..Known::default() };
-        let all = [&self.unknowns[..], &self.parts.arrays].concat();
-        let used = self.only_relevant(&all);
-        let mut real = Evaluator::new(terms, &nothing);
-        used.iter().for_each(|&term| real.set(term, data.value_of(terms, term, &mut values)));
-        for term in used.into_iter().filter(|&term| !terms.is_quantifier(term)) {
-            known.add(terms, &mut real, term);
+        let all = self.only_relevant(&[&self.unknowns[..], &self.parts.arrays].concat());
+        for term in all.into_iter().filter(|&term| !terms.is_quantifier(term)) {
+            known.add(terms, &mut values, term);
         }
         self.add_quantifiers(&mut known, &mut values);
         known

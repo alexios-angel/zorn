@@ -7,12 +7,12 @@
 
 mod quantifiers;
 mod room;
+mod values;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use zorn_arith::comparison;
-use zorn_array::{Clash, Parts, check_arrays, congruence, difference, wrong_applications};
+use zorn_array::{Parts, difference};
 use zorn_bv::Circuits;
-use zorn_data::{Built, check_datatypes};
 use zorn_euf::shared_equations;
 use zorn_proof::{Context, Proof, Textbook};
 use zorn_rewrite::Facts;
@@ -30,6 +30,7 @@ use crate::theories::Theories;
 use quantifiers::Quantifier;
 pub(crate) use quantifiers::{has_quantifier, work_out};
 pub use room::Room;
+use values::{Builder, Wrong};
 
 /// What a question depends on.
 #[derive(Default)]
@@ -393,37 +394,12 @@ impl<E: Encoder> Engine<E> {
 
     /// Lemmas that are false in the model that the search found.
     fn broken_lemmas(&self, terms: &mut Terms) -> Result<Vec<Lemma>, Reason> {
-        let relevant = self.only_relevant(&self.applications);
-        let nothing = Model::default();
-        let wrong = match self.values(terms, &nothing) {
-            Ok((mut values, _)) => wrong_applications(terms, &relevant, &mut values),
-            Err(clashes) if clashes.is_empty() => {
-                let what = "a constant array that has to be equal to another one at all \
-                            values of a sort";
-                return Err(Reason::Unsupported(what.into()));
-            }
-            Err(clashes) => return Ok(clashes.iter().map(|clash| clash.lemma(terms)).collect()),
-        };
-        if !wrong.is_empty() || !terms.has_datatypes() {
-            return Ok(wrong.into_iter().map(|(a, b)| congruence(terms, a, b)).collect());
-        }
-        let (mut values, _) = self.values(terms, &nothing).expect("the arrays are right");
-        match check_datatypes(terms, &self.unknowns_and_arrays(), &mut values) {
-            Ok(_) => Ok(Vec::new()),
-            Err(broken) if broken.is_empty() => {
-                Err(Reason::Unsupported("datatypes with arrays of few values".into()))
-            }
-            Err(broken) => Ok(broken.iter().map(|one| one.lemma(terms)).collect()),
-        }
+        let wrong = self.values(terms, &Model::default()).err();
+        wrong.map_or(Ok(Vec::new()), |wrong| wrong.lemmas(terms))
     }
 
     fn only_relevant(&self, terms: &[Term]) -> Vec<Term> {
         terms.iter().copied().filter(|&term| self.is_relevant(term)).collect()
-    }
-
-    /// Everything that a field of a datatype can be.
-    fn unknowns_and_arrays(&self) -> Vec<Term> {
-        [self.only_relevant(&self.unknowns), self.only_relevant(&self.parts.arrays)].concat()
     }
 
     fn add_lemma(
@@ -454,35 +430,37 @@ impl<E: Encoder> Engine<E> {
     }
 
     /// An evaluator that knows the values of all unknowns, and the arrays among them, unless
-    /// what is read from arrays contradicts what is written.
+    /// something is wrong with the model.
     fn values<'a>(
         &self,
         terms: &'a Terms,
         nothing: &'a Model,
-    ) -> Result<(Evaluator<'a>, Vec<Term>), Vec<Clash>> {
+    ) -> Result<(Evaluator<'a>, Vec<Term>), Wrong> {
         let mut values = Evaluator::new(terms, nothing);
         let unknowns = self.only_relevant(&self.unknowns);
         let (step, elements) = (self.theories.numbers.step(), self.elements(terms));
         for &unknown in &unknowns {
             values.set(unknown, self.unknown_value(terms, unknown, &step, &elements));
         }
-        let is_name = |&term: &Term| matches!(values.value(term), Value::Element(_));
-        let names = unknowns.into_iter().filter(is_name).collect();
+        let has_name = |&&term: &&Term| terms.has_classes(terms.sort(term));
         let parts = Parts {
             arrays: self.only_relevant(&self.parts.arrays),
             reads: self.only_relevant(&self.parts.reads),
             equations: self.only_relevant(&self.parts.equations),
-            names,
+            names: unknowns.iter().filter(has_name).copied().collect(),
         };
-        let arrays = check_arrays(terms, &parts, &mut values)?;
-        Ok((values, arrays))
+        let unknowns = [unknowns, parts.arrays.clone()].concat();
+        let applications = self.only_relevant(&self.applications);
+        let mut builder = Builder { values, parts, unknowns, applications, free: Vec::new() };
+        builder.build()?;
+        Ok((builder.values, builder.free))
     }
 
     /// The model that the search found.
     pub(crate) fn model(&self, terms: &Terms) -> Model {
         let nothing = Model::default();
         let (mut values, arrays) = self.values(terms, &nothing).expect("the model is right");
-        self.fill_model(terms, &mut values, &arrays).0
+        self.fill_model(terms, &mut values, &arrays)
     }
 
     /// The elements of uninterpreted sorts: one for each class of equal terms.
@@ -500,47 +478,33 @@ impl<E: Encoder> Engine<E> {
         elements
     }
 
-    /// The values of datatypes, in place of the elements that the search has for them.
-    fn data(&self, terms: &Terms, values: &mut Evaluator<'_>) -> Built {
-        if !terms.has_datatypes() {
-            return Built::default();
-        }
-        check_datatypes(terms, &self.unknowns_and_arrays(), values).expect("the model is right")
-    }
-
-    /// The model in which the unknowns and these arrays have these values, and the values that
-    /// it has for datatypes.
-    fn fill_model(
-        &self,
-        terms: &Terms,
-        values: &mut Evaluator<'_>,
-        arrays: &[Term],
-    ) -> (Model, Built) {
+    /// The model in which the unknowns and these arrays have these values.
+    fn fill_model(&self, terms: &Terms, values: &mut Evaluator<'_>, arrays: &[Term]) -> Model {
         let mut model = Model::default();
         for (sort, size) in self.elements(terms).sizes {
             if !matches!(terms.sort_kind(sort), SortKind::Datatype { .. }) {
                 model.set_size(sort, size);
             }
         }
-        let data = self.data(terms, values);
-        for (sort, largest) in data.largest_elements(terms) {
-            model.set_size(sort, model.size(sort).max(largest + 1));
-        }
-        let mut real_value = |term| data.value_of(terms, term, values);
         for unknown in self.only_relevant(&self.unknowns).into_iter().chain(arrays.iter().copied())
         {
+            let value = values.value(unknown);
+            if matches!(value, Value::Data(..)) {
+                model.make_room(terms, terms.sort(unknown), &value);
+            }
             let function = terms.function(unknown).filter(|&one| !terms.is_defined(one));
             let Some(function) = function else { continue };
-            let args: Vec<Value> = terms.args(unknown).iter().map(|&arg| real_value(arg)).collect();
+            let args: Vec<Value> =
+                terms.args(unknown).iter().map(|&arg| values.value(arg)).collect();
             if !is_in_value(terms, function, &args) {
-                model.set(terms, function, args, real_value(unknown));
+                model.set(terms, function, args, value);
             }
         }
         // Then fewer instances of the quantifiers are false.
         if !self.quantifiers.is_empty() {
             model.use_common_defaults();
         }
-        (model, data)
+        model
     }
 }
 

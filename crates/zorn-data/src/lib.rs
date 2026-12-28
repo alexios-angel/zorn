@@ -11,4 +11,3 @@ mod classes;
 mod values;
 
 pub use classes::{Broken, check_datatypes};
-pub use values::Built;
