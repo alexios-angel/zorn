@@ -550,6 +550,23 @@ mod tests {
         assert_eq!(terms.value_term(set, &Value::Element(0)), None);
     }
 
+    /// The elements are fields, a place in an array, what is there, and what is everywhere else.
+    /// The highest number is neither the first one nor the last.
+    #[test]
+    fn a_model_has_room_for_every_element_in_a_value() {
+        use Value::Element;
+        let mut terms = Terms::new();
+        let sorts = ["U", "V", "W"].map(|name| terms.uninterpreted_sort(name, &[]));
+        let row = terms.array_sort(sorts[1], sorts[2]);
+        let (sort, finished) = data(&mut terms, &[&[sorts[0], sorts[0], row, sorts[0]]]);
+        assert_eq!(finished, Ok(()));
+        let array = ArrayValue::constant(Element(2)).store(Element(5), Element(1));
+        let fields = [Element(3), Element(4), Value::Array(array.into()), Element(3)];
+        let mut model = Model::default();
+        model.make_room(&terms, sort, &Value::Data(0, fields.into()));
+        assert_eq!(sorts.map(|sort| model.size(sort)), [5, 6, 3]);
+    }
+
     fn height(value: &Value) -> usize {
         let Value::Data(_, args) = value else { return 0 };
         1 + args.iter().map(height).max().unwrap_or(0)
