@@ -62,6 +62,8 @@ pub(crate) struct Entry {
     pub(crate) is_open: bool,
     /// Whether this waits in [`Numbers::changed`].
     pub(crate) is_changed: bool,
+    /// The last search for a point that repaired this number, and how often it did.
+    pub(crate) repairs: (u64, u32),
 }
 
 /// A literal that is true if a number is at most `upper`, and false if it is at least `lower`.
@@ -106,6 +108,8 @@ pub struct Numbers {
     pub(crate) reasons: Vec<Lit>,
     /// Unknowns that may be outside of their bounds. The lowest one comes first.
     pub(crate) open: BinaryHeap<Reverse<Unknown>>,
+    /// How many searches for a point there were.
+    pub(crate) num_searches: u64,
     /// Unknowns with new bounds, which can decide comparisons.
     pub(crate) changed: Vec<Unknown>,
     /// Rows with such unknowns, and for each row whether it is one of them.
@@ -137,6 +141,7 @@ impl Numbers {
             atoms: Vec::new(),
             is_open: false,
             is_changed: false,
+            repairs: (0, 0),
         });
         Unknown(self.entries.len() as Place - 1)
     }

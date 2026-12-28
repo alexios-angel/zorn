@@ -9,9 +9,10 @@ use crate::bounds::{Numbers, Side, Unknown};
 use crate::point::Point;
 use crate::table::Place;
 
-/// After this many exchanges, always take the first number that helps. That is slower, but
-/// it can't go in circles (Bland, "New Finite Pivoting Rules for the Simplex Method", 1977).
-const PATIENCE: usize = 500;
+/// A number that has to be repaired more often than this in one search for a point takes the
+/// first number that helps from then on. That is slower, but it can't go in circles (Bland,
+/// "New Finite Pivoting Rules for the Simplex Method", 1977). cvc5 counts in the same way.
+const PATIENCE: u32 = 1;
 
 impl Numbers {
     /// Remember a number that may be outside of its bounds.
@@ -38,21 +39,30 @@ impl Numbers {
 
     /// Bring every number within its bounds, or say which bounds make that impossible.
     pub(crate) fn repair(&mut self, budget: &mut Budget) -> Result<(), Halt> {
-        let mut count = 0;
+        self.num_searches += 1;
         while let Some(Reverse(unknown)) = self.open.pop() {
             self.entry_mut(unknown).is_open = false;
             let Some(row) = self.entry(unknown).row else { continue };
             let Some(side) = self.broken_side(unknown) else { continue };
-            let Some(helper) = self.helper(row, side, count > PATIENCE) else {
+            let is_circling = self.count_repair(unknown) > PATIENCE;
+            let Some(helper) = self.helper(row, side, is_circling) else {
                 self.look_at(unknown);
                 return Err(Halt::Conflict(self.why_stuck(row, side)));
             };
-            count += 1;
             let bound = self.bound(unknown, side).expect("it is broken").point.clone();
             let steps = self.exchange(row, helper, &bound);
             budget.spend(steps as u64, || self.bytes()).map_err(Halt::Limit)?;
         }
         Ok(())
+    }
+
+    /// Count one more repair of a number. Returns how many there are in this search.
+    fn count_repair(&mut self, unknown: Unknown) -> u32 {
+        let search = self.num_searches;
+        let (last, count) = &mut self.entry_mut(unknown).repairs;
+        *count = if *last == search { *count + 1 } else { 1 };
+        *last = search;
+        *count
     }
 
     /// The side on which a number is outside of its bounds.
@@ -69,8 +79,8 @@ impl Numbers {
         if factor.is_negative() { side } else { side.other() }
     }
 
-    /// A number in the row that can still move the way that is needed. One that few rows
-    /// depend on is cheap to exchange.
+    /// A number in the row that can still move the way that is needed. One without bounds never
+    /// has to come back, and one that few rows depend on is cheap to exchange.
     fn helper(&self, row: Place, side: Side, first: bool) -> Option<Unknown> {
         // The number of the row itself is too far already, so this never finds it.
         let can_move = |&(unknown, blocked): &(Unknown, Side)| {
@@ -83,9 +93,12 @@ impl Numbers {
             .map(|part| (Unknown(part.column), Numbers::blocked_side(&part.factor, side)))
             .filter(can_move)
             .map(|(unknown, _)| unknown)
-            .min_by_key(|unknown| {
-                let users = self.table.columns[unknown.0 as usize].len();
-                (if first { 0 } else { users }, *unknown)
+            .min_by_key(|&unknown| {
+                if first {
+                    return (false, 0, unknown);
+                }
+                let has_bounds = self.entry(unknown).bounds.iter().any(Option::is_some);
+                (has_bounds, self.table.columns[unknown.0 as usize].len(), unknown)
             })
     }
 

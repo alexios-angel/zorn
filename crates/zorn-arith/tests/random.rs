@@ -345,6 +345,58 @@ fn searches_agree_with_elimination() {
     assert!(conflicts > 1000 && models > 1000, "{conflicts} {models}");
 }
 
+/// Eight digits, and limits for sums of three of them.
+fn digits(random: &mut Random) -> Search {
+    let mut numbers = Numbers::default();
+    let unknowns: Vec<Unknown> = (0..8).map(|_| numbers.add(true)).collect();
+    let mut search = Search { numbers, unknowns, inequalities: vec![], trail: vec![] };
+    let mut add = |parts: [(usize, i64); 3], number: i64| {
+        let mut factors = vec![Rational::ZERO; 8];
+        parts.iter().for_each(|&(place, factor)| factors[place] = factor.into());
+        let limit = Limit { number: number.into(), is_strict: false };
+        search.add(Inequality { factors, limit });
+    };
+    for digit in 0..8 {
+        [9, -1].iter().for_each(|&number| add([(digit, 1); 3], number));
+    }
+    for _ in 0..100 {
+        let factor = |random: &mut Random| [1, -1, 2, -3, 10, -9][random.below(6)];
+        add([0; 3].map(|_| (random.below(8), factor(random))), random.below(9) as i64 - 4);
+    }
+    (0..16).for_each(|index| search.assign(Lit::new(Var::new(index), index % 2 == 0), 0));
+    search
+}
+
+/// Decide and go back many times. A single step must not take long.
+fn wander(mut search: Search, random: &mut Random) {
+    let mut level = 0;
+    for _ in 0..600 {
+        level += 1;
+        search.decide(random, level);
+        let mut implied = Vec::new();
+        let budget = &mut Budget::unlimited().with_steps(250_000);
+        match search.numbers.propagate(&mut implied, budget) {
+            Ok(()) => implied.into_iter().for_each(|lit| search.assign(lit, level)),
+            Err(Halt::Limit(_)) => panic!("it goes in circles"),
+            Err(Halt::Conflict(_)) => {
+                level -= 1 + random.below(3.min(level as usize)) as u32;
+                search.backtrack(level);
+            }
+        }
+    }
+}
+
+/// Where many sums meet in one point, a careless choice of the numbers that are exchanged goes
+/// in circles.
+#[test]
+fn one_more_bound_takes_few_steps() {
+    let mut random = Random(77);
+    for _ in 0..24 {
+        let search = digits(&mut random);
+        wander(search, &mut random);
+    }
+}
+
 /// Bounds decide other comparisons of the same number, also for a second time.
 #[test]
 fn bounds_decide_comparisons() {
