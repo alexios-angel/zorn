@@ -238,9 +238,11 @@ def main() -> None:
     parser.add_argument("--count", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=0, help="the first seed")
     parser.add_argument("--theories", default=",".join(THEORIES), help="such as bv,horn")
+    parser.add_argument("--option", action="append", default=[], help="for zorn, like threads=3")
     parser.add_argument("--jobs", type=int, default=5)
     parser.add_argument("--keep", type=Path, default=RELEASE.parent / "fuzz")
     options = parser.parse_args()
+    ZORN.extend(options.option)
     judges = found_judges()
     if not judges:
         sys.exit("none of the other solvers is on the PATH")
