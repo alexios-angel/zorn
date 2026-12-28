@@ -134,6 +134,7 @@ class Solver:
         seconds: float | None = None,
         steps: int | None = None,
         megabytes: int | None = None,
+        threads: int | None = None,
         cores: bool = False,
         priority: Literal["lex", "box", "pareto"] = "lex",
         horn: bool = False,
@@ -144,6 +145,7 @@ class Solver:
         seconds: float | None = None,
         steps: int | None = None,
         megabytes: int | None = None,
+        threads: int | None = None,
     ) -> None: ...
     def set_priority(self, priority: Literal["lex", "box", "pareto"]) -> None: ...
     def add(self, *formulas: TermLike) -> None: ...

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
@@ -330,7 +331,21 @@ class Statistics:
 
 
 # What Z3 calls a limit, with the name in `zorn` and how many of Z3's units make one of Zorn's.
-LIMITS = {"timeout": ("seconds", 1000), "rlimit": ("steps", 1), "max_memory": ("megabytes", 1)}
+LIMITS = {
+    "timeout": ("seconds", 1000),
+    "rlimit": ("steps", 1),
+    "max_memory": ("megabytes", 1),
+    "threads": ("threads", 1),
+}
+
+# What `set_option` said about threads. New solvers start with it.
+_threads = {"threads": 1, "parallel.enable": 0, "parallel.threads.max": 10_000}
+
+
+def _default_threads() -> int:
+    if _threads["parallel.enable"]:
+        return min(os.cpu_count() or 1, _threads["parallel.threads.max"])
+    return _threads["threads"]
 
 
 class Solver(Shown):
@@ -340,7 +355,7 @@ class Solver(Shown):
 
     def __init__(self) -> None:
         """Start without a formula."""
-        self._limits: dict[str, Any] = {}
+        self._limits: dict[str, Any] = {"threads": _default_threads()}
         self.reset()
 
     def reset(self) -> None:
@@ -352,7 +367,9 @@ class Solver(Shown):
         self._levels: list[int] = []
 
     def set(self, *args: Any, **keys: Any) -> None:
-        """Change a limit: `timeout` in milliseconds, `rlimit` or `max_memory` in megabytes."""
+        """Change a limit: `timeout` in milliseconds, `rlimit` or `max_memory` in megabytes. With
+        `threads`, that many work on a question that takes long.
+        """
         settings = dict(zip(args[::2], args[1::2], strict=True)) | keys
         for name, value in settings.items():
             name = str(name).lstrip(":")
@@ -611,13 +628,16 @@ def print_matrix(m: Any) -> None:
 
 
 def set_option(*args: Any, **kws: Any) -> None:
-    """Change how much is printed, such as `max_depth`."""
+    """Change how much is printed, such as `max_depth`, or how many threads new solvers use."""
     for name, value in (dict(zip(args[::2], args[1::2], strict=True)) | kws).items():
         if name in ("verbose", "relevancy"):
             continue  # What Z3 says about its work, and how it searches.
-        if name not in options:
-            refuse(f"there is no option {name!r} here. There are: {', '.join(options)}")
-        options[name] = int(value)
+        name = name.removeprefix("smt.").removeprefix("sat.")
+        known = _threads if name in _threads else options
+        if name not in known:
+            names = ", ".join([*options, *_threads])
+            refuse(f"there is no option {name!r} here. There are: {names}")
+        known[name] = int(value)
 
 
 set_param = set_option

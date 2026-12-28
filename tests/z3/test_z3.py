@@ -380,6 +380,32 @@ def test_limits():
     assert "time" in solver.reason_unknown()
 
 
+def test_threads():
+    x, y = z3.BitVecs("x y", 64)
+
+    def copies():
+        solver = z3.Solver()
+        solver.add(x * y == 1000000007 * 1000000009, z3.UGT(x, 1), z3.ULT(x, y), y < 2**32)
+        solver.set(rlimit=50_000)
+        solver.check()
+        statistics = solver.statistics()
+        return solver, statistics.get_key_value("copies")
+
+    assert copies()[1] == 0
+    z3.set_param("smt.threads", 2)
+    solver, count = copies()
+    assert count == 2
+    solver.set("threads", 3)
+    solver.check()
+    assert solver.statistics().get_key_value("copies") == 5
+    z3.set_param("parallel.threads.max", 1)
+    z3.set_param("parallel.enable", True)
+    assert copies()[1] == 0
+    z3.set_param(**{"parallel.enable": False, "threads": 1, "parallel.threads.max": 10_000})
+    with pytest.raises(z3.Z3Exception, match="there is no option 'thread'"):
+        z3.set_param("thread", 1)
+
+
 REFUSED = {
     "a formula as a truth value": (lambda x: bool(x < 1), "concrete Boolean"),
     "two widths": (lambda x: x + z3.BitVec("w", 9), "sort"),

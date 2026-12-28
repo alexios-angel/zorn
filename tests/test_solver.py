@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -211,18 +212,38 @@ def test_the_memory_has_a_limit():
     assert "memory" in solver.check().reason
 
 
-def test_the_same_steps_lead_to_the_same_place():
+@pytest.mark.parametrize("threads", [None, 3])
+def test_the_same_steps_lead_to_the_same_place(threads):
     def look():
-        solver = Solver(steps=20000)
+        solver = Solver(steps=20000, threads=threads)
         solver.add(*HARD)
         return str(solver.check()), solver.statistics
 
     assert look() == look()
+    assert look()[1]["copies"] == (threads or 0)
 
 
-def test_another_thread_can_cancel():
+def test_several_threads_ask_at_once():
+    """Each question has threads of its own, and none of them waits for Python."""
+
+    def ask(number):
+        solver = Solver(threads=2)
+        solver.add(number == A * B, A.ugt(1), B.ugt(A), B.ult(1000))
+        model = solver.check().model
+        return model[A] * model[B]
+
+    numbers = [7 * 11, 13 * 17, 19 * 23, 29 * 31]
+    with ThreadPoolExecutor() as pool:
+        assert list(pool.map(ask, numbers)) == numbers
+    solver = Solver()
+    with pytest.raises(ValueError, match="at least one"):
+        solver.limit(threads=0)
+
+
+@pytest.mark.parametrize("threads", [None, 3])
+def test_another_thread_can_cancel(threads):
     """The other thread only runs if the question doesn't keep Python to itself."""
-    solver = Solver(seconds=30)
+    solver = Solver(seconds=30, threads=threads)
     solver.add(*HARD)
     solver.cancel()  # This changes nothing, because no question runs.
     refused = []
@@ -242,8 +263,9 @@ def test_another_thread_can_cancel():
     assert solver.check(False).unsat
 
 
-def test_ctrl_c_stops_a_question():
-    solver = Solver(seconds=30)
+@pytest.mark.parametrize("threads", [None, 3])
+def test_ctrl_c_stops_a_question(threads):
+    solver = Solver(seconds=30, threads=threads)
     solver.add(*HARD)
     timer = threading.Timer(0.2, os.kill, [os.getpid(), signal.SIGINT])
     timer.start()

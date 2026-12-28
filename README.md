@@ -297,6 +297,7 @@ Beside those a Python `float` is refused, because it isn't exact.
 - `with solver.scope():` takes back what was added inside.
 - `Solver(seconds=2, steps=10**6, megabytes=500)` sets limits. The same question with the same number of
   steps always gets the same answer.
+- `Solver(threads=4)` lets four threads search together when a question takes long.
 - Ctrl-C stops a question, and so does `solver.cancel()` in another thread.
 - `ForAll([x, y], formula)` and `Exists(x, formula)` speak of all values of constants, and
   `patterns=[f(x)]` says which terms to look for.

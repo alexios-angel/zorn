@@ -20,7 +20,10 @@ use crate::term::{Arg, PyTerm, fit};
 
 /// Formulas that have to be true together, and questions about them.
 ///
-/// The limits hold for each question. `cores` makes the answer `unsat` tell which formulas
+/// The limits hold for each question. If one takes long, so many `threads` work on it together.
+/// The same number always leads to the same answer.
+///
+/// `cores` makes the answer `unsat` tell which formulas
 /// contradict each other, which costs some speed.
 ///
 /// With goals, the model is the best one. If there are many, `priority` says what counts:
@@ -216,10 +219,18 @@ impl Session {
 }
 
 /// The limits that Python's numbers stand for.
-fn limits(seconds: Option<f64>, steps: Option<u64>, megabytes: Option<usize>) -> PyResult<Limits> {
+fn limits(
+    seconds: Option<f64>,
+    steps: Option<u64>,
+    megabytes: Option<usize>,
+    threads: Option<usize>,
+) -> PyResult<Limits> {
+    if threads == Some(0) {
+        return Err(PyValueError::new_err("at least one of the threads is needed, not 0"));
+    }
     let time = seconds.map(Duration::try_from_secs_f64).transpose();
     let time = time.map_err(|error| PyValueError::new_err(format!("seconds: {error}")))?;
-    Ok(Limits { steps, time, bytes: megabytes.map(|megabytes| megabytes << 20), threads: None })
+    Ok(Limits { steps, time, bytes: megabytes.map(|megabytes| megabytes << 20), threads })
 }
 
 impl PySolver {
@@ -350,18 +361,20 @@ fn formulas(py: Python<'_>, args: &[Arg]) -> PyResult<Vec<Term>> {
 #[pymethods]
 impl PySolver {
     #[new]
-    #[pyo3(signature = (*, seconds = None, steps = None, megabytes = None, cores = false, priority = "lex", horn = false))]
+    #[pyo3(signature = (*, seconds = None, steps = None, megabytes = None, threads = None, cores = false, priority = "lex", horn = false))]
+    #[allow(clippy::too_many_arguments, reason = "Python passes them by name")]
     fn new(
         seconds: Option<f64>,
         steps: Option<u64>,
         megabytes: Option<usize>,
+        threads: Option<usize>,
         cores: bool,
         priority: &str,
         horn: bool,
     ) -> PyResult<PySolver> {
         let mut optimizer = Optimizer::default();
         optimizer.set_priority(read_priority(priority)?);
-        let limits = Mutex::new(limits(seconds, steps, megabytes)?);
+        let limits = Mutex::new(limits(seconds, steps, megabytes, threads)?);
         let signals = Arc::<Signals>::default();
         let mut solver = Solver::new();
         solver.set_interrupt({
@@ -382,14 +395,15 @@ impl PySolver {
     }
 
     /// Change the limits for the questions from now on. One that isn't named is gone.
-    #[pyo3(signature = (*, seconds = None, steps = None, megabytes = None))]
+    #[pyo3(signature = (*, seconds = None, steps = None, megabytes = None, threads = None))]
     fn limit(
         &self,
         seconds: Option<f64>,
         steps: Option<u64>,
         megabytes: Option<usize>,
+        threads: Option<usize>,
     ) -> PyResult<()> {
-        *lock(&self.limits) = limits(seconds, steps, megabytes)?;
+        *lock(&self.limits) = limits(seconds, steps, megabytes, threads)?;
         Ok(())
     }
 
