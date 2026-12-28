@@ -235,11 +235,12 @@ impl Terms {
     fn find_depths(&mut self, new: &[Sort]) {
         let mut sorts: Vec<(Sort, Vec<Sort>)> =
             new.iter().map(|&sort| (sort, self.sorts_inside(sort))).collect();
-        // Whatever a datatype is made of has fewer sorts inside, so its depth is known first.
+        // Whatever a datatype is made of has fewer sorts inside, so its depth is known first. Those
+        // that are made of each other have the same ones, and the first of them finds all arrays.
         sorts.sort_by_key(|(_, inside)| inside.len());
         for (sort, inside) in sorts {
-            let below = inside.into_iter().filter(|&one| !self.leads_to(vec![one], sort));
-            self.datatype_mut(sort).depth = below.map(|one| self.depth(one)).max().unwrap_or(0);
+            let depths = inside.into_iter().map(|one| self.depth(one));
+            self.datatype_mut(sort).depth = depths.max().unwrap_or(0);
         }
     }
 
@@ -690,17 +691,21 @@ mod tests {
         let mut terms = Terms::new();
         let numbers = list(&mut terms);
         let array = terms.array_sort(Sort::INT, numbers);
-        let [forest, tree, bag] =
-            ["Forest", "Tree", "Bag"].map(|name| terms.new_datatype(name, &[]));
-        // The bag comes last here, though all three are declared together.
+        let [shelf, forest, tree, bag] =
+            ["Shelf", "Forest", "Tree", "Bag"].map(|name| terms.new_datatype(name, &[]));
+        // All four are declared together, and each one before those that it is made of.
+        let row = terms.array_sort(Sort::INT, bag);
+        terms.set_constructors(shelf, &[("shelf".into(), vec![field("bags", row)])]);
         let bags = terms.array_sort(tree, array);
-        let all = [("bag".into(), vec![field("trees", bags)])];
-        terms.set_constructors(bag, &all);
+        terms.set_constructors(bag, &[("bag".into(), vec![field("trees", bags)])]);
         let some = vec![field("first", tree), field("rest", forest)];
         terms.set_constructors(forest, &[("none".into(), vec![]), ("some".into(), some)]);
         terms.set_constructors(tree, &[("node".into(), vec![field("children", forest)])]);
         terms.finish_datatypes().unwrap();
-        let depths = [Sort::INT, numbers, array, forest, tree, bags, bag];
-        assert_eq!(depths.map(|sort| terms.depth(sort)), [0, 0, 1, 0, 0, 2, 2]);
+        assert_eq!(
+            [Sort::INT, numbers, array, forest, tree, bags, bag, row, shelf]
+                .map(|sort| terms.depth(sort)),
+            [0, 0, 1, 0, 0, 2, 2, 3, 3]
+        );
     }
 }
