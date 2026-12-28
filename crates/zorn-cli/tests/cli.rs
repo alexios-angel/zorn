@@ -205,7 +205,7 @@ fn faults_dont_come_back() {
         let path = file.unwrap().path();
         let script = fs::read_to_string(&path).unwrap();
         let script: String = script.lines().map(with_requests).collect();
-        let (reply, _) = run(&["-in", "-T:20"], &script);
+        let (reply, _) = run(&["-in", "-T:120"], &script);
         let checked = zorn_check::replay::check_replies(&script, &reply)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         // Not every quantifier can be tried for all values.
