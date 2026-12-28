@@ -64,9 +64,14 @@ def limit_memory() -> None:
 
 
 def command(solver: str, path: Path, logic: str) -> list[str]:
-    """How to start a solver. Golem has to know which kind of numbers it will read."""
-    numbers = ["QF_LRA" if "LRA" in logic else "QF_LIA"] if solver == "golem" else []
-    return [*COMMANDS[solver], *numbers, str(path)]
+    """How to start a solver. Golem has to know which kind of numbers it will read, and cvc5
+    solves more files with quantifiers when it is told not to give up early."""
+    extra = []
+    if solver == "golem":
+        extra = ["QF_LRA" if "LRA" in logic else "QF_LIA"]
+    elif solver == "cvc5" and not logic.startswith("QF_"):
+        extra = ["--full-saturate-quant"]
+    return [*COMMANDS[solver], *extra, str(path)]
 
 
 def execute(solver: str, path: Path, logic: str) -> tuple[list[str], int, float, int]:

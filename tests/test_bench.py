@@ -33,6 +33,12 @@ def test_one_missing_answer_spoils_a_file(
     assert bench.outcome(answers, "su", code, is_late=is_late) == word
 
 
+@pytest.mark.parametrize(("logic", "is_thorough"), [("UF", True), ("QF_UF", False)])
+def test_cvc5_searches_thoroughly_for_quantifiers(logic: str, is_thorough: bool) -> None:
+    command = bench.command("cvc5", Path("a.smt2"), logic)
+    assert ("--full-saturate-quant" in command) == is_thorough
+
+
 def test_a_file_that_is_not_solved_counts_twice_the_limit() -> None:
     row = {"answers": "s", "expected": "s", "peak_mb": 7, "wrong": 0}
     solved, late = row | {"result": "solved", "seconds": 2}, row | {"result": "timeout"}
