@@ -410,7 +410,7 @@ impl<E: Encoder> Engine<E> {
             return Ok(wrong.into_iter().map(|(a, b)| congruence(terms, a, b)).collect());
         }
         let (mut values, _) = self.values(terms, &nothing).expect("the arrays are right");
-        match check_datatypes(terms, &self.only_relevant(&self.unknowns), &mut values) {
+        match check_datatypes(terms, &self.unknowns_and_arrays(), &mut values) {
             Ok(_) => Ok(Vec::new()),
             Err(broken) if broken.is_empty() => {
                 Err(Reason::Unsupported("datatypes with arrays of few values".into()))
@@ -421,6 +421,11 @@ impl<E: Encoder> Engine<E> {
 
     fn only_relevant(&self, terms: &[Term]) -> Vec<Term> {
         terms.iter().copied().filter(|&term| self.is_relevant(term)).collect()
+    }
+
+    /// Everything that a field of a datatype can be.
+    fn unknowns_and_arrays(&self) -> Vec<Term> {
+        [self.only_relevant(&self.unknowns), self.only_relevant(&self.parts.arrays)].concat()
     }
 
     fn add_lemma(
@@ -502,8 +507,7 @@ impl<E: Encoder> Engine<E> {
         if !terms.has_datatypes() {
             return Built::default();
         }
-        let unknowns = self.only_relevant(&self.unknowns);
-        check_datatypes(terms, &unknowns, values).expect("the model is right")
+        check_datatypes(terms, &self.unknowns_and_arrays(), values).expect("the model is right")
     }
 
     /// The model in which the unknowns and these arrays have these values, and the values that

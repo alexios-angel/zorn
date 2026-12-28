@@ -418,6 +418,9 @@ class Writer:
         self.rng = random.Random(seed)
         rng = self.rng
         names = [name for name in theories if rng.random() < 0.8]
+        if rng.random() < 0.3:
+            # Then datatypes can hold arrays, instead of the other way around.
+            names.sort(key=lambda name: name == "data")
         self.has_functions = "uf" in names
         self.has_quantifiers = "quant" in names
         self.has_names = rng.random() < 0.5
