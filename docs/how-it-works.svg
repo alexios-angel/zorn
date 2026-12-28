@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 476" role="img" aria-labelledby="title text" font-family="Inter, 'Segoe UI', 'Noto Sans', 'Helvetica Neue', Arial, sans-serif">
+  <title id="title">How Zorn finds an answer</title>
+  <desc id="text">Your question is rewritten with a table of rules. Bit-vectors and floats become circuits, and theories know about equality and numbers. Both take part in the search. A contradiction means unsat, with a proof. A model is looked at more closely: if arrays, datatypes or quantifiers are wrong in it, the search learns a lemma and goes on. If the model is right, the answer is sat, with the model.</desc>
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a0f1f"/>
+      <stop offset="1" stop-color="#1b1440"/>
+    </linearGradient>
+    <linearGradient id="neon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5eead4"/>
+      <stop offset="0.5" stop-color="#818cf8"/>
+      <stop offset="1" stop-color="#f472b6"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-60%" width="180%" height="220%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <marker id="tip" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M1 1 9 5 1 9" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="lemma-tip" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M1 1 9 5 1 9" fill="none" stroke="#c4b5fd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect width="880" height="476" rx="18" fill="url(#night)"/>
+
+  <g fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round" marker-end="url(#tip)">
+    <path d="M322 58H420"/>
+    <path d="M488 92C470 118 380 112 336 138"/>
+    <path d="M552 92C566 112 590 116 602 138"/>
+    <path d="M306 212C330 240 356 240 384 264"/>
+    <path d="M590 212C566 240 530 242 502 264" marker-start="url(#tip)"/>
+    <path d="M530 292H650"/>
+    <path d="M350 306H214"/>
+    <path d="M750 346V392"/>
+  </g>
+  <path d="M652 326C612 356 556 356 516 332" fill="none" stroke="#c4b5fd" stroke-width="1.8" stroke-linecap="round" marker-end="url(#lemma-tip)"/>
+
+  <g fill="#121a36" stroke="#475569" stroke-width="1.5">
+    <rect x="152" y="34" width="168" height="48" rx="24"/>
+    <rect x="424" y="24" width="192" height="68" rx="12"/>
+    <rect x="196" y="142" width="200" height="70" rx="12"/>
+    <rect x="504" y="142" width="200" height="70" rx="12"/>
+    <rect x="654" y="256" width="192" height="90" rx="12"/>
+  </g>
+  <path d="M380 262H500L530 306 500 350H380L350 306Z" fill="none" stroke="url(#neon)" stroke-width="7" filter="url(#glow)" opacity="0.9"/>
+  <path d="M380 262H500L530 306 500 350H380L350 306Z" fill="#121a36" stroke="url(#neon)" stroke-width="2.5" stroke-linejoin="round"/>
+  <rect x="34" y="276" width="176" height="60" rx="30" fill="#3b1430" stroke="#f472b6" stroke-width="1.8"/>
+  <rect x="662" y="396" width="176" height="56" rx="28" fill="#0d3330" stroke="#5eead4" stroke-width="1.8"/>
+
+  <g fill="#f1f5f9" font-size="17" font-weight="600" text-anchor="middle">
+    <text x="236" y="64">Your question</text>
+    <text x="520" y="54">Rewrite</text>
+    <text x="296" y="172">Circuits</text>
+    <text x="604" y="172">Theories</text>
+    <text x="440" y="313" font-size="21">Search</text>
+    <text x="750" y="286">Look closer</text>
+    <text x="122" y="303" fill="#f9a8d4">unsat</text>
+    <text x="750" y="421" fill="#5eead4">sat</text>
+  </g>
+  <g fill="#a9b4c8" font-size="14" text-anchor="middle">
+    <text x="520" y="76">with a table of rules</text>
+    <text x="296" y="195">for bit-vectors and floats</text>
+    <text x="604" y="195">for equality and numbers</text>
+    <text x="750" y="308">at arrays, datatypes</text>
+    <text x="750" y="327">and quantifiers</text>
+    <text x="122" y="323">with a proof</text>
+    <text x="750" y="440">with the model</text>
+  </g>
+  <g fill="#cbd5e1" font-size="13.5" font-style="italic">
+    <text x="590" y="282" text-anchor="middle">a model</text>
+    <text x="281" y="296" text-anchor="middle">a contradiction</text>
+    <text x="584" y="372" text-anchor="middle" fill="#c4b5fd">wrong? learn a lemma</text>
+    <text x="762" y="374">right</text>
+  </g>
+</svg>

@@ -325,18 +325,9 @@ the way after `unknown`.
 
 ## Under the hood 🔬
 
-```mermaid
-flowchart TB
-    question(["your question"]) --> rewrite["Rewrite it with a table of rules"]
-    rewrite --> circuits["Circuits<br/>for bit-vectors and floats"]
-    rewrite --> theories["Theories<br/>for equality and numbers"]
-    circuits --> search{{"Search"}}
-    theories <--> search
-    search -->|"found a model"| look["Look closer: arrays,<br/>datatypes, quantifiers"]
-    look -->|"wrong? learn a lemma"| search
-    look -->|"right"| sat(["sat, and a model"])
-    search -->|"found a contradiction"| unsat(["unsat, and a proof"])
-```
+<p align="center">
+  <img src="docs/how-it-works.svg" width="100%" alt="Your question is rewritten with a table of rules. Bit-vectors and floats become circuits, and theories know about equality and numbers. Both take part in the search. A contradiction means unsat, with a proof. If a model is wrong about arrays, datatypes or quantifiers, the search learns a lemma and goes on. If it's right, the answer is sat, with the model.">
+</p>
 
 Easy questions stay cheap, because facts about arrays, long products and quantifiers only come in once a
 model gets them wrong.
