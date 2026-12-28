@@ -5,6 +5,8 @@
 
 use std::io::{self, BufRead};
 
+use logos::Logos;
+
 use crate::command::Error;
 use crate::lexer::Lexer;
 
@@ -57,13 +59,52 @@ fn advance((line, column): (usize, usize), text: &str) -> (usize, usize) {
     }
 }
 
-/// Where the scan is, between two pieces of input.
-#[derive(Clone, Copy, PartialEq)]
-enum Inside {
-    Nothing,
-    Comment,
-    Symbol,
-    String,
+/// What tells where a list ends. Every text consists of such pieces.
+#[derive(Logos, Clone, Copy, PartialEq, Eq, Debug)]
+enum Piece {
+    #[token("(")]
+    Open,
+    #[token(")")]
+    Close,
+    #[regex(r"[ \t\r\n]+")]
+    #[regex(r";[^\n]*", allow_greedy = true)]
+    Blank,
+    /// Parentheses don't count between quotation marks and between bars.
+    #[regex(r#"[^ \t\r\n();|"]+"#)]
+    #[regex(r#""[^"]*""#)]
+    #[regex(r"\|[^|]*\|")]
+    Word,
+    /// A string or a symbol that has no end in this text.
+    #[regex(r#""[^"]*"#)]
+    #[regex(r"\|[^|]*")]
+    Unfinished,
+}
+
+/// The words and the lists that a text consists of, without looking into the lists. Comments
+/// are left out. If the last list has no end, it is the rest of the text.
+pub fn items(text: &str) -> impl Iterator<Item = &str> {
+    let mut pieces = Piece::lexer(text);
+    std::iter::from_fn(move || next_item(&mut pieces))
+}
+
+fn next_item<'t>(pieces: &mut logos::Lexer<'t, Piece>) -> Option<&'t str> {
+    let mut piece = pieces.find(|piece| *piece != Ok(Piece::Blank));
+    let start = pieces.span().start;
+    let (mut depth, mut end) = (0, start);
+    while let Some(Ok(kind)) = piece {
+        match kind {
+            Piece::Blank if depth == 0 => break,
+            Piece::Open => depth += 1,
+            Piece::Close => depth -= 1,
+            _ => {}
+        }
+        end = pieces.span().end;
+        if kind == Piece::Close && depth == 0 {
+            break;
+        }
+        piece = pieces.next();
+    }
+    (start < end).then(|| &pieces.source()[start..end])
 }
 
 impl<R: BufRead> Reader<R> {
@@ -75,39 +116,51 @@ impl<R: BufRead> Reader<R> {
     /// The next command, or nothing at the end. If the text ends inside a command,
     /// the rest comes out as it is.
     pub fn next_chunk(&mut self) -> io::Result<Option<Chunk>> {
-        let (mut at, mut depth, mut inside) = (self.start, 0_usize, Inside::Nothing);
+        let (mut at, mut depth) = (self.start, 0);
         loop {
-            while let Some(&byte) = self.buffer.as_bytes().get(at) {
-                at += 1;
-                inside = match (inside, byte) {
-                    (Inside::Nothing, b';') => Inside::Comment,
-                    (Inside::Nothing, b'|') => Inside::Symbol,
-                    (Inside::Nothing, b'"') => Inside::String,
-                    (Inside::Nothing, b'(') => {
-                        depth += 1;
-                        Inside::Nothing
-                    }
-                    (Inside::Nothing, b')') if depth <= 1 => return Ok(Some(self.cut(at))),
-                    (Inside::Nothing, b')') => {
-                        depth -= 1;
-                        Inside::Nothing
-                    }
-                    (Inside::Comment, b'\n') | (Inside::Symbol, b'|') | (Inside::String, b'"') => {
-                        Inside::Nothing
-                    }
-                    (inside, _) => inside,
-                };
+            if let Some(end) = self.find_end(&mut at, &mut depth) {
+                return Ok(Some(self.cut(end)));
             }
             // Only here, so that a long line with many commands is moved once.
             self.buffer.drain(..self.start);
             at -= std::mem::take(&mut self.start);
-            if self.read_line()? == 0 {
-                let is_blank = self.buffer.lines().all(|line| {
-                    let line = line.trim_start();
-                    line.is_empty() || line.starts_with(';')
-                });
+            if !self.read_on(at)? {
+                let is_blank = items(&self.buffer).next().is_none();
                 let rest = self.cut(self.buffer.len());
                 return Ok((!is_blank).then_some(rest));
+            }
+        }
+    }
+
+    /// Look for the end of the command, from this byte on and inside of so many lists. If it
+    /// isn't there yet, both say where to go on.
+    fn find_end(&self, at: &mut usize, depth: &mut usize) -> Option<usize> {
+        let mut pieces = Piece::lexer(&self.buffer[*at..]);
+        while let Some(Ok(piece)) = pieces.next() {
+            match piece {
+                Piece::Open => *depth += 1,
+                Piece::Close if *depth <= 1 => return Some(*at + pieces.span().end),
+                Piece::Close => *depth -= 1,
+                Piece::Unfinished => break,
+                Piece::Blank | Piece::Word => {}
+            }
+        }
+        // That is the start of what is unfinished, or the end of the text.
+        *at += pieces.span().start;
+        None
+    }
+
+    /// Read one more line, or enough of them to end the string or the symbol that starts at
+    /// this byte. Returns whether there was enough to read.
+    fn read_on(&mut self, at: usize) -> io::Result<bool> {
+        let sign = self.buffer[at..].chars().next();
+        loop {
+            let known = self.buffer.len();
+            if self.read_line()? == 0 {
+                return Ok(false);
+            }
+            if sign.is_none_or(|sign| self.buffer[known..].contains(sign)) {
+                return Ok(true);
             }
         }
     }
@@ -141,7 +194,7 @@ mod tests {
 
     #[test]
     fn commands_come_one_by_one_with_their_place() {
-        let text = "; first (\n(a (b)) (c \")\" |)|)\n  (d)\n; end\n";
+        let text = "; first (\n(a (b)) (c\r\")\" |)|)\n  (d)\n; end\n";
         let mut reader = Reader::new(text.as_bytes());
         let mut chunks = Vec::new();
         while let Some(chunk) = reader.next_chunk().unwrap() {
@@ -149,10 +202,36 @@ mod tests {
         }
         let expected = [
             ("; first (\n(a (b))".to_string(), 1, 1),
-            (" (c \")\" |)|)".to_string(), 2, 8),
+            (" (c\r\")\" |)|)".to_string(), 2, 8),
             ("\n  (d)".to_string(), 2, 20),
         ];
         assert_eq!(chunks, expected);
+    }
+
+    #[test]
+    fn texts_over_several_lines_stay_whole() {
+        let command = "(set-info :source |\n)\n| \"b |\n)\n \"\"\n)\" ; c)\n)";
+        let mut reader = Reader::new(command.as_bytes());
+        assert_eq!(reader.next_chunk().unwrap().unwrap().text, command);
+        assert_eq!(reader.next_chunk().unwrap(), None);
+    }
+
+    /// It would take half an hour to start again with each line.
+    #[test]
+    fn a_long_symbol_is_read_once() {
+        let command = format!("(a |{}|)", "one line\n".repeat(1_000_000));
+        let mut reader = Reader::new(command.as_bytes());
+        assert_eq!(reader.next_chunk().unwrap().unwrap().text, command);
+    }
+
+    #[test]
+    fn a_text_is_split_into_words_and_lists() {
+        let split = |text| items(text).collect::<Vec<_>>();
+        let text = "; (\n sat\r\n(a (b) \")\" |)| ;)\n) x:\"(y z\" (c)(d)\n";
+        let expected = ["sat", "(a (b) \")\" |)| ;)\n)", "x:\"(y z\"", "(c)", "(d)"];
+        assert_eq!(split(text), expected);
+        assert_eq!(split("a (b \"c) d"), ["a", "(b \"c) d"]);
+        assert_eq!(split(" ;"), [""; 0]);
     }
 
     #[test]

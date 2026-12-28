@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+logos.workspace = true
 num-bigint.workspace = true
 rustc-hash.workspace = true
 zorn-term.workspace = true

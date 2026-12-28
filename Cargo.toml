@@ -31,6 +31,7 @@ zorn-term.path = "crates/zorn-term"
 # Only for benchmarks. From 0.8 on, it compiles C.
 criterion = { version = "=0.7.0", default-features = false }
 hashbrown = { version = "0.16", default-features = false }
+logos = { version = "0.16", features = ["forbid_unsafe"] }
 num-bigint = "0.4"
 num-integer = "0.1"
 num-rational = "0.4"

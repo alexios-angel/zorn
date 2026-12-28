@@ -2,11 +2,11 @@
 
 use std::collections::HashMap;
 
-use zorn_smtlib::{Chunk, Command, Script};
+use zorn_smtlib::{Chunk, Command, Script, items};
 use zorn_term::{Model, Op, Term, Terms, Value};
 
 use crate::quantifier::Trial;
-use crate::replay::{Step, inside, items};
+use crate::replay::{Step, inside};
 
 /// Check that a model makes all assertions true. Returns whether that is certain: a
 /// quantifier can have too many values to try them all.

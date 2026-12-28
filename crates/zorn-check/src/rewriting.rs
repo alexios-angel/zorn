@@ -3,10 +3,11 @@
 use std::collections::{HashMap, HashSet};
 
 use zorn_rewrite::RULES;
+use zorn_smtlib::items;
 use zorn_term::{Bits, Evaluator, Model, Op, Term, Terms};
 
 use crate::polynomial::differ;
-use crate::replay::{inside, items};
+use crate::replay::inside;
 
 /// Whether a rule of the table says that two terms are equal, if its letters stand for
 /// these terms.

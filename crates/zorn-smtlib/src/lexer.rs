@@ -1,26 +1,49 @@
 //! Splitting text into tokens.
 
+use logos::Logos;
+
 /// The smallest parts of SMT-LIB.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+///
+/// The longest pattern that fits counts, and among equally long ones that with the highest
+/// priority. Those with a priority below 3 only fit where nothing better does.
+#[derive(Logos, Clone, Copy, PartialEq, Eq, Debug)]
+#[logos(error(Wrong, unexpected))]
+#[logos(skip r"[ \t\r\n]+")]
+#[logos(skip(r";[^\n]*", allow_greedy = true))]
+#[logos(subpattern letter = r"[0-9a-zA-Z~!@$%\^&*_\-+=<>.?/\x{80}-\x{10FFFF}]")]
 pub(crate) enum Token<'t> {
+    #[token("(")]
     Open,
+    #[token(")")]
     Close,
     /// A symbol, without the bars if it had them.
+    #[regex(r"(?&letter)+", priority = 1)]
+    #[regex(r"\|[^|]*\|", |tokens| inside(tokens, 1, 1))]
+    #[regex(r"\|[^|]*", |tokens| wrong(tokens, "this symbol has no end"))]
     Symbol(&'t str),
     /// `:name`, without the colon.
+    #[regex(r":(?&letter)*", |tokens| inside(tokens, 1, 0))]
     Keyword(&'t str),
+    #[regex(r"[0-9]+", priority = 3)]
     Numeral(&'t str),
+    #[regex(r"[0-9]+\.[0-9]*", priority = 3)]
+    #[regex(r"[0-9](?&letter)*", not_a_number, priority = 2)]
     Decimal(&'t str),
     /// The digits after `#x`.
+    #[regex(r"#x[0-9a-fA-F]+", |tokens| inside(tokens, 2, 0), priority = 3)]
+    #[regex(r"#(?&letter)*", not_digits, priority = 2)]
     Hex(&'t str),
     /// The digits after `#b`.
+    #[regex(r"#b[01]+", |tokens| inside(tokens, 2, 0), priority = 3)]
     Binary(&'t str),
     /// The text between the quotation marks. Two of them stand for one.
+    #[regex(r#""([^"]|"")*""#, |tokens| inside(tokens, 1, 1))]
+    #[regex(r#""([^"]|"")*"#, |tokens| wrong(tokens, "this string has no end"))]
     String(&'t str),
 }
 
 /// What is wrong, and where: at which byte of the text.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub(crate) struct Wrong {
     pub(crate) at: usize,
     pub(crate) message: String,
@@ -28,23 +51,43 @@ pub(crate) struct Wrong {
 
 pub(crate) type Result<T> = std::result::Result<T, Wrong>;
 
+type Tokens<'t> = logos::Lexer<'t, Token<'t>>;
+
+/// The text of a token without this many bytes at the start and at the end.
+fn inside<'t>(tokens: &Tokens<'t>, start: usize, end: usize) -> &'t str {
+    let text = tokens.slice();
+    &text[start..text.len() - end]
+}
+
+/// Refuse a token.
+fn wrong<'t>(tokens: &Tokens<'t>, message: impl Into<String>) -> Result<&'t str> {
+    Err(Wrong { at: tokens.span().start, message: message.into() })
+}
+
+fn not_a_number<'t>(tokens: &mut Tokens<'t>) -> Result<&'t str> {
+    wrong(tokens, format!("{} is not a number", tokens.slice()))
+}
+
+fn not_digits<'t>(tokens: &mut Tokens<'t>) -> Result<&'t str> {
+    wrong(tokens, format!("{} is neither hexadecimal nor binary", tokens.slice()))
+}
+
+fn unexpected<'t>(tokens: &mut Tokens<'t>) -> Wrong {
+    let found = tokens.slice().chars().next().unwrap_or_default();
+    Wrong { at: tokens.span().start, message: format!("unexpected character {found:?}") }
+}
+
 /// Reads tokens from a text.
 #[derive(Clone)]
 pub(crate) struct Lexer<'t> {
-    text: &'t str,
-    /// Where the next token is looked for.
-    next: usize,
+    tokens: Tokens<'t>,
     /// Where the last token started.
     pub(crate) at: usize,
 }
 
-fn is_symbol_char(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || b"~!@$%^&*_-+=<>.?/".contains(&byte) || byte >= 0x80
-}
-
 impl<'t> Lexer<'t> {
     pub(crate) fn new(text: &'t str) -> Lexer<'t> {
-        Lexer { text, next: 0, at: 0 }
+        Lexer { tokens: Token::lexer(text), at: 0 }
     }
 
     /// An error at the last token.
@@ -54,106 +97,14 @@ impl<'t> Lexer<'t> {
 
     /// The text from a byte to the end of the last token.
     pub(crate) fn text_from(&self, start: usize) -> &'t str {
-        &self.text[start..self.next]
-    }
-
-    fn skip_blanks(&mut self) {
-        let bytes = self.text.as_bytes();
-        while let Some(&byte) = bytes.get(self.next) {
-            match byte {
-                b' ' | b'\t' | b'\r' | b'\n' => self.next += 1,
-                b';' => {
-                    let rest = &bytes[self.next..];
-                    let end = rest.iter().position(|&byte| byte == b'\n');
-                    self.next = end.map_or(bytes.len(), |end| self.next + end);
-                }
-                _ => return,
-            }
-        }
-    }
-
-    /// The bytes from the current place for which `belongs` holds.
-    fn take(&mut self, belongs: impl Fn(u8) -> bool) -> &'t str {
-        let rest = &self.text[self.next..];
-        let len = rest.bytes().position(|byte| !belongs(byte)).unwrap_or(rest.len());
-        self.next += len;
-        &rest[..len]
-    }
-
-    /// The text up to the next `end`, which is skipped.
-    fn take_until(&mut self, end: char, what: &str) -> Result<&'t str> {
-        let rest = &self.text[self.next..];
-        let Some(len) = rest.find(end) else { return self.wrong(format!("{what} has no end")) };
-        self.next += len + 1;
-        Ok(&rest[..len])
+        &self.tokens.source()[start..self.tokens.span().end]
     }
 
     /// The next token, or nothing at the end of the text.
     pub(crate) fn next(&mut self) -> Result<Option<Token<'t>>> {
-        self.skip_blanks();
-        self.at = self.next;
-        let Some(&first) = self.text.as_bytes().get(self.next) else { return Ok(None) };
-        let token = match first {
-            b'(' | b')' => {
-                self.next += 1;
-                if first == b'(' { Token::Open } else { Token::Close }
-            }
-            b'|' => {
-                self.next += 1;
-                Token::Symbol(self.take_until('|', "this symbol")?)
-            }
-            b'"' => self.string()?,
-            b':' => {
-                self.next += 1;
-                Token::Keyword(self.take(is_symbol_char))
-            }
-            b'#' => self.digits_after_hash()?,
-            b'0'..=b'9' => self.number()?,
-            byte if is_symbol_char(byte) => Token::Symbol(self.take(is_symbol_char)),
-            _ => {
-                let found = self.text[self.next..].chars().next().expect("there is a byte");
-                return self.wrong(format!("unexpected character {found:?}"));
-            }
-        };
-        Ok(Some(token))
-    }
-
-    fn string(&mut self) -> Result<Token<'t>> {
-        let start = self.next + 1;
-        self.next = start;
-        loop {
-            self.take_until('"', "this string")?;
-            if self.text.as_bytes().get(self.next) != Some(&b'"') {
-                return Ok(Token::String(&self.text[start..self.next - 1]));
-            }
-            self.next += 1;
-        }
-    }
-
-    fn digits_after_hash(&mut self) -> Result<Token<'t>> {
-        self.next += 1;
-        let word = self.take(is_symbol_char);
-        let all = |is_digit: fn(u8) -> bool| word.len() > 1 && word.bytes().skip(1).all(is_digit);
-        match word.bytes().next() {
-            Some(b'x') if all(|byte| byte.is_ascii_hexdigit()) => Ok(Token::Hex(&word[1..])),
-            Some(b'b') if all(|byte| matches!(byte, b'0' | b'1')) => Ok(Token::Binary(&word[1..])),
-            _ => self.wrong(format!("#{word} is neither hexadecimal nor binary")),
-        }
-    }
-
-    fn number(&mut self) -> Result<Token<'t>> {
-        let start = self.next;
-        self.take(|byte| byte.is_ascii_digit());
-        let is_decimal = self.text[self.next..].starts_with('.');
-        if is_decimal {
-            self.next += 1;
-            self.take(|byte| byte.is_ascii_digit());
-        }
-        if !self.take(is_symbol_char).is_empty() {
-            return self.wrong(format!("{} is not a number", &self.text[start..self.next]));
-        }
-        let number = &self.text[start..self.next];
-        Ok(if is_decimal { Token::Decimal(number) } else { Token::Numeral(number) })
+        let token = self.tokens.next().transpose();
+        self.at = self.tokens.span().start;
+        token
     }
 
     /// The next token. The text must not end here.
@@ -233,7 +184,7 @@ mod tests {
     #[test]
     fn all_kinds_of_tokens() {
         let mut lexer =
-            Lexer::new("(a |b c| ; comment\n :key 12 1.50 #xAf #b01 \"say \"\"hi\"\"\")");
+            Lexer::new("(é|b c|\r\n:key 12 1.50 #xAf #b01 \"say \"\"hi\"\"\"); comment");
         let mut tokens = Vec::new();
         while let Some(token) = lexer.next().unwrap() {
             tokens.push(token);
@@ -242,7 +193,7 @@ mod tests {
         let text = String("say \"\"hi\"\"");
         let expected = [
             Open,
-            Symbol("a"),
+            Symbol("é"),
             Symbol("b c"),
             Keyword("key"),
             Numeral("12"),

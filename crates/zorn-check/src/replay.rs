@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use zorn_smtlib::{Chunk, Command, Reader, Script, Written};
+use zorn_smtlib::{Chunk, Command, Reader, Script, Written, items};
 use zorn_term::{Term, Terms};
 
 use crate::model::check_model;
@@ -177,33 +177,4 @@ impl<'r> Replay<'r> {
 pub(crate) fn inside(list: &str) -> Vec<&str> {
     let inner = list.strip_prefix('(').and_then(|list| list.strip_suffix(')'));
     inner.map_or(Vec::new(), |inner| items(inner).collect())
-}
-
-/// The words and lists that a text consists of, without looking into the lists.
-/// Comments are left out.
-pub(crate) fn items(text: &str) -> impl Iterator<Item = &str> {
-    let mut rest = text;
-    std::iter::from_fn(move || {
-        rest = rest.trim_start();
-        while rest.starts_with(';') {
-            rest = rest.split_once('\n').map_or("", |(_, rest)| rest).trim_start();
-        }
-        let (mut depth, mut quote) = (0, None);
-        let end = rest.char_indices().find_map(|(place, char)| {
-            match (quote, char) {
-                (Some(open), _) if open == char => quote = None,
-                (Some(_), _) => return None,
-                (None, ';') => quote = Some('\n'),
-                (None, '"' | '|') => quote = Some(char),
-                (None, '(') => depth += 1,
-                (None, ')') => depth -= 1,
-                (None, _) if depth == 0 && char.is_whitespace() => return Some(place),
-                _ => return None,
-            }
-            (depth == 0 && char == ')').then_some(place + 1)
-        });
-        let item = &rest[..end.unwrap_or(rest.len())];
-        rest = &rest[item.len()..];
-        (!item.is_empty()).then_some(item)
-    })
 }
