@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="Licence: Apache-2.0 WITH LLVM-exception" src="https://img.shields.io/badge/licence-Apache--2.0%20WITH%20LLVM--exception-818cf8"></a>
-  <img alt="Rust 1.88 or later" src="https://img.shields.io/badge/Rust-1.88%2B-f472b6">
+  <img alt="Rust 1.95 or later" src="https://img.shields.io/badge/Rust-1.95%2B-f472b6">
   <img alt="Python 3.11 or later" src="https://img.shields.io/badge/Python-3.11%2B-2dd4bf">
   <img alt="No C or C++ in the solver" src="https://img.shields.io/badge/C%20and%20C%2B%2B-none-64748b">
 </p>
@@ -106,7 +106,7 @@ and the theories are what the solver knows about numbers, memory and the rest.
 ## Try it 🚀
 
 Zorn is young. There is no release yet, and so far it has only been tried on Linux. You need
-[Rust](https://rustup.rs) to build it:
+[Rust](https://rustup.rs) 1.95 or later to build it:
 
 ```sh
 git clone https://github.com/alexios-angel/zorn
