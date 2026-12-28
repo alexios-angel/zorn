@@ -26,7 +26,7 @@ const MAX_GLUE: u32 = 0xffff;
 pub(crate) struct ClauseRef(pub(crate) u32);
 
 /// All clauses with two literals or more.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Clauses {
     words: Vec<Lit>,
     /// Words that belong to clauses marked as garbage, or that were cut off.

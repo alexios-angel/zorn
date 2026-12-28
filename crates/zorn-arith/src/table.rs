@@ -6,6 +6,7 @@ use zorn_term::Rational;
 pub(crate) type Place = u32;
 
 /// One part of a row: a factor for the number of a column.
+#[derive(Clone)]
 pub(crate) struct Part {
     pub(crate) column: Place,
     pub(crate) factor: Rational,
@@ -15,7 +16,7 @@ pub(crate) struct Part {
 
 /// A table of which most places are empty. Rows and columns know each other, so that both can
 /// be walked along.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Table {
     pub(crate) rows: Vec<Vec<Part>>,
     /// For each column, the rows that it has a part in, with the place in the row.

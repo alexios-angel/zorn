@@ -2,7 +2,7 @@
 
 /// Steele, Lea and Flood's SplitMix64 ("Fast Splittable Pseudorandom Number
 /// Generators", OOPSLA 2014).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Random(u64);
 
 impl Random {

@@ -33,7 +33,7 @@ pub use room::Room;
 use values::{Builder, Wrong};
 
 /// What a question depends on.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Relevant {
     terms: FxHashSet<Term>,
     gates: FxHashSet<usize>,
@@ -48,7 +48,7 @@ struct Elements {
 }
 
 /// The search for one session, or for one proof, depending on how formulas are encoded.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Engine<E> {
     encoder: E,
     sat: zorn_sat::Solver,

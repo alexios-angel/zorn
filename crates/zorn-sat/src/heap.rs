@@ -13,6 +13,7 @@ const TOO_LARGE: f64 = 1e150;
 const GROWTH: f64 = 1.0 / 0.95;
 
 /// A binary heap that also finds the place of each variable.
+#[derive(Clone)]
 pub(crate) struct Heap {
     order: Vec<u32>,
     place: Vec<u32>,

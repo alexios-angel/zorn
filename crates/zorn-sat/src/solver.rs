@@ -70,6 +70,7 @@ pub struct Statistics {
 ///
 /// Clauses can be added between questions, and each question can assume
 /// literals that only hold for it.
+#[derive(Clone)]
 pub struct Solver {
     pub(crate) clauses: Clauses,
     /// Every clause in the store, oldest first.
@@ -149,7 +150,7 @@ pub(crate) struct Late {
 }
 
 /// The values that decisions try first.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Phases {
     /// The last value of each variable.
     pub(crate) saved: Vec<i8>,

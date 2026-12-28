@@ -50,6 +50,7 @@ pub(crate) struct Bound {
 }
 
 /// What is known about an unknown number.
+#[derive(Clone)]
 pub(crate) struct Entry {
     /// The row that tells the number of this one, if it isn't one that others depend on.
     pub(crate) row: Option<Place>,
@@ -67,6 +68,7 @@ pub(crate) struct Entry {
 }
 
 /// A literal that is true if a number is at most `upper`, and false if it is at least `lower`.
+#[derive(Clone)]
 pub(crate) struct Atom {
     pub(crate) lit: Lit,
     pub(crate) upper: Point,
@@ -74,6 +76,7 @@ pub(crate) struct Atom {
 }
 
 /// What has to be undone when a decision is taken back.
+#[derive(Clone)]
 enum Undo {
     Bound(Unknown, Side, Option<Bound>),
     /// The literal of this variable had no value before.
@@ -93,7 +96,7 @@ pub(crate) struct Variable {
 }
 
 /// Unknown numbers, sums of them, and bounds for both.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Numbers {
     pub(crate) entries: Vec<Entry>,
     /// Each row says that a sum is zero. The unknown that the row belongs to has the factor -1.

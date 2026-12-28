@@ -5,7 +5,7 @@ use zorn_euf::Congruence;
 use zorn_sat::{Budget, Halt, Lit, Theory, Var};
 
 /// Equality and arithmetic. Neither knows about the other: they only share literals.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Theories {
     pub(crate) classes: Congruence,
     pub(crate) numbers: Numbers,

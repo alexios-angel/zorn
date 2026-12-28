@@ -21,7 +21,7 @@ pub const READ: &str = "array_read";
 pub const DIFFER: &str = "array_ext";
 
 /// Everything in a question that says something about arrays.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Parts {
     /// Every array, with those that it is made of.
     pub arrays: Vec<Term>,

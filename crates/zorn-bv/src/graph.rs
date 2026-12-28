@@ -70,6 +70,7 @@ pub enum Gate {
 }
 
 /// The gates of all circuits so far. A gate only uses gates with lower numbers.
+#[derive(Clone)]
 pub struct Graph {
     gates: Vec<Gate>,
     /// For each gate, how many others use it. It stops counting at 255.
@@ -78,6 +79,7 @@ pub struct Graph {
 }
 
 /// What a conjunction can be replaced by.
+#[derive(Clone)]
 enum Step {
     Is(Wire),
     And(Wire, Wire),

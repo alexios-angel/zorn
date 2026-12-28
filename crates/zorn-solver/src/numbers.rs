@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use crate::answer::Reason;
 
 /// The terms that are unknown numbers. All others are sums of them.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct NumberTerms {
     unknowns: FxHashMap<Term, Unknown>,
     names: FxHashMap<Unknown, Term>,

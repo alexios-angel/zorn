@@ -23,6 +23,7 @@ const MAX_COUNTED_GLUE: usize = 63;
 const MIN_COUNTED_USES: u64 = 5000;
 
 /// The limits on how much work is done before something happens.
+#[derive(Clone)]
 pub(crate) struct Schedule {
     fast_glue: [Average; 2],
     slow_glue: [Average; 2],
@@ -165,6 +166,7 @@ impl Schedule {
 /// Which glues are good enough to keep a clause for longer. Half of all uses
 /// are of clauses in the first tier, and nine tenths of clauses in the first two
 /// (Kissat measures it like this too).
+#[derive(Clone)]
 pub(crate) struct Tiers {
     pub(crate) first: u32,
     pub(crate) second: u32,
@@ -199,6 +201,7 @@ impl Tiers {
 /// Knuth's "reluctant doubling": after 1, 1, 2, 1, 1, 2, 4, ... periods. It is
 /// the sequence of Luby, Sinclair and Zuckerman ("Optimal Speedup of Las Vegas
 /// Algorithms", 1993).
+#[derive(Clone)]
 pub(crate) struct Reluctant {
     u: u64,
     v: u64,

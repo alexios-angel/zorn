@@ -17,6 +17,7 @@ struct Link {
 }
 
 /// A linked list of variables, the most recently used one last.
+#[derive(Clone)]
 pub(crate) struct Queue {
     links: Vec<Link>,
     oldest: u32,

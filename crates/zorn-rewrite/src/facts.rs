@@ -100,6 +100,7 @@ const FACTS: &[(Op, &[&str])] = &[
 ];
 
 /// The facts about one operator at one width, about three constants.
+#[derive(Clone)]
 struct Claims {
     /// They stand for `x`, `s` and `t`.
     constants: [Term; 3],
@@ -108,7 +109,7 @@ struct Claims {
 }
 
 /// Finds facts about products, quotients and remainders.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Facts(FxHashMap<(Op, u32), Claims>);
 
 impl Facts {

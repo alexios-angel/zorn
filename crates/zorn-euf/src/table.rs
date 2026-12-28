@@ -20,7 +20,7 @@ pub(crate) enum Label {
 }
 
 /// One node for each function with the classes of its arguments.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Table {
     nodes: HashTable<Node>,
 }

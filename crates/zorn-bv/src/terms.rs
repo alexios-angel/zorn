@@ -10,7 +10,7 @@ use crate::graph::{Gate, Graph, Wire};
 
 /// The circuits of all terms that were asked for. Wide products and quotients are left open:
 /// they are leaves, until [`Circuits::close_product`] says what they are.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Circuits {
     pub(crate) graph: Graph,
     /// For each term, one more than the place of its first bit in `wires`, or 0.

@@ -66,6 +66,7 @@ pub enum SortKind {
 }
 
 /// All sorts that were used so far, each one once.
+#[derive(Clone)]
 pub(crate) struct Sorts {
     kinds: Vec<SortKind>,
     numbers: FxHashMap<SortKind, Sort>,

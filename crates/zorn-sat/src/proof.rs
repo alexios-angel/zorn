@@ -35,6 +35,7 @@ pub struct Step<'a> {
     pub hints: &'a [u32],
 }
 
+#[derive(Clone)]
 struct Entry {
     origin: Origin,
     lits_end: usize,
@@ -43,7 +44,7 @@ struct Entry {
 
 /// All clauses that a solver was given or found, in order. The first has the
 /// number 1.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Proof {
     entries: Vec<Entry>,
     lits: Vec<Lit>,

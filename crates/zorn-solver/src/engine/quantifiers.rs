@@ -21,6 +21,7 @@ const MAX_WORK: usize = 200_000;
 const MAX_INSTANCES: usize = 1000;
 
 /// A `forall` that the search has to deal with.
+#[derive(Clone)]
 pub(super) struct Quantifier {
     term: Term,
     triggers: Vec<Vec<Term>>,

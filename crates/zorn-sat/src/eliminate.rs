@@ -21,7 +21,7 @@ const MAX_LENGTH: usize = 100;
 const MIN_EFFORT: u64 = 2_000_000;
 
 /// What is known about variables that the search does without.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Eliminated {
     is_eliminated: Vec<bool>,
     vars: Vec<Var>,
@@ -31,6 +31,7 @@ pub(crate) struct Eliminated {
 }
 
 /// A clause that went together with the variable of `pivot`, one of its literals.
+#[derive(Clone)]
 struct Removed {
     pivot: Lit,
     id: u32,

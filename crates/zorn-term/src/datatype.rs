@@ -52,7 +52,7 @@ struct Datatype {
 }
 
 /// All datatypes of a store.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Datatypes {
     datatypes: FxHashMap<Sort, Datatype>,
     roles: FxHashMap<Function, Role>,

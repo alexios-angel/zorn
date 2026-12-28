@@ -59,7 +59,7 @@ struct Node {
 }
 
 /// All terms, each one stored once. The store only grows.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Terms {
     nodes: Vec<Node>,
     /// Parameters are plain numbers, kept as terms so that arguments can be read

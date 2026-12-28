@@ -16,6 +16,7 @@ const TRUE: Node = 0;
 const FALSE: Node = 1;
 const NONE: Node = Node::MAX;
 
+#[derive(Clone)]
 pub(crate) struct Entry {
     /// The class that the node is in, named by one of its members.
     pub(crate) class: Node,
@@ -32,6 +33,7 @@ pub(crate) struct Entry {
 }
 
 /// What is needed to take a join apart again.
+#[derive(Clone)]
 struct Join {
     from: Node,
     into: Node,
@@ -48,6 +50,7 @@ struct Join {
 const FROM_OUTSIDE: Node = NONE - 1;
 
 /// Classes of equal terms.
+#[derive(Clone)]
 pub struct Congruence {
     pub(crate) entries: Vec<Entry>,
     /// For each term, its node or `NONE`.
