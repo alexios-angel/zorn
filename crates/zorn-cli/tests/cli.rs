@@ -237,6 +237,21 @@ fn an_array_that_needs_a_small_sort_is_refused_by_name() {
     }
 }
 
+/// The value of a datatype has its own fields in it. The model only has to say what a field gives
+/// for the values of other constructors.
+#[test]
+fn a_model_says_what_is_open_about_fields() {
+    let script = "
+        (declare-datatype Box ((full (item Int)) (none)))
+        (declare-const b Box) (assert ((_ is full) b)) (assert (= (item b) 5))
+        (check-sat) (get-model)
+        (assert (= (item (as none Box)) 7)) (check-sat) (get-model)";
+    let (reply, _) = run(&["-in"], script);
+    let b = "  (define-fun b () Box\n    (full 5))\n";
+    let item = "  (define-fun @field.item ((x!0 Box)) Int\n    (ite (= x!0 none) 7\n    0))\n";
+    assert_eq!(reply, format!("sat\n(\n{b})\nsat\n(\n{b}{item})\n"));
+}
+
 /// The answers to these scripts come from other solvers. Those about sorts that aren't
 /// supported have to be refused, and none may be wrong.
 #[test]

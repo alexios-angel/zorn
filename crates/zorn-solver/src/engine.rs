@@ -529,8 +529,10 @@ impl<E: Encoder> Engine<E> {
         let mut real_value = |term| data.value_of(terms, term, values);
         for unknown in self.only_relevant(&self.unknowns).into_iter().chain(arrays.iter().copied())
         {
-            if let Some(function) = terms.function(unknown).filter(|&one| !terms.is_defined(one)) {
-                let args = terms.args(unknown).iter().map(|&arg| real_value(arg)).collect();
+            let function = terms.function(unknown).filter(|&one| !terms.is_defined(one));
+            let Some(function) = function else { continue };
+            let args: Vec<Value> = terms.args(unknown).iter().map(|&arg| real_value(arg)).collect();
+            if !is_in_value(terms, function, &args) {
                 model.set(terms, function, args, real_value(unknown));
             }
         }
@@ -540,6 +542,12 @@ impl<E: Encoder> Engine<E> {
         }
         (model, data)
     }
+}
+
+/// Whether the value of a datatype has what this function gives for it in one of its fields.
+fn is_in_value(terms: &Terms, function: Function, args: &[Value]) -> bool {
+    let Some(Role::Field(constructor, _)) = terms.role(function) else { return false };
+    matches!(args[0], Value::Data(place, _) if place as usize == constructor)
 }
 
 /// After one result for each of this many bits, a product gets its circuit. The number is
