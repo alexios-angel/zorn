@@ -17,6 +17,14 @@ impl Terms {
         matches!(self.op(term), Op::Forall | Op::Exists)
     }
 
+    /// The outermost quantifiers in some terms.
+    pub fn quantifiers_in(&self, roots: &[Term]) -> Vec<Term> {
+        let (mut seen, mut found) = (FxHashSet::default(), Vec::new());
+        let is_new = |term| seen.insert(term);
+        self.visit(roots, is_new, |term| found.extend(self.is_quantifier(term).then_some(term)));
+        found
+    }
+
     /// The variables that a quantifier binds, its body, and its patterns.
     pub fn quantifier(&self, term: Term) -> (&[Term], Term, &[Term]) {
         assert!(self.is_quantifier(term), "{} binds nothing", self.op(term).name());

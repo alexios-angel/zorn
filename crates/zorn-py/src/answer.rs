@@ -313,19 +313,13 @@ impl PyModel {
 
 /// Whether a formula about all values is true can take a search of its own.
 fn refuse_quantifiers(py: Python<'_>, term: Term) -> PyResult<()> {
-    let has_quantifiers = with_store(py, |store| {
-        let (mut seen, mut found) = (FxHashSet::default(), false);
-        let terms = &store.terms;
-        terms.visit(&[term], |term| seen.insert(term), |term| found |= terms.is_quantifier(term));
-        found
-    });
-    match has_quantifiers {
-        true => Err(PyValueError::new_err(
-            "a model has no value for a formula with ForAll or Exists. Add the formula or its \
-             opposite to the solver and ask again",
-        )),
-        false => Ok(()),
+    if with_store(py, |store| store.terms.quantifiers_in(&[term]).is_empty()) {
+        return Ok(());
     }
+    Err(PyValueError::new_err(
+        "a model has no value for a formula with ForAll or Exists. Add the formula or its \
+         opposite to the solver and ask again",
+    ))
 }
 
 /// A value that knows all that Python shows of it, so that it doesn't need the store.

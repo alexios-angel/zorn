@@ -232,6 +232,30 @@ fn a_proof_says_what_each_operator_on_floats_does() {
     assert_eq!(steps.iter().filter(|step| step.contains(":premises")).count(), 3);
 }
 
+/// The first model has elements in its boxes that no term stands for.
+#[test]
+fn a_quantifier_has_a_value_in_a_model() {
+    let script = "(declare-sort U 0) (declare-datatype Box ((box (inside U))))
+        (declare-const a Box) (declare-const b Box) (declare-const c Box)
+        (assert (distinct a b c)) (check-sat)
+        (get-value ((exists ((x U) (y U) (z U)) (distinct x y z))))
+        (declare-const n Int) (assert (! (> n 3) :named large))
+        (assert (or (! (forall ((m Int)) (> m n)) :named least) (! (< n 5) :named small)))
+        (check-sat) (get-assignment)
+        (get-value (n (and (> n 3) (forall ((m Int)) (=> (> m n) (> m 4))))))
+        (get-value ((forall ((x Float16)) (fp.leq x x))))";
+    let (reply, _) = run(&["-in"], script);
+    let expected = "sat
+(((exists ((x U) (y U) (z U)) (distinct x y z)) true))
+sat
+((large true) (least false) (small true))
+((n 4)
+ ((and (> n 3) (forall ((m Int)) (=> (> m n) (> m 4)))) true))
+(error \"stdin:9:9: a quantifier about floating-point numbers isn't supported\")
+";
+    assert_eq!(reply, expected);
+}
+
 /// `width=9.smt2` looks like an option with a value.
 #[test]
 fn a_file_can_have_an_equals_sign_in_its_name() {

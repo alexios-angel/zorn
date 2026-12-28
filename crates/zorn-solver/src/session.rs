@@ -221,6 +221,19 @@ impl Solver {
         self.model.as_ref()
     }
 
+    /// Whether each quantifier in some terms is true in a model. Each one takes a search of its
+    /// own, so a model can't say it alone.
+    pub fn work_out(
+        &mut self,
+        model: &Model,
+        asked: &[Term],
+        limits: &Limits,
+    ) -> Result<Vec<(Term, bool)>, Reason> {
+        let budget = &mut self.budget(limits);
+        let cx = &mut Context { terms: &mut self.terms, rewriter: &mut self.rewriter, budget };
+        work_out(cx, model, asked)
+    }
+
     /// What the contradiction needs, after [`Answer::Unsat`].
     pub fn core(&self) -> &Core {
         &self.core

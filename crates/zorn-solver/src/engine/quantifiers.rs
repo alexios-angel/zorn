@@ -71,7 +71,7 @@ fn open_terms(terms: &Terms, quantifier: Term) -> Vec<Term> {
 
 /// Whether there is a quantifier in these terms.
 pub(crate) fn has_quantifier(terms: &Terms, roots: &[Term]) -> bool {
-    !quantifiers_in(terms, roots).is_empty()
+    !terms.quantifiers_in(roots).is_empty()
 }
 
 /// Whether a model alone doesn't give these terms a value.
@@ -80,14 +80,6 @@ fn is_unclear(terms: &Terms, roots: &[Term]) -> bool {
     let is_open = |term| terms.is_quantifier(term) || terms.op(term) == Op::ArrayDiff;
     terms.visit(roots, |term| seen.insert(term), |term| unclear |= is_open(term));
     unclear
-}
-
-/// The outermost quantifiers in some terms.
-fn quantifiers_in(terms: &Terms, roots: &[Term]) -> Vec<Term> {
-    let (mut seen, mut found) = (FxHashSet::default(), Vec::new());
-    let is_new = |term| seen.insert(term);
-    terms.visit(roots, is_new, |term| found.extend(terms.is_quantifier(term).then_some(term)));
-    found
 }
 
 /// A way to choose a quantifier's variables so that one of its triggers matches.
@@ -590,7 +582,7 @@ pub(crate) fn work_out(
 ) -> Result<Vec<(Term, bool)>, Reason> {
     let mut tables = Tables::new(model);
     let mut known = Vec::new();
-    for quantifier in quantifiers_in(cx.terms, formulas) {
+    for quantifier in cx.terms.quantifiers_in(formulas) {
         let formula = put_in(cx, &mut tables, quantifier, &[])?;
         let is_false = cx.terms.make(Op::Not, &[formula]);
         known.push((quantifier, find_model(cx, &[is_false])?.is_none()));

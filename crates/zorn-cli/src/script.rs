@@ -430,20 +430,29 @@ impl<W: Write> Session<W> {
     }
 
     /// The values of the formulas that have a name.
-    fn assignment(&self) -> Result<String, String> {
+    fn assignment(&mut self) -> Result<String, String> {
         let named = self.script.named().iter();
-        let (names, formulas): (Vec<&String>, Vec<Term>) = named
+        let (names, formulas): (Vec<String>, Vec<Term>) = named
             .filter(|(_, term)| self.solver.terms().is_bool(*term))
-            .map(|(name, term)| (name, *term))
+            .map(|(name, term)| (quoted(name).to_string(), *term))
             .unzip();
         let pairs = names.into_iter().zip(self.show_values(&formulas)?);
-        Ok(list(" ", pairs.map(|(name, value)| format!("({} {value})", quoted(name)))))
+        Ok(list(" ", pairs.map(|(name, value)| format!("({name} {value})"))))
     }
 
     /// The values of some terms in the model.
-    fn show_values(&self, asked: &[Term]) -> Result<Vec<String>, String> {
+    fn show_values(&mut self, asked: &[Term]) -> Result<Vec<String>, String> {
+        let mut quantifiers = Vec::new();
+        if !self.solver.terms().quantifiers_in(asked).is_empty() {
+            let model = self.model()?.clone();
+            let found = self.solver.work_out(&model, asked, &self.settings.limits);
+            quantifiers = found.map_err(|reason| reason.to_string())?;
+        }
         let terms = self.solver.terms();
         let mut values = Evaluator::new(terms, self.model()?);
+        for (quantifier, is_true) in quantifiers {
+            values.set(quantifier, Value::Bool(is_true));
+        }
         let mut show = |&term| show_value(terms, terms.sort(term), &values.value(term));
         Ok(asked.iter().map(&mut show).collect())
     }
