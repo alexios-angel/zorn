@@ -165,8 +165,10 @@ fn several_threads_can_work_on_a_question() {
 
 #[test]
 fn wrong_arguments_are_refused() {
+    // This is more than a pipe holds, so somebody would have to read it.
+    let unread = "\n".repeat(1 << 17);
     for args in ["-foo", "foo=1", "timeout=soon", "-T:-1", "threads=0", "a"] {
-        assert_eq!(run(&["-in", args], ""), (String::new(), 2), "{args}");
+        assert_eq!(run(&["-in", args], &unread), (String::new(), 2), "{args}");
     }
     for args in [&["a", "b"][..], &["timeout=1"], &[]] {
         assert_eq!(run(args, ""), (String::new(), 2), "{args:?}");
