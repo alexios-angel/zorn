@@ -16,6 +16,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+clap.workspace = true
 zorn-horn.workspace = true
 zorn-opt.workspace = true
 zorn-sat.workspace = true

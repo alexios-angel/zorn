@@ -30,6 +30,7 @@ zorn-solver.path = "crates/zorn-solver"
 zorn-term.path = "crates/zorn-term"
 # Without its default features, one of which compiles assembly.
 chumsky = { version = "0.14", default-features = false, features = ["std"] }
+clap = { version = "4.6", features = ["derive"] }
 # Only for benchmarks. From 0.8 on, it compiles C.
 criterion = { version = "=0.7.0", default-features = false }
 hashbrown = { version = "0.16", default-features = false }

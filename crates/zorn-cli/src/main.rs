@@ -3,6 +3,7 @@
 mod dimacs;
 mod script;
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
@@ -10,76 +11,102 @@ use std::process::{self, ExitCode};
 use std::thread;
 use std::time::Duration;
 
+use clap::error::ErrorKind;
+use clap::{CommandFactory, Parser};
 use script::{Session, Settings};
 
-const USAGE: &str = "usage: zorn [OPTION...] FILE
-
-Solves the questions of an SMT-LIB script, or a formula in the DIMACS format.
-
-  -in                 read from standard input
-  -smt2, -dimacs      the format; without this, a file is DIMACS if it ends in .cnf
-  -proof:FILE         write an LRAT proof, for a formula in the DIMACS format
-  -T:SECONDS          stop after this time
-  -t:MILLISECONDS     give up on a question after this time
-  -memory:MEGABYTES   give up on a question when the solver's tables get this large
-  NAME=VALUE          set an option, as (set-option :NAME VALUE) does
-  -st                 print statistics at the end
-  -version            print the version
-  -h                  print this help";
-
-/// What the command line asks for.
-#[derive(Default)]
+/// Solves the questions of an SMT-LIB script, or a formula in the DIMACS format.
+///
+/// Options can also be written as for z3, such as -in and -memory:500.
+#[derive(Parser)]
+#[command(name = "zorn", version, display_name = "Zorn version", arg_required_else_help = true)]
 struct Arguments {
-    file: Option<String>,
+    /// The file to read, and settings, as in (set-option :NAME VALUE)
+    #[arg(value_name = "FILE|NAME=VALUE")]
+    words: Vec<Word>,
+    /// Read from standard input
+    #[arg(long = "in")]
     is_stdin: bool,
-    is_dimacs: Option<bool>,
+    /// The input is a script, even if its name ends in .cnf
+    #[arg(long = "smt2", conflicts_with = "is_dimacs")]
+    is_script: bool,
+    /// The input is in the DIMACS format, even if its name doesn't end in .cnf
+    #[arg(long = "dimacs")]
+    is_dimacs: bool,
+    /// Write an LRAT proof, for a formula in the DIMACS format
+    #[arg(long, value_name = "FILE")]
     proof: Option<String>,
+    /// Stop after this time
+    #[arg(short = 'T', value_name = "SECONDS", value_parser = amount)]
     seconds: Option<f64>,
-    settings: Settings,
+    /// Give up on a question after this time
+    #[arg(short = 't', value_name = "MILLISECONDS")]
+    timeout: Option<u32>,
+    /// Give up on a question when the solver's tables get this large
+    #[arg(long, value_name = "MEGABYTES", value_parser = amount)]
+    memory: Option<f64>,
+    /// Print statistics at the end
+    #[arg(long = "st")]
     prints_statistics: bool,
 }
 
-/// The name and the value in `name=value`. The names of files can have this sign too.
-fn as_setting(arg: &str) -> Option<(&str, &str)> {
-    arg.split_once('=').filter(|_| !Path::new(arg).exists())
+/// What an argument is if it isn't an option.
+#[derive(Clone)]
+enum Word {
+    File(String),
+    Setting(String, String),
 }
 
-/// Read the arguments. If they ask for a text, that is the result instead.
-fn parse(args: impl Iterator<Item = String>) -> Result<Arguments, String> {
-    let mut parsed = Arguments::default();
-    for arg in args {
-        let number = |text: &str| {
-            let number = text.parse::<f64>().ok().filter(|number| (0.0..1e9).contains(number));
-            number.ok_or_else(|| format!("{arg}: {text} isn't a number that makes sense here"))
-        };
-        // Z3 takes two dashes as well.
-        let option = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'));
-        let Some(option) = option else {
-            if let Some((name, value)) = as_setting(&arg) {
-                parsed.settings.set(name, value)?;
-            } else if parsed.file.replace(arg).is_some() {
-                return Err("only one file can be read at a time".into());
+impl From<String> for Word {
+    fn from(word: String) -> Word {
+        match word.split_once('=') {
+            // The names of files can have this sign too.
+            Some((name, value)) if !Path::new(&word).exists() => {
+                Word::Setting(name.into(), value.into())
             }
-            continue;
-        };
-        match option.split_once(':').unwrap_or((option, "")) {
-            ("in", "") => parsed.is_stdin = true,
-            ("smt2", "") => parsed.is_dimacs = Some(false),
-            ("dimacs", "") => parsed.is_dimacs = Some(true),
-            ("st", "") => parsed.prints_statistics = true,
-            ("proof", file) if !file.is_empty() => parsed.proof = Some(file.into()),
-            ("T", seconds) => parsed.seconds = Some(number(seconds)?),
-            ("t", milliseconds) => parsed.settings.set("timeout", milliseconds)?,
-            ("memory", megabytes) => {
-                parsed.settings.limits.bytes = Some((number(megabytes)? * 1048576.0) as usize);
-            }
-            _ => return Err(format!("the option {arg} isn't supported")),
+            _ => Word::File(word),
         }
     }
-    Ok(parsed)
 }
 
-fn run(args: Arguments) -> Result<ExitCode, String> {
+fn amount(text: &str) -> Result<f64, &'static str> {
+    let number = text.parse().ok().filter(|number| (0.0..1e9).contains(number));
+    number.ok_or("this isn't a number that makes sense here")
+}
+
+/// Z3 writes `-name:value` for what clap knows as `--name=value`.
+fn as_clap_writes_it(arg: OsString) -> OsString {
+    let Some(option) = arg.to_str().and_then(|arg| arg.strip_prefix('-')) else { return arg };
+    let (name, rest) = option.split_at(option.find([':', '=']).unwrap_or(option.len()));
+    let dashes = if name.len() > 1 && !name.starts_with('-') { "--" } else { "-" };
+    match (name, rest.strip_prefix(':')) {
+        ("?", _) => "--help".into(),
+        (_, Some(value)) => format!("{dashes}{name}={value}").into(),
+        _ => format!("{dashes}{name}{rest}").into(),
+    }
+}
+
+/// The settings and the file, or nothing instead of a file for standard input.
+fn understand(args: &Arguments) -> Result<(Settings, Option<&str>), String> {
+    let (mut settings, mut files) = (Settings::default(), Vec::new());
+    for word in &args.words {
+        match word {
+            Word::File(name) => files.push(name.as_str()),
+            Word::Setting(name, value) => settings.set(name, value)?,
+        }
+    }
+    if let Some(milliseconds) = args.timeout {
+        settings.set("timeout", &milliseconds.to_string())?;
+    }
+    settings.limits.bytes = args.memory.map(|megabytes| (megabytes * 1048576.0) as usize);
+    match (&files[..], args.is_stdin) {
+        ([file], false) => Ok((settings, Some(file))),
+        ([], true) => Ok((settings, None)),
+        _ => Err("give one file, or --in to read from standard input".into()),
+    }
+}
+
+fn run(args: &Arguments, settings: Settings, file: Option<&str>) -> Result<ExitCode, String> {
     if let Some(seconds) = args.seconds {
         thread::spawn(move || {
             thread::sleep(Duration::from_secs_f64(seconds));
@@ -87,23 +114,22 @@ fn run(args: Arguments) -> Result<ExitCode, String> {
             process::exit(0);
         });
     }
-    let (name, input): (String, Box<dyn BufRead>) = match args.file {
-        Some(_) if args.is_stdin => return Err("give either a file or -in".into()),
+    let input: Box<dyn BufRead> = match file {
         Some(file) => {
-            let input = File::open(&file).map_err(|error| format!("{file}: {error}"))?;
-            (file, Box::new(BufReader::new(input)))
+            let input = File::open(file).map_err(|error| format!("{file}: {error}"))?;
+            Box::new(BufReader::new(input))
         }
-        None if args.is_stdin => ("stdin".into(), Box::new(io::stdin().lock())),
-        None => return Err(format!("there is no file\n\n{USAGE}")),
+        None => Box::new(io::stdin().lock()),
     };
-    if args.is_dimacs.unwrap_or(name.ends_with(".cnf")) {
-        return dimacs::run(&name, input, args.proof.as_deref(), args.settings.limits);
+    let name = file.unwrap_or("stdin");
+    if args.is_dimacs || (name.ends_with(".cnf") && !args.is_script) {
+        return dimacs::run(name, input, args.proof.as_deref(), settings.limits);
     }
     if args.proof.is_some() {
-        return Err("-proof is for formulas in the DIMACS format".into());
+        return Err("--proof is for formulas in the DIMACS format".into());
     }
     // The thread with the timeout has to print as well, so nobody keeps the lock.
-    let mut session = Session::new(name.clone(), args.settings, io::stdout());
+    let mut session = Session::new(name.into(), settings, io::stdout());
     let is_fine = session.run(input).map_err(|error| format!("{name}: {error}"))?;
     if args.prints_statistics {
         println!("{}", session.statistics());
@@ -112,17 +138,11 @@ fn run(args: Arguments) -> Result<ExitCode, String> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let is_asked = |names: [&str; 3]| args.iter().any(|arg| names.contains(&arg.as_str()));
-    if is_asked(["-h", "-?", "--help"]) {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    if is_asked(["-version", "--version", "-V"]) {
-        println!("Zorn version {}", env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
-    }
-    parse(args.into_iter()).and_then(run).unwrap_or_else(|message| {
+    let args = Arguments::parse_from(std::env::args_os().map(as_clap_writes_it));
+    let (settings, file) = understand(&args).unwrap_or_else(|message| {
+        Arguments::command().error(ErrorKind::ValueValidation, message).exit()
+    });
+    run(&args, settings, file).unwrap_or_else(|message| {
         _ = writeln!(io::stderr(), "zorn: {message}");
         ExitCode::FAILURE
     })

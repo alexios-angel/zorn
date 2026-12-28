@@ -33,7 +33,7 @@ THEORIES = ["zorn-arith", "zorn-array", "zorn-bv", "zorn-data", "zorn-euf", "zor
 # a crate is added here.
 BUILD_SCRIPTS = {
     "num-traits": "asks the compiler what it can do",
-    # These come with the macros of logos.
+    # These come with the macros of logos and clap.
     "proc-macro2": "tries out whether the compiler takes some lines of Rust",
     "quote": "asks the compiler for its version",
     # These only come with criterion, for benchmarks.

@@ -3,17 +3,22 @@
 use std::fs;
 use std::process::ExitCode;
 
+use clap::Parser;
 use zorn_check::replay::{Checked, check_replies};
 
+/// Checks the models and the proofs in what zorn printed for a script.
+#[derive(Parser)]
+#[command(version)]
+struct Arguments {
+    /// The SMT-LIB script
+    script: String,
+    /// What zorn printed for it
+    replies: String,
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let [script, replies] = &args[..] else {
-        eprintln!(
-            "usage: zorn-check SCRIPT REPLIES\n\nREPLIES is what zorn printed for the script."
-        );
-        return ExitCode::FAILURE;
-    };
-    match check(script, replies) {
+    let Arguments { script, replies } = Arguments::parse();
+    match check(&script, &replies) {
         Ok(checked) => {
             println!("{checked}");
             ExitCode::SUCCESS

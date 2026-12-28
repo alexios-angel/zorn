@@ -142,8 +142,24 @@ fn a_limit_gives_its_reason() {
 
 #[test]
 fn wrong_arguments_are_refused() {
-    for args in [&["-foo"][..], &["foo=1"], &["timeout=soon"], &["-T:-1"], &["a", "b"], &[]] {
-        assert_eq!(run(args, ""), (String::new(), 1), "{args:?}");
+    for args in ["-foo", "foo=1", "timeout=soon", "-T:-1", "a"] {
+        assert_eq!(run(&["-in", args], ""), (String::new(), 2), "{args}");
+    }
+    for args in [&["a", "b"][..], &["timeout=1"], &[]] {
+        assert_eq!(run(args, ""), (String::new(), 2), "{args:?}");
+    }
+    assert_eq!(run(&["no such file"], ""), (String::new(), 1));
+}
+
+#[test]
+fn options_can_be_written_in_two_ways() {
+    for args in [["-in", "-t:20000", "-memory:900"], ["--in", "-t=20000", "--memory=900"]] {
+        assert_eq!(run(&args, "(check-sat)"), ("sat\n".into(), 0));
+    }
+    let version = format!("Zorn version {}\n", env!("CARGO_PKG_VERSION"));
+    for (option, start) in [("-version", &*version), ("-?", "Solves"), ("-h", "Solves")] {
+        let (reply, code) = run(&[option], "");
+        assert!(reply.starts_with(start) && code == 0, "{option}: {reply}");
     }
 }
 
@@ -153,8 +169,8 @@ fn a_dimacs_formula_gets_a_model_or_a_proof() {
     assert!(reply.ends_with("s SATISFIABLE\nv -1 2 0\n"), "{reply}");
     assert_eq!(code, 10);
 
-    let proof = Path::new(env!("CARGO_TARGET_TMPDIR")).join("proof.lrat");
-    let option = format!("-proof:{}", proof.display());
+    let proof = Path::new(env!("CARGO_TARGET_TMPDIR")).join("proof:1.lrat");
+    let option = format!("--proof={}", proof.display());
     let (reply, code) =
         run(&["-in", "-dimacs", &option], "p cnf 2 4\n1 2 0\n-1 2 0\n1 -2 0\n-1 -2 0\n");
     assert!(reply.ends_with("s UNSATISFIABLE\n"), "{reply}");
@@ -162,6 +178,15 @@ fn a_dimacs_formula_gets_a_model_or_a_proof() {
     let clauses = [[1, 2], [-1, 2], [1, -2], [-1, -2]].map(Vec::from);
     let proof = fs::read_to_string(proof).unwrap();
     assert_eq!(zorn_check::lrat::check_lrat(&clauses, &proof), Ok(vec![]));
+}
+
+#[test]
+fn the_name_of_a_file_tells_its_format() {
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("one.cnf");
+    fs::write(&file, "p cnf 1 1\n1 0\n").unwrap();
+    let file = file.to_str().unwrap();
+    assert_eq!(run(&[file], "").1, 10);
+    assert_eq!(run(&["-smt2", file], "").1, 1);
 }
 
 /// A line of a script, and after a question what shows that the answer is right.
