@@ -136,7 +136,9 @@ sat
 
 `zorn threads=4 script.smt2` lets four threads search together when a question takes long. The same number
 of threads gives the same answer every time, however busy the computer is. Each of them needs memory of
-its own.
+its own. Don't expect wonders yet: on 19 benchmark files that one thread solves in 0.7 to 10.5 seconds, four
+threads took 1.5 times fewer steps, but were only 1.1 times faster on average. The best file was 1.8 times
+faster, and the worst one 1.5 times slower.
 
 **In Python**, `pip install .` builds the package and installs it, for Python 3.11 and later. The same
 question again:
@@ -495,7 +497,8 @@ prove that the invariant that Zorn found is right.
 
 ## Not yet 🚧
 
-- Strings, products of unknown integers or reals, and running in parallel. These come next.
+- Strings, and products of unknown integers or reals. These come next.
+- Several threads for Horn clauses.
 - Tactics and propagators of your own.
 - Floating-point numbers can't be turned into reals or back unless they are known. Arrays of them can't be
   compared, and quantifiers don't work for them.
