@@ -1,11 +1,121 @@
-# Zorn
+<p align="center">
+  <img src="docs/banner.svg" width="100%" alt="Zorn, an SMT solver in pure Rust. It finds the input that breaks your claim, or proves that there is none.">
+</p>
 
-An SMT solver in pure Rust: give it formulas, and it finds values that make them true, or shows that
-there are none. The name is Z for [Z3](https://github.com/Z3Prover/z3), and Zorn's lemma, because a
-solver learns lemmas.
+<p align="center">
+  <a href="LICENSE"><img alt="Licence: Apache-2.0 WITH LLVM-exception" src="https://img.shields.io/badge/licence-Apache--2.0%20WITH%20LLVM--exception-818cf8"></a>
+  <img alt="Rust 1.88 or later" src="https://img.shields.io/badge/Rust-1.88%2B-f472b6">
+  <img alt="Python 3.11 or later" src="https://img.shields.io/badge/Python-3.11%2B-2dd4bf">
+  <img alt="No C or C++ in the solver" src="https://img.shields.io/badge/C%20and%20C%2B%2B-none-64748b">
+</p>
 
-It reads [SMT-LIB](https://smt-lib.org) from a file, or from standard input with `-in`, and takes the
-options of `z3`. Which number below 100 has a square of 49?
+<p align="center">
+  <a href="#new-here-">New here?</a> ·
+  <a href="#try-it-">Try it</a> ·
+  <a href="#take-a-tour-">Take a tour</a> ·
+  <a href="#under-the-hood-">Under the hood</a> ·
+  <a href="#why-believe-it-">Why believe it?</a> ·
+  <a href="#how-it-compares-">How it compares</a> ·
+  <a href="#hack-on-it-">Hack on it</a>
+</p>
+
+Zorn is an SMT solver in pure Rust, for the command line and for Python. The name is Z for
+[Z3](https://github.com/Z3Prover/z3), and Zorn's lemma, because a solver learns lemmas.
+
+## A bug that hid for nine years 🐛
+
+In 2006, Joshua Bloch
+[wrote](https://research.google/blog/extra-extra-read-all-about-it-nearly-all-binary-searches-and-mergesorts-are-broken/)
+that his binary search in Java's own library was broken, and that the bug had been "lying in wait for
+nine years or so". This is the line:
+
+```java
+int mid = (low + high) / 2;
+```
+
+Looks fine, doesn't it? Ask Zorn whether the middle can end up outside of `low` to `high`. Then ask
+the same about the line that Bloch recommends instead:
+
+```python
+from zorn import And, BitVec, Not, Solver
+
+low, high = BitVec("low", 32), BitVec("high", 32)
+
+
+def break_it(middle):
+    solver = Solver()
+    solver.add(low.sge(0), low.sle(high))  # what the caller promises
+    solver.add(Not(And(low.sle(middle), middle.sle(high))))  # what must never happen
+    return solver.check()
+
+
+answer = break_it((low + high).sdiv(2))
+print(answer.model[low], answer.model[high])  # 536870899 1610612749
+print(break_it(low + (high - low).sdiv(2)))  # unsat
+```
+
+The first line breaks. Those two numbers add up to more than an `int` can hold, so the sum wraps
+around, and the middle is -1,073,741,824. 💥
+
+The second line doesn't, and `unsat` is a strong word: there is no such input. Tests can only try some.
+This holds for all 18,446,744,073,709,551,616 pairs of numbers, and Zorn knows it in a fraction of a
+second.
+
+## New here? 🧩
+
+An SMT solver answers one question: *can all of this be true at once?* You write down facts about
+things that you don't know yet. It says one of three words:
+
+| Answer | What it means |
+| --- | --- |
+| `sat` | Yes, and here are values that do it. |
+| `unsat` | No, whatever the values are. You can have a proof. |
+| `unknown` | It ran into a limit, or into something that it can't do. It tells you which. |
+
+So if you want to know that something always works, ask for the opposite. Describe the bug, and let
+Zorn look for it. `sat` hands you a failing test. `unsat` means that the bug can't happen.
+
+People use solvers like this to check compilers and drivers, to find security holes, to see whether a
+cloud permission lets in more people than it should, and to win at puzzles. This one is from 1924.
+Each letter is a different digit, and SEND + MORE = MONEY:
+
+```python
+from zorn import And, Distinct, Int, Solver
+
+S, E, N, D, M, O, R, Y = letters = [Int(name) for name in "SENDMORY"]
+
+
+def number(*digits):
+    value = 0
+    for digit in digits:
+        value = 10 * value + digit
+    return value
+
+
+solver = Solver()
+solver.add(Distinct(*letters), S > 0, M > 0)
+solver.add(*[And(0 <= letter, letter <= 9) for letter in letters])
+solver.add(number(S, E, N, D) + number(M, O, R, E) == number(M, O, N, E, Y))
+model = solver.check().model
+print(*[f"{letter}={model[letter]}" for letter in letters])  # S=9 E=5 N=6 D=7 M=1 O=0 R=8 Y=2
+```
+
+SMT is short for *satisfiability modulo theories*. Satisfiability asks whether something can be true,
+and the theories are what the solver knows about numbers, memory and the rest.
+
+## Try it 🚀
+
+Zorn is young. There is no release yet, and so far it has only been tried on Linux. You need
+[Rust](https://rustup.rs) to build it:
+
+```sh
+git clone https://github.com/alexios-angel/zorn
+cd zorn
+cargo install --path crates/zorn-cli
+```
+
+**On the command line**, it reads [SMT-LIB](https://smt-lib.org), the language that most solvers share.
+Which number below 100 has a square of 49?
 
 ```smt2
 (declare-const x (_ BitVec 32))
@@ -16,15 +126,16 @@ options of `z3`. Which number below 100 has a square of 49?
 ```
 
 ```sh
-$ cargo run --release --bin zorn -- square.smt2
+$ zorn square.smt2
 sat
 ((x #x00000007))
 ```
 
-`zorn formula.cnf` solves a formula in the DIMACS format, and `-proof:FILE` writes an LRAT proof for
-it. `zorn -h` lists the options.
+`zorn` takes the options of `z3`, reads from standard input with `-in`, and lists them all with `-h`.
+`zorn formula.cnf` solves a formula in the DIMACS format, and `-proof:FILE` writes an LRAT proof for it.
 
-## Use it from Python
+**In Python**, `pip install .` builds the package and installs it, for Python 3.11 and later. The same
+question again:
 
 ```python
 from zorn import BitVec, Solver
@@ -37,35 +148,122 @@ if answer.sat:
     print(answer.model[x])  # 7
 ```
 
-`uv run python square.py` runs this here, and `uv build --wheel` makes a package for Python 3.11 and
-later.
+**If you already have a program for Z3**, change its import from `from z3 import *` to this:
 
-Operators build terms. For bit-vectors `<`, `>>`, `/` and `%` are refused, because they don't say
-whether numbers have a sign: `x.ult(y)` compares without one, and `x.slt(y)` with one. `Int("n")` and
-`Real("r")` have no such doubt, so `n < r / 3` is fine. In a model they are an `int` and a `Fraction`.
-Beside those a Python `float` is refused, because it isn't exact.
+```python
+from zorn.z3 import *
 
-`Float("x", 64)` is a floating-point number. `+`, `-`, `*`, `/` and `<` work as they do in Python, and
-in a model it is a `float`:
+x, y = BitVecs("x y", 32)
+solve(x + y == 2, x > 0, y > 0)  # [x = 1, y = 1]
+```
+
+Here `<`, `/` and `%` read numbers with a sign, as they do in Z3. Names and printed terms are Z3's as
+well. The values in a model, its order and the form of a simplified term can be different. What Zorn
+can't do yet, such as powers and tactics, isn't there or raises a `Z3Exception`.
+
+## Take a tour 🧭
+
+Open what you're curious about.
+
+<details>
+<summary><b>What plus 0.1 is 0.3?</b> Floating-point numbers</summary>
+
+You'd say 0.2, but `0.2 + 0.1` is 0.30000000000000004. `Float("x", 64)` is a number like Python's
+`float`, so Zorn can find the right one:
 
 ```python
 from zorn import Float, Solver
 
 x = Float("x", 64)
 solver = Solver()
-solver.add(x + 0.1 == 0.3, x != 0.2)
+solver.add(x + 0.1 == 0.3)
 print(solver.check().model[x])  # 0.19999999999999998
 ```
 
-`==` asks for the same value, so NaN equals itself and 0 isn't -0; `x.same_number(y)` compares as
-Python does. A number that the format can't hold is refused, and `FloatVal(0.1, 32)` rounds it.
+`+`, `-`, `*`, `/` and `<` work as they do in Python. `==` asks for the same value, so NaN equals itself
+and 0 isn't -0; `x.same_number(y)` compares as Python does. A number that the format can't hold is
+refused, and `FloatVal(0.1, 32)` rounds it.
 
-`with solver.scope():` takes back what was added inside. Ctrl-C stops a question, and so does
-`solver.cancel()` in another thread.
+</details>
 
-`memory[i]` reads from an array and `memory.store(i, x)` writes to it. `parse(text)` reads formulas
-from SMT-LIB. `ForAll([x, y], formula)` and `Exists(x, formula)` speak of all values of constants,
-and `patterns=[f(x)]` says which terms to look for. `help(zorn)` explains the rest.
+<details>
+<summary><b>Can a compiler swap two writes to memory?</b> Arrays</summary>
+
+Only if they go to different places. `memory.store(p, 1)` is the memory after a write, and `memory[p]`
+reads from it:
+
+```python
+from zorn import Array, BitVec, BitVecSort, Solver
+
+memory = Array("memory", BitVecSort(32), BitVecSort(8))
+p, q = BitVec("p", 32), BitVec("q", 32)
+solver = Solver()
+solver.add(memory.store(p, 1).store(q, 2) != memory.store(q, 2).store(p, 1))
+model = solver.check().model
+print(model[p] == model[q])  # True
+solver.add(p != q)
+print(solver.check())  # unsat
+```
+
+</details>
+
+<details>
+<summary><b>What goes into the backpack?</b> The best answer instead of any answer</summary>
+
+You can carry 9 kilos. Which things give you the most joy?
+
+```python
+from zorn import Bool, If, IntVal, Solver
+
+things = {"tent": (4, 9), "stove": (2, 5), "guitar": (5, 8), "books": (3, 4)}
+packed = {name: Bool(name) for name in things}
+kilos = sum(If(packed[name], IntVal(weight), 0) for name, (weight, _) in things.items())
+joy = sum(If(packed[name], IntVal(value), 0) for name, (_, value) in things.items())
+
+solver = Solver()
+solver.add(kilos <= 9)
+solver.maximize(joy)
+answer = solver.check()
+print([name for name in things if answer.model[packed[name]]])  # ['tent', 'stove', 'books']
+print(answer.optima[0].value)  # 18
+```
+
+With several goals, the first one counts most. `priority="box"` looks at each goal alone, and with
+`priority="pareto"` every `check()` gives another good compromise, until there are no more.
+`solver.prefer(formula, weight=3)` says what should be true if possible, and its optimum is the weight
+of what isn't. The optimum of a goal without an end is `math.inf`. If a real number only comes close
+to its optimum, as for `r < 5`, then `reached` is false.
+
+</details>
+
+<details>
+<summary><b>Does this loop do what it should, however long it runs?</b> Loop invariants</summary>
+
+This loop adds 1 to `x` and takes 1 from `y` until `x` is 10. Is `y` 0 then?
+
+```python
+from zorn import And, BoolSort, ForAll, Function, Implies, Int, IntSort, Solver, simplify
+
+x, y = Int("x"), Int("y")
+loop = Function("loop", IntSort(), IntSort(), BoolSort())
+solver = Solver(horn=True)
+solver.add(loop(0, 10))
+solver.add(ForAll([x, y], Implies(And(loop(x, y), x < 10), loop(x + 1, y - 1))))
+solver.add(ForAll([x, y], Implies(And(loop(x, y), x >= 10), y == 0)))
+invariant = solver.check().invariants()[loop]
+print(simplify(invariant(5, 5)), simplify(invariant(5, 4)))  # true false
+```
+
+It is, and Zorn found out why without help: `x + y` stays 10. That is the invariant. With `horn=True`,
+the formulas are Horn clauses about unknown predicates. They can say what a program with loops or
+recursive functions does, and what must not happen. `sat` comes with a definition for each predicate,
+which together make all clauses true. When there are none, the answer is `unsat`, and `instances` has
+the steps to the contradiction.
+
+</details>
+
+<details>
+<summary><b>Lists, trees and colours.</b> Datatypes</summary>
 
 A `Datatype` has constructors, and values that are built by them:
 
@@ -82,62 +280,29 @@ print(solver.check().model[x])  # cons(3, nil)
 `Datatype("Color", ["red", "green"])` has two values, and `Datatype.together` declares datatypes that
 are about each other. In a model, `value.constructor` is a name and `value["head"]` a field.
 
-A goal asks for the best model instead of any model:
+</details>
 
-```python
-from zorn import Int, Solver
+<details>
+<summary><b>The rest of the Python package</b></summary>
 
-x, y = Int("x"), Int("y")
-solver = Solver()
-solver.add(x + y <= 10, x <= 7, y >= 1)
-solver.maximize(2 * x + y)
-solver.prefer(y > 5, weight=3)
-answer = solver.check()
-print(answer.model[x], [optimum.value for optimum in answer.optima])  # 7 [17, 3]
-```
+Operators build terms. For bit-vectors `<`, `>>`, `/` and `%` are refused, because they don't say
+whether numbers have a sign: `x.ult(y)` compares without one, and `x.slt(y)` with one. `Int("n")` and
+`Real("r")` have no such doubt, so `n < r / 3` is fine. In a model they are an `int` and a `Fraction`.
+Beside those a Python `float` is refused, because it isn't exact.
 
-The first goal counts most. `priority="box"` looks at each goal alone, and with `priority="pareto"`
-every `check()` gives another good compromise, until there are no more. `prefer` says what should be
-true if possible, and its optimum is the weight of what isn't. The optimum of a goal without an end
-is `math.inf`. If a real number only comes close to its optimum, as for `r < 5`, then `reached` is
-false.
+- `with solver.scope():` takes back what was added inside.
+- `Solver(seconds=2, steps=10**6, megabytes=500)` sets limits. The same question with the same number of
+  steps always gets the same answer.
+- Ctrl-C stops a question, and so does `solver.cancel()` in another thread.
+- `ForAll([x, y], formula)` and `Exists(x, formula)` speak of all values of constants, and
+  `patterns=[f(x)]` says which terms to look for.
+- `parse(text)` reads formulas from SMT-LIB.
+- `help(zorn)` explains the rest.
 
-With `horn=True`, the formulas are Horn clauses about unknown predicates. They can say what a
-program with loops or recursive functions does, and what must not happen. This loop adds 1 to `x` and
-takes 1 from `y` until `x` is 10. Is `y` 0 then?
+</details>
 
-```python
-from zorn import And, BoolSort, ForAll, Function, Implies, Int, IntSort, Solver, simplify
-
-x, y = Int("x"), Int("y")
-loop = Function("loop", IntSort(), IntSort(), BoolSort())
-solver = Solver(horn=True)
-solver.add(loop(0, 10))
-solver.add(ForAll([x, y], Implies(And(loop(x, y), x < 10), loop(x + 1, y - 1))))
-solver.add(ForAll([x, y], Implies(And(loop(x, y), x >= 10), y == 0)))
-invariant = solver.check().invariants()[loop]
-print(simplify(invariant(5, 5)), simplify(invariant(5, 4)))  # true false
-```
-
-The answer is `sat`, and `invariants()` has a definition for each predicate, which together make all
-clauses true. When there are none, it is `unsat`, and `instances` has the steps to the contradiction.
-
-### Use a program that was written for Z3
-
-Change its import from `from z3 import *` to:
-
-```python
-from zorn.z3 import *
-
-x, y = BitVecs("x y", 32)
-solve(x + y == 2, x > 0, y > 0)  # [x = 1, y = 1]
-```
-
-Here `<`, `/` and `%` read numbers with a sign, as they do in Z3. Names and printed terms are Z3's
-as well. The values in a model, its order and the form of a simplified term can be different. What
-Zorn can't do yet, such as powers and tactics, isn't there or raises a `Z3Exception`.
-
-## What it can do
+<details>
+<summary><b>What it understands in SMT-LIB</b></summary>
 
 Formulas about truth values, fixed-width integers (bit-vectors), integers, reals, floating-point
 numbers, arrays, datatypes and unknown functions, with `push`, `pop`, assumptions, models, unsat
@@ -145,36 +310,73 @@ cores, proofs, and limits on steps, time and memory. `forall` and `exists` work 
 floating-point numbers.
 
 After `(set-logic HORN)`, `check-sat` looks for definitions of the unknown predicates that make all
-clauses true, and `(get-model)` prints them. This is how programs with loops and recursive functions
-are checked. There are no values of terms, unsat cores, assumptions or goals for these questions.
+clauses true, and `(get-model)` prints them. There are no values of terms, unsat cores, assumptions or
+goals for these questions.
 
 `maximize`, `minimize` and `assert-soft` set goals, and `(get-objectives)` prints how far they got. The
 option `:opt.priority` is `lex`, `box` or `pareto`, as in Z3. If a goal has no end, those after it are
 about models in which it's at least 2^40.
 
-- Unknown integers and reals can't be multiplied or divided by each other.
-- Floating-point numbers can't be turned into reals or back unless they are known, and arrays of them
-  can't be compared.
-- Datatypes can't have floating-point numbers or arrays of themselves in them.
-- For some questions with quantifiers there is no way to know when to stop, so set a limit. A model
-  says how many elements each declared sort has, in a comment.
+For some questions with quantifiers there is no way to know when to stop, so set a limit. A model says
+how many elements each declared sort has, in a comment. `(get-info :reason-unknown)` tells what was in
+the way after `unknown`.
 
-Anything else is refused by name, with the file and the line, and the answer is `unknown`. The same
-goes for limits: `(get-info :reason-unknown)` tells which one it was. Every model is checked against
-the formulas as you wrote them before the answer is `sat`.
+</details>
 
-## Check an answer
+## Under the hood 🔬
 
-After `unsat`, `(get-proof)` prints a proof in the
-[Alethe](https://verit.gitlabpages.uliege.be/alethe/specification.pdf) format. The few rules that
-Zorn adds to it are described in [zorn-proof](crates/zorn-proof/src/lib.rs). One of them isn't
-proved: that a circuit on bit-vectors does what an operator on floating-point numbers should do. The
-checker tries each of these steps with exact numbers, for hundreds of values.
+```mermaid
+flowchart TB
+    question(["your question"]) --> rewrite["Rewrite it with a table of rules"]
+    rewrite --> circuits["Circuits<br/>for bit-vectors and floats"]
+    rewrite --> theories["Theories<br/>for equality and numbers"]
+    circuits --> search{{"Search"}}
+    theories <--> search
+    search -->|"found a model"| look["Look closer: arrays,<br/>datatypes, quantifiers"]
+    look -->|"wrong? learn a lemma"| search
+    look -->|"right"| sat(["sat, and a model"])
+    search -->|"found a contradiction"| unsat(["unsat, and a proof"])
+```
 
-A second program goes through the proofs and models that `zorn` printed for a script, and works out
-each one:
+Easy questions stay cheap, because facts about arrays, long products and quantifiers only come in once a
+model gets them wrong.
+
+| Part | How it works | After |
+| --- | --- | --- |
+| Search | Learns clauses from conflicts, simplifies the formula between restarts, and takes theories in through one small trait, close to IPASIR-UP | CaDiCaL 2.0, CAV 2024 |
+| Bit-vectors | Strong rewriting, then circuits. Products of more than 32 bits stay open until a model gets them wrong | Bitwuzla, CAV 2023 |
+| Equality and functions | Congruence closure that can explain its steps and take them back | Nieuwenhuis and Oliveras, 2007 |
+| Memory | Lemmas on demand | Brummayer and Biere, JSAT 2009 |
+| Integers and reals | Simplex with exact numbers, then cuts and branching for integers | Dutertre and de Moura, CAV 2006 |
+| Floats | Each operator becomes a circuit that rounds once | Brain, Schanda and Sun, TACAS 2019 |
+| Datatypes | Lemmas about classes of equal terms | Barrett, Shikanian and Tinelli, JSAT 2007 |
+| Quantifiers | Triggers first, then the values that the model itself suggests | Ge and de Moura, CAV 2009 |
+| Loops | Property-directed reachability over Horn clauses, and guessed invariants | Hoder and Bjørner, SAT 2012 |
+| Goals | Simplex for sums, bit by bit for bit-vectors, cores for wishes | Narodytska and Bacchus, AAAI 2014 |
+
+The code names the paper wherever it follows one. There is no unsafe code in the solver, and nothing in it
+compiles or links C.
+
+## Why believe it? ✅
+
+A wrong answer is the worst bug that a solver can have. So Zorn gives itself many chances to be caught:
+
+- **It checks every model** against the formulas as you wrote them, before it says `sat`.
+- **It can prove every `unsat`**, with few exceptions that it names. `(get-proof)` prints the proof, and
+  `zorn-check`, a program that shares no code with the search, goes through each step.
+- **It tries each rewrite rule on every input** at small widths. A wrong rule doesn't pass the tests.
+- **It is compared with Z3, cvc5 and Bitwuzla** on random formulas. The largest run had 349,949 questions
+  about bit-vectors, arrays and functions, and no wrong answer, model, unsat core or proof.
+- **It never skips what it doesn't know.** An unknown feature is refused by name, with the file and the
+  line, and the answer is `unknown`.
+
+<details>
+<summary><b>Check an answer yourself</b></summary>
+
+`zorn-check` reads a script and what `zorn` printed for it, and works out each model and each proof:
 
 ```sh
+$ cargo install --path crates/zorn-check
 $ zorn script.smt2 > replies
 $ zorn-check script.smt2 replies
 2 sat, 3 unsat, 0 unknown
@@ -183,7 +385,49 @@ $ zorn-check script.smt2 replies
 
 An answer counts as checked only if the script asks for a model or a proof after it.
 
-## Work on it
+Proofs are in the [Alethe](https://verit.gitlabpages.uliege.be/alethe/specification.pdf) format. The few
+rules that Zorn adds to it are described in [zorn-proof](crates/zorn-proof/src/lib.rs). One of them isn't
+proved: that a circuit on bit-vectors does what an operator on floating-point numbers should do. The
+checker tries each of these steps with exact numbers, for hundreds of values.
+
+</details>
+
+## How it compares 🏁
+
+Every solver got the same files on the same computer: ten seconds and 600 MB for each file, and five
+files at a time. This is how many they solved:
+
+| Questions about | Files | Zorn | Z3 | cvc5 | Bitwuzla |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bit-vectors, with memory and functions | 180 | 150 | 131 | 128 | **154** |
+| the same in long sessions | 80 | 67 | 60 | 58 | **68** |
+| Functions, arrays and equality | 100 | **100** | **100** | 98 | – |
+| Floating-point numbers | 70 | **70** | 65 | 65 | **70** |
+| Integers and reals | 217 | 148 | **157** | 136 | – |
+| Datatypes | 40 | **31** | 18 | 21 | – |
+| Loops and recursion (Horn clauses) | 120 | **86** | 74 | – | – |
+
+None of Zorn's answers was wrong. A dash means that a solver doesn't take such files. Zorn is at its
+best where programs are checked: fixed-width integers, memory, floating-point numbers and loops. Z3 is
+ahead on integers and reals, and nobody here beats Bitwuzla on bit-vectors.
+
+The files were picked at random before Zorn could solve questions of their kind. They come from SMT-LIB
+2026 ([single questions](https://zenodo.org/records/24841428) and
+[sessions](https://zenodo.org/records/24842360)), and those about loops from
+[CHC-COMP 2025](https://chc-comp.github.io/2025). [bench/sample](bench/sample) lists them. But Zorn was
+improved while looking at them, so it has an advantage here. The others are Z3 5.3.3, cvc5 1.5.0 and
+Bitwuzla 0.11.1, without options that tune them. Questions with quantifiers aren't in the table yet,
+because cvc5 needs an option to do well on them.
+
+## Not yet 🚧
+
+- Strings, products of unknown integers or reals, and running in parallel. These come next.
+- Tactics and propagators of your own.
+- Floating-point numbers can't be turned into reals or back unless they are known. Arrays of them can't be
+  compared, and quantifiers don't work for them.
+- Datatypes can't have floating-point numbers or arrays of themselves in them.
+
+## Hack on it 🔧
 
 You need [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and
 [pre-commit](https://pre-commit.com). Then:
@@ -192,6 +436,12 @@ You need [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and
 pre-commit install
 ./check
 ```
+
+`uv run python square.py` runs a program with the package as it is now, and `uv build --wheel` makes one
+to give away.
+
+<details>
+<summary><b>The crates, and what is in each</b></summary>
 
 | Crate | What is in it |
 | --- | --- |
@@ -205,6 +455,7 @@ pre-commit install
 | `zorn-fp` | floating-point numbers, which become bit-vectors |
 | `zorn-array` | lemmas for functions and arrays, added when a model needs them |
 | `zorn-data` | lemmas for datatypes, and their values in a model |
+| `zorn-quant` | which values a quantified formula has to be tried for |
 | `zorn-proof` | proofs: a simpler way to clauses, with a reason for each |
 | `zorn-solver` | sessions that bring all of these together |
 | `zorn-opt` | the best model: goals, and formulas that should be true if possible |
@@ -215,6 +466,8 @@ pre-commit install
 
 No theory knows another, and nothing compiles or links C, apart from what the Python package needs.
 [A test](tests/test_crates.py) sees to that.
+
+</details>
 
 ### Add a rewrite rule
 
@@ -276,8 +529,8 @@ tools/bench.py table zorn.jsonl
 `cargo bench` times the small parts: reading, rewriting, circuits, the search and one more question
 in a session. Run it before and after a change to one of them.
 
-## Licence
+## Licence 📜
 
 [Apache-2.0 WITH LLVM-exception](LICENSE). Zorn continues
-[OxiZ](https://github.com/cool-japan/oxiz), whose history is in this repository. [NOTICE](NOTICE)
-names the parts that come from other projects.
+[OxiZ](https://github.com/cool-japan/oxiz), whose history is in this repository. It owes a lot to Z3,
+CaDiCaL, Bitwuzla and Carcara. [NOTICE](NOTICE) names the parts that come from other projects.
