@@ -64,7 +64,9 @@ impl Solver {
         self.trail.truncate(start);
         self.levels.truncate(level as usize);
         self.propagated = self.propagated.min(start);
-        if self.told > start {
+        // The theory has to hear it even if no literal is lost. The level of an assumption that
+        // was true already has none.
+        if self.told >= start {
             self.told = start;
             self.undone_to = Some(self.undone_to.map_or(level, |before| before.min(level)));
         }

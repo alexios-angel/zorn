@@ -20,7 +20,8 @@ pub enum Halt {
 
 /// Reasoning that clauses don't express, such as equality.
 pub trait Theory {
-    /// `lit` became true at the decision level `level`.
+    /// `lit` became true at the decision level `level`. No literal before it has a higher one,
+    /// or the theory was told to go back.
     fn assign(&mut self, lit: Lit, level: u32);
 
     /// Forget every literal above the decision level `level`.

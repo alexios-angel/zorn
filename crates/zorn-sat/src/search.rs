@@ -476,6 +476,49 @@ mod tests {
         assert_eq!((solver.level(), solver.raw_value(lits[2])), (1, -1));
     }
 
+    /// A theory that only counts levels, as those do that take their steps back.
+    #[derive(Default)]
+    struct Count(u32);
+
+    impl Theory for Count {
+        fn assign(&mut self, _: Lit, level: u32) {
+            assert!(self.0 <= level, "level {} is gone, and nobody said so", self.0);
+            self.0 = level;
+        }
+        fn backtrack(&mut self, level: u32) {
+            self.0 = self.0.min(level);
+        }
+        fn propagate(&mut self, _: &mut Vec<Lit>, _: &mut Budget) -> Result<(), Halt> {
+            Ok(())
+        }
+        fn explain(&mut self, _: Lit) -> Vec<Lit> {
+            unreachable!("nothing was implied")
+        }
+    }
+
+    #[test]
+    fn a_theory_hears_that_an_empty_level_is_gone() {
+        let mut solver = Solver::new();
+        let [first, last, late] = [(); 3].map(|()| {
+            let var = solver.new_var();
+            solver.observe(var);
+            var.positive()
+        });
+        let mut count = Count::default();
+        let mut ask = |solver: &mut Solver| {
+            assert_eq!(solver.ask(&mut count, &mut Budget::unlimited()), Ok(None));
+        };
+        solver.choose(first);
+        solver.new_level();
+        solver.choose(last);
+        ask(&mut solver);
+        solver.backtrack(2);
+        ask(&mut solver);
+        solver.backtrack(1);
+        solver.assign(late, crate::solver::Reason::NONE);
+        ask(&mut solver);
+    }
+
     /// A theory that only wants all variables to have one value.
     struct Wish(bool);
 

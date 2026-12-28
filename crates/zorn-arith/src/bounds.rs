@@ -236,6 +236,7 @@ impl Numbers {
     /// Use the literals that became true since the last time.
     pub(crate) fn take_pending(&mut self) -> Result<(), Halt> {
         while let Some((lit, level)) = self.pending.pop_front() {
+            debug_assert!(self.levels.len() <= level as usize, "nobody said to go back");
             while self.levels.len() < level as usize {
                 self.levels.push((self.undo.len(), self.reasons.len()));
             }
