@@ -293,14 +293,16 @@ impl Terms {
         datatypes.retain(|&sort| !self.constructors(sort).is_empty());
         let mut known: FxHashMap<Sort, Vec<Value>> =
             datatypes.iter().map(|&sort| (sort, Vec::new())).collect();
-        // Each round has values that are made of those of the last one.
+        // Each round has values that are made of those of the last one. Where there are enough, more
+        // rounds would only make them larger.
         loop {
-            let round = datatypes.iter().map(|&sort| (sort, self.built_from(sort, &known, most)));
+            let short = datatypes.iter().filter(|&sort| known[sort].len() < most);
+            let round = short.map(|&sort| (sort, self.built_from(sort, &known, most)));
             let new: FxHashMap<Sort, Vec<Value>> = round.collect();
             if new.iter().all(|(sort, values)| known[sort].len() == values.len()) {
                 break;
             }
-            known = new;
+            known.extend(new);
         }
         self.values_with(sort, &known, most)
     }
@@ -502,6 +504,22 @@ mod tests {
         assert_eq!(Evaluator::new(&terms, &Model::default()).value(term), value);
         let set = terms.uninterpreted_sort("Set", &[]);
         assert_eq!(terms.value_term(set, &Value::Element(0)), None);
+    }
+
+    /// There is one more number after each round. If trees were made again too, each would have
+    /// two of the last ones in it, and nobody could write down the last of them.
+    #[test]
+    fn values_stay_small_once_there_are_enough() {
+        let mut terms = Terms::new();
+        let [number, tree] = ["Number", "Tree"].map(|name| terms.new_datatype(name, &[]));
+        let next = vec![field("before", number)];
+        terms.set_constructors(number, &[("zero".into(), vec![]), ("next".into(), next)]);
+        let node = vec![field("size", number), field("left", tree), field("right", tree)];
+        terms.set_constructors(tree, &[("leaf".into(), vec![]), ("node".into(), node)]);
+        terms.finish_datatypes().unwrap();
+        let values = terms.some_values(tree, 64);
+        let written = values.iter().map(|value| terms.value_term(tree, value).unwrap());
+        assert_eq!(written.collect::<FxHashSet<Term>>().len(), 64);
     }
 
     #[test]
