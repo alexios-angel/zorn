@@ -400,7 +400,7 @@ files at a time. This is how many they solved:
 | Datatypes | 40 | **29** | 18 | 21 | – |
 | Loops and recursion (Horn clauses) | 120 | **84** | 74 | – | – |
 
-None of Zorn's answers was wrong. One file made it crash, and that bug is next in line. A dash means
+None of Zorn's answers was wrong. One file made it crash, and that bug is fixed by now. A dash means
 that a solver doesn't take such files.
 
 Zorn is at its best where programs are checked: fixed-width integers, memory, floating-point numbers,
