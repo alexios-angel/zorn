@@ -10,9 +10,10 @@ fn run(script: &str) -> String {
 }
 
 /// Ask a question after each part of a script, with one thread and with several. Check the
-/// models too.
+/// models and the proofs too.
 fn check(name: &str, parts: &[(&str, &str)]) {
-    let question = |(part, _): &(&str, &str)| format!("{part}\n(check-sat)\n(get-model)\n");
+    let question =
+        |(part, _): &(&str, &str)| format!("{part}\n(check-sat)\n(get-model) (get-proof)\n");
     let script: String = parts.iter().map(question).collect();
     let expected: Vec<&str> = parts.iter().map(|(_, answer)| *answer).collect();
     for threads in ["threads=1", "threads=3"] {
@@ -49,6 +50,15 @@ fn triggers_find_instances() {
 
 #[test]
 fn models_find_instances() {
+    check(
+        "a quotient that is larger in one case only",
+        &[(
+            "(declare-const a (_ BitVec 6))
+             (assert (forall ((x (_ BitVec 6)) (y (_ BitVec 6)))
+                 (= (bvult a (bvudiv x y)) (= y a))))",
+            "unsat",
+        )],
+    );
     check(
         "bit-vectors",
         &[

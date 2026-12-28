@@ -158,10 +158,15 @@ fn end(copies: &[Copy], found: &[Found]) -> Option<(usize, Result<bool, Reason>)
     first.or_else(limit).or_else(none)
 }
 
-/// Let every copy learn what the others found out.
+/// Let every copy learn what the others found out. Each has instances of quantifiers of its own,
+/// and what follows from them would be missing in a proof that another copy gives. So with
+/// quantifiers, nobody hears anything.
 fn tell_news(copies: &mut [Copy]) {
     let news: Vec<Vec<Vec<Lit>>> =
         copies.iter_mut().map(|copy| copy.engine.sat.take_news()).collect();
+    if copies.iter().any(|copy| !copy.engine.quantifiers.is_empty()) {
+        return;
+    }
     for (number, copy) in copies.iter_mut().enumerate() {
         let others = news.iter().enumerate().filter(|&(other, _)| other != number);
         copy.engine.sat.hear(others.flat_map(|(_, clauses)| clauses));
