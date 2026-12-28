@@ -40,7 +40,7 @@ ROUNDINGS = [
 class Operation(NamedTuple):
     """What a term can start with. Without parameters it is a whole term.
 
-    The arguments come after the head, or take the place of each {} in it.
+    The arguments come after the head, or take the place of each {} in it, or of each {0} and so on.
     """
 
     head: str
@@ -49,7 +49,7 @@ class Operation(NamedTuple):
 
     def write(self, args: list[str]) -> str:
         """Write a term with these arguments."""
-        if "{}" in self.head:
+        if "{" in self.head:
             return self.head.format(*args)
         return f"({self.head} {' '.join(args)})"
 
@@ -356,7 +356,39 @@ def array_sorts(rng: random.Random, sorts: list[str]) -> list[str]:
         chosen.append(f"(Array {rng.choice(sorts)} {chosen[0]})")
     if rng.random() < 0.1:
         chosen.append(f"(Array {chosen[0]} {rng.choice(sorts)})")
+    if rng.random() < 0.1:
+        chosen += ["(Array Bool Bool)", f"(Array (Array Bool Bool) {rng.choice(sorts)})"]
     return list(dict.fromkeys(chosen))
+
+
+def parts_of(array: str, sorts: list[str]) -> tuple[str, str]:
+    """Give the sorts of an array's places and of its elements."""
+    pairs = ((place, element) for place in sorts for element in sorts)
+    return next((a, b) for a, b in pairs if array == f"(Array {a} {b})")
+
+
+def few_values(sort: str, sorts: list[str]) -> list[str]:
+    """Write all values of a sort, or none if there are more than four."""
+    known = {
+        BOOL: ["true", "false"],
+        "Color": ["red", "green", "blue"],
+        bit_vector(1): ["#b0", "#b1"],
+        bit_vector(2): ["#b00", "#b01", "#b10", "#b11"],
+    }
+    if not sort.startswith("(Array"):
+        return known.get(sort, [])
+    places, elements = (few_values(part, sorts) for part in parts_of(sort, sorts))
+    if not places or not 0 < len(elements) ** len(places) <= 4:
+        return []
+    chosen = product(elements, repeat=len(places))
+    return [write_all(f"((as const {sort}) {row[0]})", places, row) for row in chosen]
+
+
+def write_all(array: str, places: Iterable[str], elements: Iterable[str]) -> str:
+    """Write each of these elements to its place."""
+    for place, element in zip(places, elements, strict=True):
+        array = f"(store {array} {place} {element})"
+    return array
 
 
 def arrays(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
@@ -364,9 +396,14 @@ def arrays(rng: random.Random, sorts: list[str]) -> Iterator[Operation]:
     for sort in sorts:
         if not sort.startswith("(Array"):
             continue
-        [(place, element)] = [
-            pair for pair in product(sorts, repeat=2) if sort == f"(Array {' '.join(pair)})"
-        ]
+        place, element = parts_of(sort, sorts)
+        places = few_values(place, sorts)
+        values = few_values(element, sorts)
+        if places and values:
+            # This is equal to its argument, but can look different.
+            copied = [f"(select {{0}} {place})" for place in places]
+            text = write_all(f"((as const {sort}) {rng.choice(values)})", places, copied)
+            yield from [Operation(text, (sort,), sort)] * 2
         yield Operation("select", (sort, place), element)
         yield from [Operation("store", (sort, place, element), sort)] * 3
         # cvc5 only takes literals here, so terms that aren't are rare.
