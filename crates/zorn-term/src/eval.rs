@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 use num_bigint::BigInt;
 use rustc_hash::FxHashMap;
+use zorn_algebra::Rational;
 
 use crate::bits::Bits;
 use crate::datatype::Role;
 use crate::float::Float;
 use crate::model::{ArrayValue, Model, Value, values_equal};
 use crate::op::Op;
-use crate::rational::Rational;
 use crate::terms::{Function, Term, Terms};
 
 /// Works out the values of terms in one model. Each term is only worked out once.

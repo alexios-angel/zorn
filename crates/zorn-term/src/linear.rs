@@ -2,9 +2,9 @@
 
 use num_bigint::BigInt;
 use num_integer::Integer;
+use zorn_algebra::Rational;
 
 use crate::op::Op;
-use crate::rational::Rational;
 use crate::sort::Sort;
 use crate::terms::{Term, Terms};
 

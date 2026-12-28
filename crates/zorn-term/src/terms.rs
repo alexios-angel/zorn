@@ -6,12 +6,12 @@ use hashbrown::HashTable;
 use hashbrown::hash_table::Entry;
 use num_bigint::{BigInt, BigUint, Sign};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use zorn_algebra::Rational;
 
 use crate::bits::Bits;
 use crate::datatype::Datatypes;
 use crate::float::Format;
 use crate::op::Op;
-use crate::rational::Rational;
 use crate::sort::{Sort, SortKind, Sorts};
 
 /// A term, as a number that only means something to one [`Terms`]. Equal terms

@@ -6,11 +6,11 @@ use std::sync::Arc;
 use num_bigint::BigUint;
 use num_traits::One;
 use rustc_hash::FxHashMap;
+use zorn_algebra::Rational;
 
 use crate::bits::Bits;
 use crate::datatype::Constructor;
 use crate::float::{Float, Rounding};
-use crate::rational::Rational;
 use crate::sort::{Sort, SortKind};
 use crate::terms::{Function, Terms};
 

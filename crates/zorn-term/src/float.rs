@@ -5,9 +5,9 @@
 
 use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{One, ToPrimitive, Zero};
+use zorn_algebra::Rational;
 
 use crate::bits::Bits;
-use crate::rational::Rational;
 
 /// Which of the two nearest numbers a result becomes.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

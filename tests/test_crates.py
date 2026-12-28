@@ -9,7 +9,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # Which other crates of Zorn each one may use. A new arrow has to be added here.
 USES = {
     "zorn-budget": "",
-    "zorn-term": "",
+    "zorn-algebra": "",
+    "zorn-term": "algebra",
     "zorn-sat": "budget",
     "zorn-smtlib": "term",
     "zorn-rewrite": "term",
