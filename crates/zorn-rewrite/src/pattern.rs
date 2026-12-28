@@ -3,6 +3,7 @@
 //! The texts come from the table and are checked by the tests, so a mistake in one
 //! stops the program with a message.
 
+use chumsky::prelude::*;
 use zorn_term::Op;
 
 use crate::rules::RuleText;
@@ -79,29 +80,13 @@ enum Piece<'t> {
 }
 
 impl<'t> Piece<'t> {
-    fn read(words: &mut impl Iterator<Item = &'t str>) -> Option<Piece<'t>> {
-        match words.next()? {
-            "(" => {
-                let mut list = Vec::new();
-                while let Some(piece) = Piece::read(words) {
-                    list.push(piece);
-                }
-                Some(Piece::List(list))
-            }
-            ")" => None,
-            word => Some(Piece::Word(word)),
-        }
-    }
-
     fn from_text(text: &'t str) -> Piece<'t> {
-        let mut words = text
-            .split_inclusive(['(', ')', ' ', '\n'])
-            .flat_map(|part| {
-                let end = part.len() - usize::from(part.ends_with(['(', ')', ' ', '\n']));
-                [&part[..end], part[end..].trim()]
-            })
-            .filter(|word| !word.is_empty());
-        Piece::read(&mut words).expect("a rule needs a text")
+        let piece = recursive::<_, _, extra::Err<Simple<char>>, _, _>(|piece| {
+            let word = none_of("() \n").repeated().at_least(1).to_slice().map(Piece::Word);
+            let list = piece.repeated().collect().delimited_by(just('('), just(')'));
+            word.or(list.map(Piece::List)).padded()
+        });
+        piece.parse(text).into_result().unwrap_or_else(|errors| panic!("{text}: {errors:?}"))
     }
 }
 
