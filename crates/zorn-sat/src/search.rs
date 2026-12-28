@@ -465,8 +465,13 @@ mod tests {
             solver.new_level();
             solver.assign(lit, crate::solver::Reason::NONE);
         }
-        solver.add_clause(&[lits[0], !lits[1]]);
-        solver.add_clause(&[!lits[0], !lits[2]]);
+        // The first clause for each value is the one that counts. Going back to the others would
+        // take a step for each of them.
+        for (lit, first) in [(lits[0], 1), (!lits[0], 2)] {
+            for place in (first..1000).step_by(100) {
+                solver.add_clause(&[lit, !lits[place]]);
+            }
+        }
         let mut steps = 0;
         while let Some(conflict) = find_conflict(&mut solver) {
             solver.resolve(conflict, &mut NoTheory);

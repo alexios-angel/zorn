@@ -212,6 +212,8 @@ fn some_projections_say_all_there_is_to_say() {
 
 #[test]
 fn projections_are_true_in_the_right_places() {
+    let first = &["(= (bvadd old-w v) w)", "(not (= old-w v))"][..];
+    let last = &["(= w (bvadd old-w v))", "(not (= old-w v))"][..];
     for (formulas, place, answer) in [
         (&["(< a old-n)", "(<= old-n b)"][..], &["(= a 1000)", "(= b 1001)"][..], Answer::Sat),
         (&["(< a old-n)", "(<= old-n b)"], &["(= a 1000)", "(= b 1000)"], Answer::Unsat),
@@ -224,6 +226,12 @@ fn projections_are_true_in_the_right_places() {
         // One of two values is left only if the others are the same.
         (&["(not (= old-b e))", "(not (= old-b f))"], &["(not (= e f))"], Answer::Unsat),
         (&["(not (= old-w (bvadd old-w v)))"], &["(= v #b00)"], Answer::Unsat),
+        // The sum says what the constant is, whatever it is in the first model.
+        (first, &["(= v #b00)", "(= w #b10)"], Answer::Sat),
+        (first, &["(= v #b00)", "(= w #b11)"], Answer::Sat),
+        (first, &["(= v #b01)", "(= w #b10)"], Answer::Unsat),
+        (last, &["(= v #b00)", "(= w #b10)"], Answer::Sat),
+        (last, &["(= v #b00)", "(= w #b11)"], Answer::Sat),
     ] {
         let mut session = Session::new();
         let mut found = session.project(formulas);
