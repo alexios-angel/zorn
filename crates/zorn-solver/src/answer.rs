@@ -75,6 +75,7 @@ impl fmt::Display for Reason {
             Reason::Stopped(Stop::Time) => write!(f, "timeout"),
             Reason::Stopped(Stop::Memory) => write!(f, "the memory limit was reached"),
             Reason::Stopped(Stop::Cancelled) => write!(f, "cancelled"),
+            Reason::Stopped(Stop::Pause) => write!(f, "a pause"),
             Reason::Unsupported(what) => write!(f, "{what} isn't supported"),
             Reason::WrongModel(number) => {
                 write!(f, "a fault in Zorn: assertion {number} is false in the model it found")

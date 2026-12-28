@@ -1,6 +1,8 @@
-//! Limits on a question: steps, time, memory, and a way to stop it from outside.
+//! Limits on a question: steps, time, memory, threads, and a way to stop it from outside.
 
+use std::mem;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 /// Why work stopped before there was an answer.
@@ -14,6 +16,8 @@ pub enum Stop {
     Memory,
     /// The [`Interrupt`] said so.
     Cancelled,
+    /// It was time for a pause. The same question goes on from here.
+    Pause,
 }
 
 /// Tells whether to stop, for a reason that has nothing to do with the work, such as a flag
@@ -22,6 +26,10 @@ pub type Interrupt = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// The clock is only read once in this many steps, because reading it is slow.
 const STEPS_BETWEEN_CHECKS: u64 = 20_000;
+
+/// Without a limit on the memory, copies of the work may take this many bytes together when
+/// they start.
+const MAX_BYTES_OF_COPIES: usize = 2 << 30;
 
 /// What a question may still use.
 ///
@@ -36,6 +44,11 @@ pub struct Budget {
     bytes_elsewhere: usize,
     interrupt: Option<Interrupt>,
     next_check: u64,
+    threads: usize,
+    /// The number of steps at which the search takes a pause.
+    pause: Option<u64>,
+    /// Among several copies of the work, the fewest steps after which one was done.
+    fewest: Option<Arc<AtomicU64>>,
 }
 
 impl Budget {
@@ -68,6 +81,69 @@ impl Budget {
         self
     }
 
+    /// Use so many threads for a question that takes long.
+    pub fn with_threads(mut self, threads: usize) -> Budget {
+        self.threads = threads;
+        self
+    }
+
+    /// How many threads a question may use.
+    pub fn threads(&self) -> usize {
+        self.threads.max(1)
+    }
+
+    /// Let the search stop with [`Stop::Pause`] once so many steps are used, or don't. Returns
+    /// what it was told before.
+    pub fn set_pause(&mut self, steps: Option<u64>) -> Option<u64> {
+        mem::replace(&mut self.pause, steps)
+    }
+
+    pub(crate) fn is_pause_due(&self) -> bool {
+        self.pause.is_some_and(|pause| self.steps >= pause)
+    }
+
+    /// Budgets for copies of the work, one for each thread, if one copy takes this many bytes
+    /// so far. They share the memory, so there can be fewer. Once a copy is [`Budget::done`],
+    /// those that used more steps stop.
+    pub fn split(&self, bytes: usize) -> Vec<Budget> {
+        // A copy needs room to grow.
+        let room = self.max_bytes.unwrap_or(MAX_BYTES_OF_COPIES) / (2 * bytes.max(1));
+        let count = self.threads().min(room).max(1);
+        let (is_over, fewest) = (Arc::new(AtomicBool::new(false)), Arc::new(u64::MAX.into()));
+        let copy = |number| Budget {
+            threads: 1,
+            max_bytes: self.max_bytes.map(|bytes| bytes / count),
+            interrupt: Some(self.shared_interrupt(number, Arc::clone(&is_over))),
+            fewest: Some(Arc::clone(&fewest)),
+            ..self.clone()
+        };
+        (0..count).map(copy).collect()
+    }
+
+    /// Only the first copy asks the interrupt, and tells the others. It stays on the thread of
+    /// the question, which can be the only one that hears of a signal.
+    fn shared_interrupt(&self, number: usize, is_over: Arc<AtomicBool>) -> Interrupt {
+        match self.interrupt.clone().filter(|_| number == 0) {
+            Some(interrupt) => Arc::new(move || {
+                is_over.fetch_or(interrupt(), Ordering::Relaxed);
+                is_over.load(Ordering::Relaxed)
+            }),
+            None => Arc::new(move || is_over.load(Ordering::Relaxed)),
+        }
+    }
+
+    /// This copy of the work is done, after the steps that it used.
+    pub fn done(&self) {
+        if let Some(fewest) = &self.fewest {
+            fewest.fetch_min(self.steps, Ordering::Relaxed);
+        }
+    }
+
+    /// Count the steps that a copy used.
+    pub fn use_steps_of(&mut self, copy: &Budget) {
+        self.steps = copy.steps;
+    }
+
     /// How many bytes are taken by tables that the next steps don't count.
     pub fn set_bytes_elsewhere(&mut self, bytes: usize) {
         self.bytes_elsewhere = bytes;
@@ -89,7 +165,10 @@ impl Budget {
             return Ok(());
         }
         self.next_check = self.steps + STEPS_BETWEEN_CHECKS;
-        if self.interrupt.as_ref().is_some_and(|interrupt| interrupt()) {
+        let is_late = |fewest: &Arc<AtomicU64>| fewest.load(Ordering::Relaxed) < self.steps;
+        if self.interrupt.as_ref().is_some_and(|interrupt| interrupt())
+            || self.fewest.as_ref().is_some_and(is_late)
+        {
             Err(Stop::Cancelled)
         } else if self.deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             Err(Stop::Time)
@@ -120,5 +199,41 @@ mod tests {
 
         let mut interrupted = Budget::unlimited().with_interrupt(Arc::new(|| true));
         assert_eq!(interrupted.spend(1, || 0), Err(Stop::Cancelled));
+    }
+
+    #[test]
+    fn a_pause_comes_when_enough_steps_are_used() {
+        let mut budget = Budget::unlimited();
+        assert_eq!(budget.set_pause(Some(15)), None);
+        budget.spend(14, || 0).unwrap();
+        assert!(!budget.is_pause_due());
+        budget.spend(1, || 0).unwrap();
+        assert!(budget.is_pause_due());
+        assert_eq!(budget.set_pause(None), Some(15));
+        assert!(!budget.is_pause_due());
+    }
+
+    #[test]
+    fn copies_share_the_memory_and_stop_together() {
+        let whole = Budget::unlimited().with_threads(4).with_bytes(100);
+        assert_eq!(whole.split(1).len(), 4);
+        assert_eq!(whole.split(20).len(), 2, "twenty more for each");
+        assert_eq!(whole.split(1000).len(), 1);
+        let mut copies = whole.split(10);
+        assert_eq!(copies[1].spend(1, || 25), Ok(()));
+        assert_eq!(copies[2].spend(1, || 26), Err(Stop::Memory));
+
+        // Who is done first is a matter of steps, and not of time.
+        let mut copies = whole.split(10);
+        copies[0].spend(50_000, || 0).unwrap();
+        copies[0].done();
+        assert_eq!(copies[1].spend(50_000, || 0), Ok(()));
+        copies[1].done();
+        assert_eq!(copies[2].spend(50_001, || 0), Err(Stop::Cancelled));
+
+        let mut copies = whole.with_interrupt(Arc::new(|| true)).split(10);
+        assert_eq!(copies[1].spend(1, || 0), Ok(()), "the first one hasn't asked yet");
+        assert_eq!(copies[0].spend(1, || 0), Err(Stop::Cancelled));
+        assert_eq!(copies[2].spend(1, || 0), Err(Stop::Cancelled));
     }
 }

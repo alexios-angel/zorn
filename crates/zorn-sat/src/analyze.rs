@@ -359,6 +359,7 @@ impl Solver {
             clause.swap(0, index);
         }
         clause.insert(0, !uip);
+        self.news.add(&clause, glue);
         self.jump_back(self.level(), level);
         if clause.len() == 1 && (self.level() > 0 || self.raw_value(uip) != 0) {
             self.keep_fact(!uip, id);

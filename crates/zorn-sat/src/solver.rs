@@ -10,6 +10,7 @@ use crate::proof::{Origin, Proof};
 use crate::queue::Queue;
 use crate::random::Random;
 use crate::schedule::Schedule;
+use crate::share::News;
 
 /// Why a literal is true.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -64,6 +65,8 @@ pub struct Statistics {
     pub restarts: u64,
     pub reductions: u64,
     pub eliminated: u64,
+    /// The clauses that other copies of the solver found.
+    pub shared: u64,
 }
 
 /// A CDCL SAT solver.
@@ -137,6 +140,9 @@ pub struct Solver {
     pub(crate) statistics: Statistics,
     /// Work since the budget was last asked.
     pub(crate) ticks: u64,
+    /// Whether the search took a pause, and nothing has changed since then.
+    pub(crate) is_paused: bool,
+    pub(crate) news: News,
 }
 
 /// A literal that got its value late.
@@ -216,6 +222,8 @@ impl Solver {
             random: Random::default(),
             statistics: Statistics::default(),
             ticks: 0,
+            is_paused: false,
+            news: News::default(),
         }
     }
 
@@ -273,6 +281,7 @@ impl Solver {
     /// may hear about others for a second time.
     pub fn observe(&mut self, var: Var) {
         self.observed[var.index()] = true;
+        self.is_paused = false;
         let Assigned { level, position, .. } = self.assigned[var.index()];
         if self.raw_value(var.positive()) == 0 || position as usize >= self.told {
             return;
@@ -296,6 +305,7 @@ impl Solver {
 
     /// Say that the next questions depend on these variables too.
     pub fn add_relevant(&mut self, vars: impl IntoIterator<Item = Var>) {
+        self.is_paused = false;
         let mut vars: Vec<Var> = vars.into_iter().collect();
         // They keep their order, because it holds what earlier questions learned.
         vars.sort_unstable_by_key(|&var| self.queue.stamp(var));

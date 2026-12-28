@@ -26,18 +26,12 @@ impl Solver {
         theory: &mut impl Theory,
         budget: &mut Budget,
     ) -> Outcome {
-        // After a model, the search goes on from there if the question is still the same.
-        if self.eliminated.is_used() || self.assumptions != assumptions {
-            self.start_over();
+        if !mem::take(&mut self.is_paused) || self.assumptions != assumptions {
+            self.begin(assumptions);
         }
-        self.assumptions = assumptions.to_vec();
-        self.failed.clear();
-        self.stable = false;
-        self.phases.target_size = 0;
-        self.phases.best_size = 0;
-        self.schedule.begin(self.statistics.conflicts);
         let answer = self.search(theory, budget);
-        if answer != Ok(true) {
+        self.is_paused = answer == Err(Stop::Pause);
+        if answer != Ok(true) && !self.is_paused {
             self.backtrack(0);
         }
         match answer {
@@ -48,6 +42,19 @@ impl Solver {
             Ok(false) => Outcome::Unsat,
             Err(stop) => Outcome::Unknown(stop),
         }
+    }
+
+    fn begin(&mut self, assumptions: &[Lit]) {
+        // After a model, the search goes on from there if the question is still the same.
+        if self.eliminated.is_used() || self.assumptions != assumptions {
+            self.start_over();
+        }
+        self.assumptions = assumptions.to_vec();
+        self.failed.clear();
+        self.stable = false;
+        self.phases.target_size = 0;
+        self.phases.best_size = 0;
+        self.schedule.begin(self.statistics.conflicts);
     }
 
     /// The literal's value in the model, right after [`Outcome::Sat`]. There is
@@ -89,6 +96,9 @@ impl Solver {
                 continue;
             }
             self.pay(budget)?;
+            if budget.is_pause_due() {
+                return Err(Stop::Pause);
+            }
             if self.restarting() {
                 self.restart();
             } else if self.statistics.conflicts > self.schedule.rephase {
@@ -235,27 +245,17 @@ impl Solver {
         self.schedule.rephased(self.stable, self.statistics.conflicts);
     }
 
-    fn set_phases(&mut self, phases: NewPhases) {
+    pub(crate) fn set_phases(&mut self, phases: NewPhases) {
         let Phases { saved, target, best, target_size, best_size, .. } = &mut self.phases;
         for (value, &best) in saved.iter_mut().zip(best.iter()) {
             *value = match phases {
                 NewPhases::Original => INITIAL_PHASE,
                 NewPhases::Inverted => -INITIAL_PHASE,
                 NewPhases::Flipped => -*value,
-                NewPhases::Random => {
-                    if self.random.next() & 1 == 0 {
-                        1
-                    } else {
-                        -1
-                    }
-                }
-                NewPhases::Best => {
-                    if best == 0 {
-                        *value
-                    } else {
-                        best
-                    }
-                }
+                NewPhases::Random if self.random.next() & 1 == 0 => 1,
+                NewPhases::Random => -1,
+                NewPhases::Best if best == 0 => *value,
+                NewPhases::Best => best,
             };
         }
         target.copy_from_slice(saved);
@@ -268,7 +268,7 @@ impl Solver {
 
 /// Where the values for the next decisions come from.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum NewPhases {
+pub(crate) enum NewPhases {
     Original,
     Inverted,
     Flipped,

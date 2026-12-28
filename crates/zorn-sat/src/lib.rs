@@ -33,6 +33,7 @@ mod random;
 mod reduce;
 mod schedule;
 mod search;
+mod share;
 mod solver;
 mod theory;
 

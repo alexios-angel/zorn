@@ -6,6 +6,11 @@
 pub(crate) struct Random(u64);
 
 impl Random {
+    /// Other numbers for each seed.
+    pub(crate) fn new(seed: u64) -> Random {
+        Random(seed)
+    }
+
     pub(crate) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut mixed = self.0;

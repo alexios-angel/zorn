@@ -45,6 +45,8 @@ pub(crate) struct Schedule {
     /// How often the values were reset in each mode, for this question.
     pub(crate) rephased: [u64; 2],
 
+    /// Whether the search always stays in stable mode, or always in the other one.
+    pub(crate) only_stable: Option<bool>,
     phase_start: u64,
     /// The ticks of the first focused phase, once it is over.
     first_phase: Option<u64>,
@@ -70,6 +72,7 @@ impl Default for Schedule {
             eliminations: 0,
             rephase: 0,
             rephased: [0, 0],
+            only_stable: None,
             phase_start: 0,
             first_phase: None,
             stable_phases: 0,
@@ -96,6 +99,9 @@ impl Schedule {
     /// Whether it's time to leave the current mode. If so, the limit for the next
     /// one is set.
     pub(crate) fn switch_mode(&mut self, stable: bool, conflicts: u64) -> bool {
+        if let Some(only) = self.only_stable {
+            return stable != only;
+        }
         let mode = usize::from(stable);
         let first_phase = match self.first_phase {
             Some(_) if self.ticks[mode] <= self.switch => return false,

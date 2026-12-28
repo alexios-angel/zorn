@@ -98,6 +98,7 @@ enum Comparison {
 impl Solver {
     /// Forget the search, and let the formula be what the caller gave.
     pub(crate) fn start_over(&mut self) {
+        self.is_paused = false;
         self.backtrack(0);
         for Removed { id, lits, .. } in mem::take(&mut self.eliminated.clauses) {
             self.enter(&lits, id);
