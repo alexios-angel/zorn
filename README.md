@@ -380,7 +380,7 @@ $ cargo install --path crates/zorn-check
 $ zorn script.smt2 > replies
 $ zorn-check script.smt2 replies
 2 sat, 3 unsat, 0 unknown
-2 right models, 3 right proofs, 0 proofs refused by zorn
+2 right models, 0 open models, 3 right proofs, 0 proofs refused by zorn
 ```
 
 An answer counts as checked only if the script asks for a model or a proof after it.
