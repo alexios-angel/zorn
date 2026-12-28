@@ -10,7 +10,7 @@ use std::mem;
 use crate::clause::ClauseRef;
 use crate::lit::{Lit, Var};
 use crate::reduce::MAX_USED;
-use crate::solver::{Assigned, Reason, Solver};
+use crate::solver::{Assigned, Late, Reason, Solver};
 use crate::theory::Theory;
 
 /// The variable takes part in the conflict.
@@ -47,7 +47,14 @@ impl Solver {
         if let Some(forced) = highest.only {
             // The clause was already forcing on a lower level, without anyone
             // noticing. That happens with clauses from a theory.
-            self.jump_back(highest.level, highest.second);
+            let is_late = |late: &&Late| late.lit == !forced && late.level < highest.level;
+            let opposite = self.late.iter().filter(is_late).map(|late| late.level).min();
+            match opposite {
+                // So was a clause for the opposite value, which would come back on every level
+                // down to this one.
+                Some(level) => self.backtrack(level.max(highest.second)),
+                None => self.jump_back(highest.level, highest.second),
+            }
             self.force(forced, conflict, highest.second);
             return;
         }

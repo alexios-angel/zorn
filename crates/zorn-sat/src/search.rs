@@ -457,6 +457,25 @@ mod tests {
         assert!(solver.contradictory || find_conflict(&mut solver).is_some());
     }
 
+    #[test]
+    fn late_clauses_that_disagree_are_a_conflict_far_below() {
+        let mut solver = Solver::new();
+        let lits: Vec<Lit> = (0..1000).map(|_| solver.new_var().positive()).collect();
+        for &lit in &lits[1..] {
+            solver.new_level();
+            solver.assign(lit, crate::solver::Reason::NONE);
+        }
+        solver.add_clause(&[lits[0], !lits[1]]);
+        solver.add_clause(&[!lits[0], !lits[2]]);
+        let mut steps = 0;
+        while let Some(conflict) = find_conflict(&mut solver) {
+            solver.resolve(conflict, &mut NoTheory);
+            steps += 1;
+        }
+        assert!(steps < 5, "the search went back in {steps} steps");
+        assert_eq!((solver.level(), solver.raw_value(lits[2])), (1, -1));
+    }
+
     /// A theory that only wants all variables to have one value.
     struct Wish(bool);
 
