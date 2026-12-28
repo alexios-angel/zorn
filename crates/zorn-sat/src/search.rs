@@ -2,10 +2,10 @@
 
 use std::mem;
 
-use crate::budget::{Budget, Stop};
 use crate::lit::{Lit, Var};
 use crate::solver::{INITIAL_PHASE, Phases, Reason, Solver};
 use crate::theory::Theory;
+use zorn_budget::{Budget, Stop};
 
 /// The answer to a question.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

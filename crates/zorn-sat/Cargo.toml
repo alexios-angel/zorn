@@ -11,5 +11,8 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+zorn-budget.workspace = true
+
 [dev-dependencies]
 zorn-check.workspace = true

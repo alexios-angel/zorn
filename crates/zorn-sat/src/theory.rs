@@ -5,8 +5,8 @@
 //! theory only sees the literals of variables that were given to
 //! [`Solver::observe`](crate::Solver::observe).
 
-use crate::budget::{Budget, Stop};
 use crate::lit::{Lit, Var};
+use zorn_budget::{Budget, Stop};
 
 /// Why a theory doesn't know all that follows.
 #[derive(Clone, PartialEq, Eq, Debug)]

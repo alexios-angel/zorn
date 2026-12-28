@@ -98,7 +98,8 @@ impl Budget {
         mem::replace(&mut self.pause, steps)
     }
 
-    pub(crate) fn is_pause_due(&self) -> bool {
+    /// Whether it is time for the pause that [`Budget::set_pause`] asked for.
+    pub fn is_pause_due(&self) -> bool {
         self.pause.is_some_and(|pause| self.steps >= pause)
     }
 

@@ -3,11 +3,11 @@
 use std::cmp::Reverse;
 use std::mem;
 
-use crate::budget::{Budget, Stop};
 use crate::clause::{ClauseRef, Watch};
 use crate::lit::Lit;
 use crate::solver::{Assigned, Late, Level, Reason, Solver};
 use crate::theory::{Halt, Theory};
+use zorn_budget::{Budget, Stop};
 
 /// How many watches fit in one line of the processor's cache. Reading a list
 /// costs one step for each line.

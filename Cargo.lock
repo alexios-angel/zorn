@@ -699,6 +699,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "zorn-budget"
+version = "0.1.0"
+
+[[package]]
 name = "zorn-bv"
 version = "0.1.0"
 dependencies = [
@@ -833,6 +837,7 @@ dependencies = [
 name = "zorn-sat"
 version = "0.1.0"
 dependencies = [
+ "zorn-budget",
  "zorn-check",
 ]
 

@@ -94,10 +94,10 @@ impl Solver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::budget::{Budget, Stop};
     use crate::lit::Var;
     use crate::search::Outcome;
     use crate::theory::NoTheory;
+    use zorn_budget::{Budget, Stop};
 
     fn random_clause(num_vars: usize, random: &mut Random) -> Vec<Lit> {
         let mut lit =

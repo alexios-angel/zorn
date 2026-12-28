@@ -1,0 +1,12 @@
+[package]
+name = "zorn-budget"
+description = "Limits on steps, time, memory and threads, and a way to stop from outside"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

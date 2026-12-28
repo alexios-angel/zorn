@@ -20,7 +20,6 @@
 
 mod analyze;
 mod average;
-mod budget;
 mod clause;
 mod dimacs;
 mod eliminate;
@@ -37,10 +36,10 @@ mod share;
 mod solver;
 mod theory;
 
-pub use budget::{Budget, Interrupt, Stop};
 pub use dimacs::{Cnf, parse_dimacs};
 pub use lit::{Lit, Var};
 pub use proof::{Origin, Proof, Step};
 pub use search::Outcome;
 pub use solver::{Solver, Statistics};
 pub use theory::{Halt, NoTheory, Theory};
+pub use zorn_budget::{Budget, Interrupt, Stop};
