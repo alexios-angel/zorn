@@ -14,12 +14,15 @@ pub struct Limits {
     pub time: Option<Duration>,
     /// Memory for the solver's tables. That is most of what the process uses.
     pub bytes: Option<usize>,
+    /// How many threads may work on one question, if it takes long. Without a value, that is
+    /// one. The same number always leads to the same answer.
+    pub threads: Option<usize>,
 }
 
 impl Limits {
     /// The limits for work that starts now.
     pub fn budget(&self) -> Budget {
-        let mut budget = Budget::unlimited();
+        let mut budget = Budget::unlimited().with_threads(self.threads.unwrap_or(1));
         if let Some(steps) = self.steps {
             budget = budget.with_steps(steps);
         }

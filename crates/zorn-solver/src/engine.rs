@@ -5,6 +5,7 @@
 //! method. All other functions, and what is read
 //! from arrays, are unknowns at first, and get lemmas once a model contradicts them.
 
+mod parallel;
 mod quantifiers;
 mod room;
 mod values;
@@ -77,6 +78,8 @@ pub(crate) struct Engine<E> {
     /// Whether a limit stopped the engine before it knew what all its terms mean.
     is_unfinished: bool,
     num_lemmas: u64,
+    /// How many copies of the search several threads worked on.
+    num_copies: u64,
 }
 
 impl<E: Encoder> Engine<E> {
@@ -100,6 +103,8 @@ impl<E: Encoder> Engine<E> {
             ("reductions", search.reductions),
             ("eliminated", search.eliminated),
             ("lemmas", self.num_lemmas),
+            ("copies", self.num_copies),
+            ("shared", search.shared),
             ("variables", self.sat.num_vars() as u64),
         ]
     }
@@ -586,12 +591,8 @@ impl Engine<Circuits> {
         self.sat.add_relevant(vars);
     }
 
-    /// Is there a model in which these literals are true?
-    pub(crate) fn solve(
-        &mut self,
-        cx: &mut Context<'_>,
-        assumptions: &[Lit],
-    ) -> Result<bool, Reason> {
+    /// Is there a model in which these literals are true? This looks for it on one thread.
+    fn search(&mut self, cx: &mut Context<'_>, assumptions: &[Lit]) -> Result<bool, Reason> {
         while let Some(mut broken) = self.try_model(cx, assumptions)? {
             let is_right = broken.is_empty() && !self.correct_products(cx)?;
             if is_right {

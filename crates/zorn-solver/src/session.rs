@@ -39,6 +39,8 @@ pub struct Solver {
     interrupt: Option<Interrupt>,
     model: Option<Model>,
     core: Core,
+    /// The steps of all questions so far.
+    steps: u64,
 }
 
 struct Assertion {
@@ -179,7 +181,10 @@ impl Solver {
     pub fn check_within(&mut self, assumptions: &[Term], budget: &mut Budget) -> Answer {
         self.model = None;
         self.core = Core::default();
-        match self.find_model(assumptions, budget) {
+        let before = budget.steps();
+        let found = self.find_model(assumptions, budget);
+        self.steps += budget.steps() - before;
+        match found {
             Ok(Some(model)) => {
                 self.model = Some(model);
                 Answer::Sat
@@ -212,7 +217,7 @@ impl Solver {
     /// How much work the solver did, as names with numbers.
     pub fn statistics(&self) -> Vec<(&'static str, u64)> {
         let mut statistics = self.engine.statistics();
-        statistics.push(("terms", self.terms.len() as u64));
+        statistics.extend([("steps", self.steps), ("terms", self.terms.len() as u64)]);
         statistics
     }
 

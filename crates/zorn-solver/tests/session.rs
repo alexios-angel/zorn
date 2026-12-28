@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use zorn_solver::{Answer, Limits, Reason, Solver, Stop};
-use zorn_term::{Bits, Op, Sort, Term, Terms, Value};
+use zorn_term::{Bits, Evaluator, Op, Sort, Term, Terms, Value};
 
 const STOPPED: fn(Stop) -> Answer = |stop| Answer::Unknown(Reason::Stopped(stop));
 
@@ -31,37 +31,80 @@ fn hard_question() -> Solver {
     solver
 }
 
+/// What the statistics say about something.
+fn count(solver: &Solver, what: &str) -> u64 {
+    let statistics = solver.statistics();
+    statistics.iter().find(|(name, _)| *name == what).expect("it is counted").1
+}
+
 #[test]
 fn every_limit_stops_a_hard_question() {
-    let mut solver = hard_question();
-    let none = Limits::default();
-    let start = Instant::now();
-    let time = Some(Duration::from_millis(100));
-    assert_eq!(solver.check(&[], &Limits { time, ..none }), STOPPED(Stop::Time));
-    assert_eq!(solver.check(&[], &Limits { steps: Some(20_000), ..none }), STOPPED(Stop::Steps));
-    assert_eq!(solver.check(&[], &Limits { bytes: Some(1 << 20), ..none }), STOPPED(Stop::Memory));
-    assert!(start.elapsed() < Duration::from_secs(20), "a limit came late");
+    for threads in [None, Some(3)] {
+        let mut solver = hard_question();
+        let none = Limits { threads, ..Limits::default() };
+        let start = Instant::now();
+        let time = Some(Duration::from_millis(100));
+        assert_eq!(solver.check(&[], &Limits { time, ..none }), STOPPED(Stop::Time));
+        let (before, steps) = (count(&solver, "steps"), Some(20_000));
+        assert_eq!(solver.check(&[], &Limits { steps, ..none }), STOPPED(Stop::Steps));
+        assert!(count(&solver, "steps") - before >= 20_000, "those of a copy count too");
+        assert_eq!(count(&solver, "copies"), if threads.is_some() { 6 } else { 0 });
+        let bytes = Some(1 << 20);
+        assert_eq!(solver.check(&[], &Limits { bytes, ..none }), STOPPED(Stop::Memory));
+        assert!(start.elapsed() < Duration::from_secs(20), "a limit came late");
+    }
+}
+
+/// Asks for two numbers of 16 bits with a product that wraps around. There are many.
+fn question_with_many_models() -> (Solver, [Term; 2]) {
+    let mut solver = Solver::new();
+    let terms = solver.terms_mut();
+    let word = terms.bit_vec_sort(16);
+    let [x, y] = ["x", "y"].map(|name| terms.constant(name, word));
+    let (product, number) = (terms.make(Op::BvMul, &[x, y]), terms.bits(&Bits::new(16, 0xABCD)));
+    for (op, args) in [(Op::Eq, [product, number]), (Op::BvUlt, [x, y])] {
+        let formula = solver.terms_mut().make(op, &args);
+        solver.assert(formula);
+    }
+    (solver, [x, y])
+}
+
+/// Which model it is depends on which thread is done first, but that isn't a matter of time.
+#[test]
+fn the_same_number_of_threads_gives_the_same_model() {
+    let ask = |threads| {
+        let (mut solver, numbers) = question_with_many_models();
+        assert_eq!(solver.check(&[], &Limits { threads, ..Limits::default() }), Answer::Sat);
+        let mut values = Evaluator::new(solver.terms(), solver.model().expect("a model"));
+        (numbers.map(|term| values.value(term)), solver.statistics())
+    };
+    for threads in [None, Some(2), Some(4)] {
+        let first = ask(threads);
+        assert!((0..5).all(|_| ask(threads) == first), "{threads:?}");
+    }
 }
 
 #[test]
 fn another_thread_can_cancel_a_question() {
-    let mut solver = hard_question();
-    let flag = Arc::new(AtomicBool::new(false));
-    let is_over = Arc::clone(&flag);
-    solver.set_interrupt(move || is_over.load(Ordering::Relaxed));
-    thread::scope(|scope| {
-        scope.spawn(|| {
+    for threads in [None, Some(3)] {
+        let mut solver = hard_question();
+        let flag = Arc::new(AtomicBool::new(false));
+        let is_over = Arc::clone(&flag);
+        solver.set_interrupt(move || is_over.load(Ordering::Relaxed));
+        let set_soon = || {
             thread::sleep(Duration::from_millis(100));
             flag.store(true, Ordering::Relaxed);
+        };
+        let limits = Limits { time: Some(Duration::from_secs(20)), threads, ..Limits::default() };
+        thread::scope(|scope| {
+            scope.spawn(set_soon);
+            assert_eq!(solver.check(&[], &limits), STOPPED(Stop::Cancelled));
         });
-        let time = Some(Duration::from_secs(20));
-        let answer = solver.check(&[], &Limits { time, ..Limits::default() });
-        assert_eq!(answer, STOPPED(Stop::Cancelled));
-    });
-    // The session goes on once the flag is cleared.
-    flag.store(false, Ordering::Relaxed);
-    solver.clear();
-    assert_eq!(solver.check(&[], &Limits::default()), Answer::Sat);
+        // The session goes on once the flag is cleared.
+        flag.store(false, Ordering::Relaxed);
+        solver.clear();
+        assert_eq!(solver.check(&[], &Limits::default()), Answer::Sat);
+    }
 }
 
 #[test]

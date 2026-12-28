@@ -219,7 +219,7 @@ impl Session {
 fn limits(seconds: Option<f64>, steps: Option<u64>, megabytes: Option<usize>) -> PyResult<Limits> {
     let time = seconds.map(Duration::try_from_secs_f64).transpose();
     let time = time.map_err(|error| PyValueError::new_err(format!("seconds: {error}")))?;
-    Ok(Limits { steps, time, bytes: megabytes.map(|megabytes| megabytes << 20) })
+    Ok(Limits { steps, time, bytes: megabytes.map(|megabytes| megabytes << 20), threads: None })
 }
 
 impl PySolver {

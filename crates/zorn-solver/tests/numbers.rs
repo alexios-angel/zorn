@@ -160,7 +160,8 @@ impl World {
     fn question(&mut self) -> bool {
         let formulas: Vec<Term> = (0..4).map(|_| self.formula(2)).collect();
         let expected = self.is_sat(&formulas);
-        let found = self.solver.check(&formulas, &Limits::default());
+        let threads = Some(1 + self.random.below(3));
+        let found = self.solver.check(&formulas, &Limits { threads, ..Limits::default() });
         assert_eq!(found == Answer::Sat, expected, "{found:?}");
         if !expected {
             let core = self.solver.core().assumptions.iter().map(|&place| formulas[place]);

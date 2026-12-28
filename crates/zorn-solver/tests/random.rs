@@ -261,40 +261,63 @@ impl World {
         (0..self.cases.len()).any(|case| formulas.clone().all(|formula| formula.truth[case]))
     }
 
+    /// Assert a random formula. Some of them get a number, so that cores can name them.
+    fn assert_one(&mut self) -> Formula {
+        let mut formula = self.random_formula();
+        if self.random.below(3) == 0 {
+            formula.number = Some(self.solver.assert_tracked(formula.term));
+        } else {
+            self.solver.assert(formula.term);
+        }
+        formula
+    }
+
+    /// One to three threads, and sometimes so few steps that they can run out.
+    fn limits(&mut self) -> Limits {
+        let steps = (self.random.below(4) == 0).then(|| self.random.below(200) as u64);
+        Limits { steps, threads: Some(1 + self.random.below(3)), ..Limits::default() }
+    }
+
     fn check(&mut self, open: &[Formula]) -> Answer {
         let assumptions: Vec<Formula> =
             (0..self.random.below(4)).map(|_| self.random_formula()).collect();
-        let is_limited = self.random.below(4) == 0;
-        let steps = is_limited.then(|| self.random.below(200) as u64);
+        let (limits, all) = (self.limits(), open.iter().chain(&assumptions));
         let terms: Vec<Term> = assumptions.iter().map(|formula| formula.term).collect();
-        let answer = self.solver.check(&terms, &Limits { steps, ..Limits::default() });
-        let is_sat = self.is_sat(open.iter().chain(&assumptions));
+        let answer = self.solver.check(&terms, &limits);
+        let is_sat = self.is_sat(all.clone());
         match &answer {
             Answer::Sat => {
                 assert!(is_sat, "there is no model");
-                let mut values =
-                    Evaluator::new(self.solver.terms(), self.solver.model().expect("a model"));
-                for formula in open.iter().chain(&assumptions) {
-                    assert!(values.value(formula.term).as_bool(), "the model is wrong");
-                }
+                self.check_model(all);
             }
             Answer::Unsat => {
                 assert!(!is_sat, "there is a model");
-                let core = self.solver.core();
-                let is_needed = |formula: &&Formula| {
-                    formula.number.is_none_or(|number| core.assertions.contains(&number))
-                };
-                let assumed = core.assumptions.iter().map(|&place| &assumptions[place]);
-                let needed = open.iter().filter(is_needed).chain(assumed);
-                assert!(!self.is_sat(needed), "the core has a model");
-                self.check_proof(open.iter().chain(&assumptions), &terms);
+                self.check_core(open, &assumptions);
+                self.check_proof(all, &terms);
             }
-            Answer::Unknown(Reason::Stopped(Stop::Steps)) => assert!(is_limited),
-            Answer::Unknown(reason) => {
-                panic!("{reason}\n{}", self.script(open.iter().chain(&assumptions)));
-            }
+            Answer::Unknown(Reason::Stopped(Stop::Steps)) => assert!(limits.steps.is_some()),
+            Answer::Unknown(reason) => panic!("{reason}\n{}", self.script(all)),
         }
         answer
+    }
+
+    fn check_model<'a>(&self, formulas: impl Iterator<Item = &'a Formula>) {
+        let model = self.solver.model().expect("a model");
+        let mut values = Evaluator::new(self.solver.terms(), model);
+        for formula in formulas {
+            assert!(values.value(formula.term).as_bool(), "the model is wrong");
+        }
+    }
+
+    /// The formulas that the solver names must be enough for a contradiction.
+    fn check_core(&self, open: &[Formula], assumptions: &[Formula]) {
+        let core = self.solver.core();
+        let is_needed = |formula: &&Formula| {
+            formula.number.is_none_or(|number| core.assertions.contains(&number))
+        };
+        let assumed = core.assumptions.iter().map(|&place| &assumptions[place]);
+        let needed = open.iter().filter(is_needed).chain(assumed);
+        assert!(!self.is_sat(needed), "the core has a model");
     }
 
     /// Let the separate checker go through a proof that these formulas have no model.
@@ -332,23 +355,15 @@ impl World {
     }
 }
 
-/// One session. Returns the answers to its questions.
-fn session(seed: u64) -> Vec<Answer> {
+/// One session. Returns the answers to its questions, and what the search counted.
+fn session(seed: u64) -> (Vec<Answer>, Vec<(&'static str, u64)>) {
     let mut world = World::new(seed);
     let mut open: Vec<Formula> = Vec::new();
     let mut levels = Vec::new();
     let mut answers = Vec::new();
     for _ in 0..30 {
         match world.random.below(10) {
-            0..=3 => {
-                let mut formula = world.random_formula();
-                if world.random.below(3) == 0 {
-                    formula.number = Some(world.solver.assert_tracked(formula.term));
-                } else {
-                    world.solver.assert(formula.term);
-                }
-                open.push(formula);
-            }
+            0..=3 => open.push(world.assert_one()),
             4 | 5 => {
                 world.solver.push();
                 levels.push(open.len());
@@ -362,16 +377,18 @@ fn session(seed: u64) -> Vec<Answer> {
             _ => answers.push(world.check(&open)),
         }
     }
-    answers
+    (answers, world.solver.statistics())
 }
 
 #[test]
 fn sessions_agree_with_trying_every_value() {
-    let (mut sat, mut unsat, mut unknown) = (0, 0, 0);
+    let (mut sat, mut unsat, mut unknown, mut copies) = (0, 0, 0, 0);
     for seed in 1..=400 {
-        let answers = std::panic::catch_unwind(|| session(seed)).unwrap_or_else(|_| {
-            panic!("the session with seed {seed} is wrong");
-        });
+        let (answers, statistics) =
+            std::panic::catch_unwind(|| session(seed)).unwrap_or_else(|_| {
+                panic!("the session with seed {seed} is wrong");
+            });
+        copies += statistics.iter().find(|(name, _)| *name == "copies").expect("a count").1;
         for answer in answers {
             *match answer {
                 Answer::Sat => &mut sat,
@@ -380,8 +397,9 @@ fn sessions_agree_with_trying_every_value() {
             } += 1;
         }
     }
-    println!("{sat} sat, {unsat} unsat, {unknown} unknown");
+    println!("{sat} sat, {unsat} unsat, {unknown} unknown, {copies} copies");
     assert!(sat > 500 && unsat > 500 && unknown > 50, "{sat} {unsat} {unknown}");
+    assert!(copies > 500, "several threads worked on many questions: {copies}");
 }
 
 #[test]
