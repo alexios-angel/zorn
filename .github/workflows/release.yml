@@ -1,0 +1,121 @@
+# Builds the two commands and the Python package on each platform, and tests them there. A tag such
+# as v0.1.0 also puts them on the releases page, with the message of the tag as the text. Started by
+# hand, this does everything except for that last step.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  licences:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo install --locked --version 5.0.0 cargo-bundle-licenses
+      # What is built holds code from these crates, so their licences go with it.
+      - run: |
+          cargo bundle-licenses --format yaml --output crates.yml
+          {
+            cat NOTICE
+            printf '\nWhat is built also holds these crates, under the licences given:\n\n'
+            cat crates.yml
+          } > NOTICE.built
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notice
+          path: NOTICE.built
+
+  build:
+    needs: licences
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The older Ubuntu, so that the commands run with older C libraries too.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_RELEASE_STRIP: "true"
+      PYTHONUTF8: "1"
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notice
+      - run: mv NOTICE.built NOTICE
+      - name: Test the crates
+        run: cargo test --locked --workspace --exclude zorn-py --quiet
+      - name: Build the commands
+        run: |
+          cargo build --locked --release -p zorn-cli -p zorn-check
+          mkdir try
+          printf '%s\n' '(set-option :produce-proofs true)' '(declare-const x (_ BitVec 8))' \
+            '(assert (= (bvmul x x) #x31))' '(push)' '(assert (bvult x #x08))' '(check-sat)' \
+            '(get-model)' '(pop)' '(assert (= x #x02))' '(check-sat)' '(get-proof)' > try/try.smt2
+          target/release/zorn try/try.smt2 > try/replies
+          target/release/zorn-check try/try.smt2 try/replies | tee try/checked
+          grep -q '1 right models, 0 open models, 1 right proofs' try/checked
+          name="zorn-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)-$TARGET"
+          mkdir -p dist "$name"
+          cp -r README.md LICENSE LICENSES NOTICE "$name"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/zorn.exe target/release/zorn-check.exe "$name"
+            7z a "dist/$name.zip" "$name"
+          else
+            cp target/release/zorn target/release/zorn-check "$name"
+            tar czf "dist/$name.tar.gz" "$name"
+          fi
+      - name: Build the Python package
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          args: --release --locked --out dist
+          manylinux: "2_28"
+      # The package itself, not what is in this folder.
+      - name: Test the Python package
+        run: |
+          uv run --no-project --isolated --python 3.11 --with "$(ls dist/*.whl)" --with pytest \
+            pytest -q
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.ref }} # the tag itself, with its message
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "*-*"
+          merge-multiple: true
+          path: dist
+      - run: gh release create "$TAG" --verify-tag --title "Zorn ${TAG#v}" --notes-from-tag dist/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}

@@ -1,6 +1,5 @@
 """Questions, answers, and what stops a question."""
 
-import os
 import signal
 import subprocess
 import threading
@@ -267,7 +266,7 @@ def test_another_thread_can_cancel(threads):
 def test_ctrl_c_stops_a_question(threads):
     solver = Solver(seconds=30, threads=threads)
     solver.add(*HARD)
-    timer = threading.Timer(0.2, os.kill, [os.getpid(), signal.SIGINT])
+    timer = threading.Timer(0.2, signal.raise_signal, [signal.SIGINT])
     timer.start()
     with pytest.raises(KeyboardInterrupt):
         solver.check()
