@@ -105,8 +105,9 @@ and the theories are what the solver knows about numbers, memory and the rest.
 
 ## Try it 🚀
 
-Zorn is young. There is no release yet, and so far it has only been tried on Linux. You need
-[Rust](https://rustup.rs) 1.95 or later to build it:
+Zorn is young, but you can [download it](https://github.com/alexios-angel/zorn/releases/latest) for
+Linux and Windows: the commands `zorn` and `zorn-check` in one archive, and the Python package as a `.whl`
+file for `pip install`. Or build it yourself, with [Rust](https://rustup.rs) 1.95 or later:
 
 ```sh
 git clone https://github.com/alexios-angel/zorn
@@ -140,7 +141,7 @@ its own. Don't expect wonders yet: on 19 benchmark files that one thread solves 
 threads took 1.5 times fewer steps, but were only 1.1 times faster on average. The best file was 1.8 times
 faster, and the worst one 1.5 times slower.
 
-**In Python**, `pip install .` builds the package and installs it, for Python 3.11 and later. The same
+**In Python**, `pip install .` builds the package from the clone, for Python 3.11 and later. The same
 question again:
 
 ```python
