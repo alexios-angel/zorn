@@ -381,12 +381,14 @@ def test_limits():
 
 
 def test_threads():
-    x, y = z3.BitVecs("x y", 64)
+    x, y = z3.BitVecs("x y", 32)
+    product = z3.ZeroExt(32, x) * z3.ZeroExt(32, y)
 
     def copies():
         solver = z3.Solver()
-        solver.add(x * y == 1000000007 * 1000000009, z3.UGT(x, 1), z3.ULT(x, y), y < 2**32)
-        solver.set(rlimit=50_000)
+        solver.add(product == 1000000007 * 1000000009, z3.UGT(x, 1), z3.UGT(y, 1))
+        # A released build lets other threads join after two million steps.
+        solver.set(rlimit=2_500_000)
         solver.check()
         statistics = solver.statistics()
         return solver, statistics.get_key_value("copies")

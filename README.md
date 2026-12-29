@@ -50,12 +50,12 @@ def break_it(middle):
 
 
 answer = break_it((low + high).sdiv(2))
-print(answer.model[low], answer.model[high])  # 536870899 1610612749
+print(answer.model[low], answer.model[high])  # for example 1073741825 1073741826
 print(break_it(low + (high - low).sdiv(2)))  # unsat
 ```
 
 The first line breaks. Those two numbers add up to more than an `int` can hold, so the sum wraps
-around, and the middle is -1,073,741,824. 💥
+around, and the middle is -1,073,741,822. 💥
 
 The second line doesn't, and `unsat` is a strong word: there is no such input. Tests can only try some.
 This holds for all 18,446,744,073,709,551,616 pairs of numbers, and Zorn knows it after about a

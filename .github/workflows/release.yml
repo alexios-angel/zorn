@@ -87,11 +87,11 @@ jobs:
         with:
           args: --release --locked --out dist
           manylinux: "2_28"
-      # The package itself, not what is in this folder.
+      # The package itself, not what is in this folder. The tool for benchmarks needs Unix.
       - name: Test the Python package
         run: |
           uv run --no-project --isolated --python 3.11 --with "$(ls dist/*.whl)" --with pytest \
-            pytest -q
+            pytest -q --ignore=tests/test_bench.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}

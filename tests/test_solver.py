@@ -214,7 +214,8 @@ def test_the_memory_has_a_limit():
 @pytest.mark.parametrize("threads", [None, 3])
 def test_the_same_steps_lead_to_the_same_place(threads):
     def look():
-        solver = Solver(steps=20000, threads=threads)
+        # A released build lets other threads join after two million steps.
+        solver = Solver(steps=2_500_000, threads=threads)
         solver.add(*HARD)
         return str(solver.check()), solver.statistics
 
