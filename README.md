@@ -1,28 +1,27 @@
-<p align="center">
-  <img src="docs/banner.svg" width="100%" alt="Zorn, an SMT solver in pure Rust. It finds the input that breaks your claim, or proves that there is none.">
-</p>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/banner.png">
+    <img src="docs/banner.gif" width="100%" alt="Zorn: finds the input that breaks your claim, or proves that there is none. A mountain is all pairs with low &lt;= high. With mid = (low + high) / 2 its right half breaks, and with low + (high - low) / 2 no pair does.">
+  </picture>
+</h1>
 
-<p align="center">
-  <a href="LICENSE"><img alt="Licence: Apache-2.0 WITH LLVM-exception" src="https://img.shields.io/badge/licence-Apache--2.0%20WITH%20LLVM--exception-818cf8"></a>
-  <img alt="Rust 1.95 or later" src="https://img.shields.io/badge/Rust-1.95%2B-f472b6">
-  <img alt="Python 3.11 or later" src="https://img.shields.io/badge/Python-3.11%2B-2dd4bf">
-  <img alt="No C or C++ in the solver" src="https://img.shields.io/badge/C%20and%20C%2B%2B-none-64748b">
-</p>
+**Ask whether something can go wrong. Zorn finds the input that does it, or proves that there is none.**
 
-<p align="center">
-  <a href="#new-here-">New here?</a> ·
-  <a href="#try-it-">Try it</a> ·
-  <a href="#take-a-tour-">Take a tour</a> ·
-  <a href="#under-the-hood-">Under the hood</a> ·
-  <a href="#why-believe-it-">Why believe it?</a> ·
-  <a href="#how-it-compares-">How it compares</a> ·
-  <a href="#hack-on-it-">Hack on it</a>
-</p>
+[![Release](https://img.shields.io/github/v/release/alexios-angel/zorn?color=2dd4bf&label=release)](https://github.com/alexios-angel/zorn/releases/latest)
+[![Python 3.11 or later](https://img.shields.io/badge/Python-3.11%2B-2dd4bf)](#try-it)
+[![Rust 1.95 or later](https://img.shields.io/badge/Rust-1.95%2B-f472b6)](#try-it)
+[![No C or C++ in the solver](https://img.shields.io/badge/C%20and%20C%2B%2B-none-64748b)](#under-the-hood)
+[![Licence: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/licence-Apache--2.0%20WITH%20LLVM--exception-818cf8)](LICENSE)
 
-Zorn is an SMT solver in pure Rust, for the command line and for Python. The name is Z for
-[Z3](https://github.com/Z3Prover/z3), and Zorn's lemma, because a solver learns lemmas.
+A test tries one input. Zorn thinks about all of them at once. That helps where a rare mistake is expensive: in
+arithmetic that can overflow, in compilers and drivers, in rules about who may do what. Zorn is an SMT solver in
+pure Rust, for Python and for the command line. You can [try it in a minute](#try-it), and you don't have to know yet
+what an SMT solver is.
 
-## A bug that hid for nine years 🐛
+[New here?](#new-here) · [Try it](#try-it) · [Take a tour](#take-a-tour) · [Under the hood](#under-the-hood) ·
+[Why believe it?](#why-believe-it) · [How it compares](#how-it-compares) · [Not yet](#not-yet) · [Hack on it](#hack-on-it)
+
+## A bug that hid for nine years
 
 In 2006, Joshua Bloch
 [wrote](https://research.google/blog/extra-extra-read-all-about-it-nearly-all-binary-searches-and-mergesorts-are-broken/)
@@ -55,13 +54,17 @@ print(break_it(low + (high - low).sdiv(2)))  # unsat
 ```
 
 The first line breaks. Those two numbers add up to more than an `int` can hold, so the sum wraps
-around, and the middle is -1,073,741,822. 💥
+around, and the middle of two large numbers is -1,073,741,822.
 
-The second line doesn't, and `unsat` is a strong word: there is no such input. Tests can only try some.
-This holds for all 18,446,744,073,709,551,616 pairs of numbers, and Zorn knows it after about a
-hundredth of a second.
+It isn't even a rare case. The mountain in the picture is all the pairs that a caller may pass, and half of
+them break that line. But you only get there with an array of about a billion elements, so it took nine years
+until it broke somebody's program.
 
-## New here? 🧩
+The second line doesn't break, and `unsat` is a strong word: there is no such input. Tests can only try some.
+This holds for all 2,305,843,010,287,435,776 pairs with `low <= high`, and Zorn knows it after about a hundredth
+of a second.
+
+## New here?
 
 An SMT solver answers one question: *can all of this be true at once?* You write down facts about
 things that you don't know yet. It says one of three words:
@@ -101,48 +104,24 @@ print(*[f"{letter}={model[letter]}" for letter in letters])  # S=9 E=5 N=6 D=7 M
 ```
 
 SMT is short for *satisfiability modulo theories*. Satisfiability asks whether something can be true,
-and the theories are what the solver knows about numbers, memory and the rest.
+and the theories are what the solver knows about numbers, memory and the rest. The name Zorn is Z for
+[Z3](https://github.com/Z3Prover/z3), and Zorn's lemma, because a solver learns lemmas.
 
-## Try it 🚀
+<a name="try-it-"></a>
 
-Zorn is young, but you can [download it](https://github.com/alexios-angel/zorn/releases/latest) for
-Linux and Windows: the commands `zorn` and `zorn-check` in one archive, and the Python package as a `.whl`
-file for `pip install`. Or build it yourself, with [Rust](https://rustup.rs) 1.95 or later:
+## Try it
 
-```sh
-git clone https://github.com/alexios-angel/zorn
-cd zorn
-cargo install --path crates/zorn-cli
-```
-
-**On the command line**, it reads [SMT-LIB](https://smt-lib.org), the language that most solvers share.
-Which number below 100 has a square of 49?
-
-```smt2
-(declare-const x (_ BitVec 32))
-(assert (= (bvmul x x) #x00000031))
-(assert (bvult x #x00000064))
-(check-sat)
-(get-value (x))
-```
+**In Python**, on Linux or Windows, with Python 3.11 or later:
 
 ```sh
-$ zorn square.smt2
-sat
-((x #x00000007))
+pip install --no-index --find-links https://github.com/alexios-angel/zorn/releases/expanded_assets/v0.1.0 zorn
 ```
 
-`zorn` takes the options of `z3`, reads from standard input with `-in`, and lists them all with `-h`.
-`zorn formula.cnf` solves a formula in the DIMACS format, and `-proof:FILE` writes an LRAT proof for it.
+With [uv](https://docs.astral.sh/uv/), write `uv pip install` and the same words. Both take the right file for
+your system from the [newest release](https://github.com/alexios-angel/zorn/releases/latest). There is no
+package for macOS yet, and nobody has tested Zorn there.
 
-`zorn threads=4 script.smt2` lets four threads search together when a question takes long. The same number
-of threads gives the same answer every time, however busy the computer is. Each of them needs memory of
-its own. Don't expect wonders yet: on 19 benchmark files that one thread solves in 0.7 to 10.5 seconds, four
-threads took 1.5 times fewer steps, but were only 1.1 times faster on average. The best file was 1.8 times
-faster, and the worst one 1.5 times slower.
-
-**In Python**, `pip install .` builds the package from the clone, for Python 3.11 and later. The same
-question again:
+Now ask which number below 100 has a square of 49:
 
 ```python
 from zorn import BitVec, Solver
@@ -168,7 +147,43 @@ Here `<`, `/` and `%` read numbers with a sign, as they do in Z3. Names and prin
 well. The values in a model, its order and the form of a simplified term can be different. What Zorn
 can't do yet, such as powers and tactics, isn't there or raises a `Z3Exception`.
 
-## Take a tour 🧭
+**On the command line**, there are `zorn` and `zorn-check`, in one archive of the [newest
+release](https://github.com/alexios-angel/zorn/releases/latest). Or build `zorn` yourself, with
+[Rust](https://rustup.rs) 1.95 or later:
+
+```sh
+git clone https://github.com/alexios-angel/zorn
+cd zorn
+cargo install --path crates/zorn-cli
+```
+
+It reads [SMT-LIB](https://smt-lib.org), the language that most solvers share. This is the same question:
+
+```smt2
+(declare-const x (_ BitVec 32))
+(assert (= (bvmul x x) #x00000031))
+(assert (bvult x #x00000064))
+(check-sat)
+(get-value (x))
+```
+
+```sh
+$ zorn square.smt2
+sat
+((x #x00000007))
+```
+
+`zorn` knows several options of `z3`, such as `-in` for standard input, `-T:5` for five seconds and
+`-memory:500` for 500 megabytes. It lists all of its own with `-h`. `zorn formula.cnf` solves a formula in the
+DIMACS format, and `-proof:FILE` writes an LRAT proof for it.
+
+`zorn threads=4 script.smt2` lets four threads search together when a question takes long. The same number
+of threads gives the same answer every time, however busy the computer is. Each of them needs memory of
+its own. Don't expect wonders yet: on 19 benchmark files that one thread solves in 0.7 to 10.5 seconds, four
+threads took 1.5 times fewer steps, but were only 1.1 times faster on average. The best file was 1.8 times
+faster, and the worst one 1.5 times slower.
+
+## Take a tour
 
 Open what you're curious about.
 
@@ -331,7 +346,7 @@ the way after `unknown`.
 
 </details>
 
-## Under the hood 🔬
+## Under the hood
 
 <p align="center">
   <img src="docs/how-it-works.svg" width="100%" alt="Your question is rewritten with a table of rules. Bit-vectors and floats become circuits, and theories know about equality and numbers. Both take part in the search. A contradiction means unsat, with a proof. If a model is wrong about arrays, datatypes or quantifiers, the search learns a lemma and goes on. If it's right, the answer is sat, with the model.">
@@ -356,7 +371,7 @@ model gets them wrong.
 The code names the paper wherever it follows one. There is no unsafe code in the solver, and nothing in it
 compiles or links C.
 
-## Why believe it? ✅
+## Why believe it?
 
 A wrong answer is the worst bug that a solver can have. So Zorn gives itself many chances to be caught:
 
@@ -399,7 +414,7 @@ checker tries each of these steps with exact numbers, for hundreds of values.
 
 </details>
 
-## How it compares 🏁
+## How it compares
 
 Every solver got the same files on the same computer: ten seconds and 600 MB for each file, and five
 files at a time. This is how many they solved:
@@ -496,7 +511,7 @@ prove that the invariant that Zorn found is right.
 
 </details>
 
-## Not yet 🚧
+## Not yet
 
 - Strings, and products of unknown integers or reals. These come next.
 - Several threads for Horn clauses.
@@ -505,7 +520,7 @@ prove that the invariant that Zorn found is right.
   compared, and quantifiers don't work for them.
 - Datatypes can't have floating-point numbers or arrays of themselves in them.
 
-## Hack on it 🔧
+## Hack on it
 
 You need [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and
 [pre-commit](https://pre-commit.com). Then:
@@ -515,8 +530,8 @@ pre-commit install
 ./check
 ```
 
-`uv run python square.py` runs a program with the package as it is now, and `uv build --wheel` makes one
-to give away.
+`uv run python square.py` runs a program with the package as it is now, `uv build --wheel` makes one to give
+away, and `pip install .` builds and installs it.
 
 <details>
 <summary><b>The crates, and what is in each</b></summary>
@@ -609,7 +624,7 @@ tools/bench.py table zorn.jsonl
 `cargo bench` times the small parts: reading, rewriting, circuits, the search and one more question
 in a session. Run it before and after a change to one of them.
 
-## Licence 📜
+## Licence
 
 [Apache-2.0 WITH LLVM-exception](LICENSE). Zorn continues
 [OxiZ](https://github.com/cool-japan/oxiz), whose history is in this repository. It owes a lot to Z3,
