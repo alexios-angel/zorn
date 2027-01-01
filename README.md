@@ -1,17 +1,17 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/banner.png">
-    <img src="docs/banner.gif" width="100%" alt="Zorn: finds the input that breaks your claim, or proves that there is none. A mountain is all pairs with low &lt;= high. With mid = (low + high) / 2 its right half breaks, and with low + (high - low) / 2 no pair does.">
+    <img src="docs/banner.gif" width="100%" alt="Zorn, an SMT solver in pure Rust: every chain ends in a model or a lemma. In a Hasse diagram of 27 partial assignments, one chain meets a ≤ b ≤ c &lt; a and leaves the lemma b &lt; a. The next one reaches the top: sat, with a = 1, b = 0, c = 0.">
   </picture>
 </h1>
 
 **Ask whether something can go wrong. Zorn finds the input that does it, or proves that there is none.**
 
-[![Release](https://img.shields.io/github/v/release/alexios-angel/zorn?color=2dd4bf&label=release)](https://github.com/alexios-angel/zorn/releases/latest)
-[![Python 3.11 or later](https://img.shields.io/badge/Python-3.11%2B-2dd4bf)](#try-it)
-[![Rust 1.95 or later](https://img.shields.io/badge/Rust-1.95%2B-f472b6)](#try-it)
-[![No C or C++ in the solver](https://img.shields.io/badge/C%20and%20C%2B%2B-none-64748b)](#under-the-hood)
-[![Licence: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/licence-Apache--2.0%20WITH%20LLVM--exception-818cf8)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/alexios-angel/zorn?color=14595c&label=release)](https://github.com/alexios-angel/zorn/releases/latest)
+[![Python 3.11 or later](https://img.shields.io/badge/Python-3.11%2B-14595c)](#try-it)
+[![Rust 1.95 or later](https://img.shields.io/badge/Rust-1.95%2B-14595c)](#try-it)
+[![No C or C++ in the solver](https://img.shields.io/badge/C%20and%20C%2B%2B-none-14595c)](#under-the-hood)
+[![Licence: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/licence-Apache--2.0%20WITH%20LLVM--exception-14595c)](LICENSE)
 
 A test tries one input. Zorn thinks about all of them at once. That helps where a rare mistake is expensive: in
 arithmetic that can overflow, in compilers and drivers, in rules about who may do what. Zorn is an SMT solver in
@@ -21,19 +21,17 @@ what an SMT solver is.
 [New here?](#new-here) · [Try it](#try-it) · [Take a tour](#take-a-tour) · [Under the hood](#under-the-hood) ·
 [Why believe it?](#why-believe-it) · [How it compares](#how-it-compares) · [Not yet](#not-yet) · [Hack on it](#hack-on-it)
 
-## A bug that hid for nine years
+## Where is the middle?
 
-In 2006, Joshua Bloch
-[wrote](https://research.google/blog/extra-extra-read-all-about-it-nearly-all-binary-searches-and-mergesorts-are-broken/)
-that his binary search in Java's own library was broken, and that the bug had been "lying in wait for
-nine years or so". This is the line:
+Between `low` and `high`, where else? This line works it out:
 
-```java
-int mid = (low + high) / 2;
+```text
+mid = (low + high) / 2
 ```
 
-Looks fine, doesn't it? Ask Zorn whether the middle can end up outside of `low` to `high`. Then ask
-the same about the line that Bloch recommends instead:
+But in a program, a number often has only 32 bits. Can `mid` end up outside of `low` to `high` then? That is a
+[classic question](https://research.google/blog/extra-extra-read-all-about-it-nearly-all-binary-searches-and-mergesorts-are-broken/),
+and a good first one for Zorn. Ask it about a second way to write the line, too:
 
 ```python
 from zorn import And, BitVec, Not, Solver
@@ -53,14 +51,11 @@ print(answer.model[low], answer.model[high])  # for example 1073741825 107374182
 print(break_it(low + (high - low).sdiv(2)))  # unsat
 ```
 
-The first line breaks. Those two numbers add up to more than an `int` can hold, so the sum wraps
-around, and the middle of two large numbers is -1,073,741,822.
+The first way can go wrong. The two numbers that Zorn found add up to more than 32 bits can hold, so the sum
+wraps around, and their middle is -1,073,741,822. Half of all pairs do that. A test can still miss it, because
+the larger number has to be above a billion.
 
-It isn't even a rare case. The mountain in the picture is all the pairs that a caller may pass, and half of
-them break that line. But you only get there with an array of about a billion elements, so it took nine years
-until it broke somebody's program.
-
-The second line doesn't break, and `unsat` is a strong word: there is no such input. Tests can only try some.
+The second way can't go wrong, and `unsat` is a strong word: there is no such input. A test tries some pairs.
 This holds for all 2,305,843,010,287,435,776 pairs with `low <= high`, and Zorn knows it after about a hundredth
 of a second.
 
